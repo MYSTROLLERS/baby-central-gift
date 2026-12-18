@@ -63,7 +63,7 @@ const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256");
 const TEMP_GIFT_PAGE_URL = "https://mystrollers.github.io/baby-central-gift/";
 const GIFT_PAGE_URL = env("GIFT_PAGE_URL") || TEMP_GIFT_PAGE_URL;
 const ALLOWED_ORIGINS = (env("GIFT_ALLOWED_ORIGINS") ||
-  "https://mystrollers.github.io,https://app.mystrollers.com,https://gift.mystrollers.com")
+  "https://mystrollers.github.io,https://app.mystrollers.com,https://gift.mystrollers.com,http://gift.mystrollers.com")
   .split(",").map((s) => s.trim());
 function giftPageUrl(req: Request): string {
   const origin = (req.headers.get("origin") ?? "").replace(/\/+$/, "");
