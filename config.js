@@ -5,6 +5,6 @@ window.GIFT_CONFIG = {
   storeName: "Baby Central",
   storePhone: "718-372-2229",
   minAmount: 10,
-  maxAmount: 500,
-  presets: [25, 50, 100, 150, 250]
+  maxAmount: 1000,
+  presets: [25, 50, 100, 150, 250, 500]
 };

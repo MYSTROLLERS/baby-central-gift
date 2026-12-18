@@ -85,7 +85,7 @@ function giftPageUrl(req: Request): string {
   return TEMP_GIFT_PAGE_URL;
 }
 const MIN_CENTS = Math.max(100, Number(env("GIFT_MIN_CENTS")) || 1000);   // $10
-const MAX_CENTS = Math.min(200000, Number(env("GIFT_MAX_CENTS")) || 50000); // $500
+const MAX_CENTS = Math.min(200000, Number(env("GIFT_MAX_CENTS")) || 100000); // $1,000
 // Text provider: ikeono | twilio | manual (default manual = staff queue,
 // nothing breaks before a provider is connected).
 // Staff email on every completed gift (Mike Dec 17 2026): Resend,
@@ -636,7 +636,7 @@ async function createCheckout(req: Request, b: any, ip: string) {
     .select("amount_cents,status").eq("recipient_customer_id", sel.customer_id)
     .gte("created_at", since).in("status", ["paid", "fulfilling", "fulfilled", "needs_staff"]);
   const recentTotal = (recent ?? []).reduce((s: number, r: any) => s + r.amount_cents, 0);
-  if (recentTotal + amountCents > 100000)
+  if (recentTotal + amountCents > 200000)
     return fail(req, "This customer has received a lot of gift money today. Please call Baby Central at 718-372-2229 and we will help.", 429);
 
   const code = publicCode();
