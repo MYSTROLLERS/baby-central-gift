@@ -157,7 +157,7 @@ function renderResults(list){
   const wrap=$("results"); wrap.innerHTML="";
   if (list.length) {
     const p=document.createElement("p"); p.className="hint";
-    p.textContent="Tap the right customer:"; wrap.appendChild(p);
+    p.textContent=list.length>1?"More than one account shows. Choose which account you want the money to go into:":"Tap the right account:"; wrap.appendChild(p);
   }
   list.forEach((c)=>{
     const b=document.createElement("button"); b.type="button"; b.className="result";
