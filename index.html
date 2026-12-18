@@ -147,7 +147,7 @@ async function search(body, btn){
     const d = await api("search-customer", body);
     renderResults(d.customers || []);
     if (!(d.customers||[]).length)
-      showErr("No customer found. Check the number or name, or call Baby Central at 718-372-2229 and we will help.");
+      showErr("No account found. Please call the store at 718-372-2229 to add your friend to our system.");
   } catch(e){ showErr(e.message); }
   btn.disabled=false; btn.textContent = body.cell ? "Search by cell number" : "Search by name";
 }
