@@ -17,7 +17,8 @@
 // Actions (POST JSON {action,...}):
 //   health | search-customer | create-checkout | gift-status |
 //   staff-unlock | staff-search | staff-resend-text |
-//   staff-retry | staff-mark-text-sent
+//   staff-retry | staff-mark-text-sent | staff-archive |
+//   staff-unarchive
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -1140,6 +1141,8 @@ const staffOrderView = (o: any) => ({
   textStatus: o.text_status, textProvider: o.text_provider,
   lsSaleId: o.ls_sale_id, error: o.error, createdAt: o.created_at,
   paidAt: o.paid_at, fulfilledAt: o.fulfilled_at,
+  archived: !!o.archived_at, archivedAt: o.archived_at ?? null,
+  archivedBy: o.archived_by ?? null,
   textPreview: recipientText(o),
 });
 async function staffSearch(req: Request, b: any, ip: string) {
@@ -1148,8 +1151,10 @@ async function staffSearch(req: Request, b: any, ip: string) {
   if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
   const q = clean(b.query, 80);
   const qDigits = digits(q);
+  const showArchived = b.showArchived === true;
   let query = db.from("gift_money_orders").select("*")
     .order("created_at", { ascending: false }).limit(50);
+  if (!showArchived) query = query.is("archived_at", null);
   if (clean(b.status, 30)) query = query.eq("status", clean(b.status, 30));
   const { data, error } = await query;
   if (error) { logDbError("staff-search", error); return fail(req, GENERIC, 500); }
@@ -1192,6 +1197,25 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     }).eq("id", id);
     await audit("gift-text-manual-sent", `gift:${order.public_code}`, { by: staff.name });
     return json(req, { ok: true, message: "Marked as texted." });
+  }
+  if (action === "staff-archive" || action === "staff-unarchive") {
+    const archiving = action === "staff-archive";
+    if (archiving && order.archived_at)
+      return json(req, { ok: true, message: "Already archived.", order: staffOrderView(order) });
+    if (!archiving && !order.archived_at)
+      return json(req, { ok: true, message: "Not archived.", order: staffOrderView(order) });
+    const { data: after, error } = await db.from("gift_money_orders").update({
+      archived_at: archiving ? new Date().toISOString() : null,
+      archived_by: archiving ? staff.name : null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", id).select("*").maybeSingle();
+    if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
+    await audit(archiving ? "gift-archived" : "gift-unarchived",
+      `gift:${order.public_code}`, { by: staff.name, status: order.status });
+    return json(req, { ok: true,
+      message: archiving ? "Archived. It is hidden unless Show archived is on."
+        : "Moved back to the list.",
+      order: after ? staffOrderView(after) : null });
   }
   if (action === "staff-retry") {
     if (!["paid", "needs_staff"].includes(order.status))
@@ -1236,6 +1260,8 @@ Deno.serve(async (req: Request) => {
       case "staff-search": return await staffSearch(req, b, ip);
       case "staff-resend-text":
       case "staff-mark-text-sent":
+      case "staff-archive":
+      case "staff-unarchive":
       case "staff-retry": return await staffOrderAction(req, b, ip, b.action);
       default: return fail(req, GENERIC, 400);
     }
