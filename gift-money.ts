@@ -267,9 +267,9 @@ const customerPhones = (c: any) => asArray(c?.Contact?.Phones?.ContactPhone)
   .filter((x: any) => x.number);
 function bestPhone(c: any): string {
   const phones = customerPhones(c);
-  const mobile = phones.find((p: any) => /mobile|cell/i.test(p.useType) && digits(p.number).length === 10);
-  const any10 = phones.find((p: any) => digits(p.number).length === 10);
-  return digits((mobile ?? any10)?.number ?? "");
+  const mobile = phones.find((p: any) => /mobile|cell/i.test(p.useType) && phoneDigits(p.number).length === 10);
+  const any10 = phones.find((p: any) => phoneDigits(p.number).length === 10);
+  return phoneDigits((mobile ?? any10)?.number ?? "");
 }
 const fullName = (c: any) =>
   [c.firstName, c.lastName].map((x: any) => clean(x, 80)).filter(Boolean).join(" ") ||
@@ -287,6 +287,61 @@ function maskedCustomer(c: any) {
   };
 }
 const likeValue = (v: string) => encodeURIComponent(`~,%${v.replace(/[%|,]/g, " ").trim()}%`);
+// Dec 17 2026 night fix: the first version asked Lightspeed for only
+// limit=20 last-4 / name matches and swallowed every API error as an
+// empty result. With many customers sharing a last-4 (or a common
+// name), the right customer can fall past row 20 in Lightspeed's
+// unspecified order, so search worked once and then said "No customer
+// found" for the same person. Kiosk staff search has the same 20 cap;
+// its exact-phone fallback instead pages limit=100 following
+// @attributes.next. Gift search now does that too, with a much
+// narrower phone pattern first, and never reports an API failure or a
+// truncated scan as "no customer".
+const phoneDigits = (v: unknown) => {
+  const d = String(v ?? "").replace(/\D/g, "");
+  if (d.length >= 11 && d.startsWith("1")) return d.slice(1, 11); // +1 / extension
+  return d.length > 10 ? d.slice(0, 10) : d; // trailing extension digits
+};
+const normalizeName = (v: unknown) => String(v ?? "").toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, " ").trim();
+const searchableName = (c: any) =>
+  normalizeName([c.firstName, c.lastName, c.company].filter(Boolean).join(" "));
+const likePattern = (pattern: string) => encodeURIComponent(`~,${pattern}`);
+function nextCustomerPage(d: any): string {
+  const next = clean(d?.["@attributes"]?.next, 2000);
+  if (!next) return "";
+  const path = next.replace(/^.*\/Account\/[^/]+\//, "");
+  return path.startsWith("Customer.json") ? path : "";
+}
+type CustomerFetch = { customers: any[]; pages: number; failures: number; truncated: boolean };
+async function fetchCustomerPages(
+  initialUrls: string[], maxPagesPerQuery: number,
+  stopWhen: (customers: any[]) => boolean,
+): Promise<CustomerFetch> {
+  const byId = new Map<string, any>();
+  let pages = 0, failures = 0, truncated = false;
+  for (const initial of initialUrls) {
+    let url = initial;
+    for (let page = 0; page < maxPagesPerQuery && url; page++) {
+      let d: any;
+      try {
+        d = await ls(url, {}, "gift-customer-search");
+      } catch {
+        failures++; // ls() already logged stage/status; never log the query
+        break;
+      }
+      pages++;
+      for (const c of asArray(d?.Customer))
+        if (c.customerID && notArchived(c)) byId.set(String(c.customerID), c);
+      if (stopWhen([...byId.values()])) return { customers: [...byId.values()], pages, failures, truncated };
+      url = nextCustomerPage(d);
+      if (url && page === maxPagesPerQuery - 1) truncated = true;
+    }
+    if (stopWhen([...byId.values()])) break;
+  }
+  return { customers: [...byId.values()], pages, failures, truncated };
+}
 async function mintSearchToken(c: any): Promise<string> {
   const token = crypto.randomUUID();
   const { error } = await db.from("gift_search_tokens").insert({
@@ -302,39 +357,66 @@ async function searchCustomer(req: Request, b: any, ip: string) {
     return fail(req, "Too many searches. Please wait a little, or call Baby Central at 718-372-2229.", 429);
   const cell = digits(b.cell);
   const name = clean(b.name, 80);
-  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=20&`;
+  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
+  const unavailable = () => fail(req,
+    "Customer search is not working right now. Please try again in a minute, or call Baby Central at 718-372-2229.", 502);
   let matches: any[] = [], kind = "";
+  let fetched: CustomerFetch = { customers: [], pages: 0, failures: 0, truncated: false };
   if (cell.length === 10) {
     kind = "cell";
-    // Stored formatting varies; last-4 like-search, exact digits in code.
-    const queries = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
-      .map((f) => `${base}${f}=${likeValue(cell.slice(-4))}`);
-    const pages = await Promise.all(queries.map((u) => ls(u, {}, "gift-customer-search").catch(() => null)));
-    const byId = new Map<string, any>();
-    for (const d of pages) for (const c of asArray(d?.Customer))
-      if (c.customerID && notArchived(c)) byId.set(String(c.customerID), c);
-    matches = [...byId.values()]
-      .filter((c) => customerPhones(c).some((p: any) => digits(p.number) === cell));
-  } else if (name.split(/\s+/).filter((x) => x.length >= 2).length >= 2) {
+    const exact = (rows: any[]) => rows.filter((c) =>
+      customerPhones(c).some((p: any) => phoneDigits(p.number) === cell));
+    // Narrow first: area, exchange and last-4 in order matches stored
+    // formats like (AAA) EEE-LLLL, AAA-EEE-LLLL and AAAEEELLLL alike,
+    // without pulling every customer who shares the last 4. Exact
+    // 10-digit match is still verified in code. If the narrow pattern
+    // finds nobody (odd stored format, or multi-% like unsupported),
+    // fall back to the broad last-4 scan, paginated.
+    const patterns = [
+      `%${cell.slice(0, 3)}%${cell.slice(3, 6)}%${cell.slice(6)}%`,
+      `%${cell.slice(-4)}%`,
+    ];
+    for (const pattern of patterns) {
+      const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
+        .map((f) => `${base}${f}=${likePattern(pattern)}`);
+      const got = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 8);
+      fetched = {
+        customers: got.customers, pages: fetched.pages + got.pages,
+        failures: fetched.failures + got.failures,
+        truncated: fetched.truncated || got.truncated,
+      };
+      matches = exact(got.customers);
+      if (matches.length) break;
+      if (got.failures || got.truncated) break; // cannot claim "no customer"
+    }
+  } else if (normalizeName(name).split(/\s+/).filter((x) => x.length >= 2).length >= 2) {
     kind = "name";
-    const tokens = name.toLowerCase().split(/\s+/).filter((x) => x.length >= 2).slice(0, 3);
-    const queries: string[] = [];
-    for (const t of tokens) for (const f of ["firstName", "lastName"])
-      queries.push(`${base}${f}=${likeValue(t)}`);
-    const pages = await Promise.all(queries.map((u) => ls(u, {}, "gift-customer-search").catch(() => null)));
-    const byId = new Map<string, any>();
-    for (const d of pages) for (const c of asArray(d?.Customer))
-      if (c.customerID && notArchived(c)) byId.set(String(c.customerID), c);
-    // Every typed name part must appear in the customer's name.
-    matches = [...byId.values()].filter((c) => {
-      const n = fullName(c).toLowerCase();
+    const tokens = normalizeName(name).split(/\s+/).filter((x) => x.length >= 2).slice(0, 3);
+    const first = tokens[0], last = tokens[tokens.length - 1];
+    const verified = (rows: any[]) => rows.filter((c) => {
+      const n = searchableName(c);
       return tokens.every((t) => n.includes(t));
     });
+    // Both name parts in one query (plus swapped, plus company) keeps
+    // common first/last names from truncating at the page cap; every
+    // typed part is still verified against first+last+company.
+    const urls = [
+      `${base}firstName=${likeValue(first)}&lastName=${likeValue(last)}`,
+      `${base}firstName=${likeValue(last)}&lastName=${likeValue(first)}`,
+      `${base}company=${likeValue(last)}`,
+    ];
+    fetched = await fetchCustomerPages(urls, 5, (rows) => verified(rows).length >= 8);
+    matches = verified(fetched.customers);
   } else {
     return fail(req, "Enter the customer's 10-digit cell number. Or tap “Search by name instead” and enter first and last name.");
   }
+  await audit("gift-search", `gift-search:${ip}`, {
+    kind, results: Math.min(matches.length, 8),
+    candidates: fetched.customers.length, pages: fetched.pages,
+    failures: fetched.failures, truncated: fetched.truncated,
+  });
+  if (!matches.length && (fetched.failures || fetched.truncated)) return unavailable();
   matches = matches.slice(0, 8);
-  await audit("gift-search", `gift-search:${ip}`, { kind, results: matches.length });
   const customers = [];
   for (const c of matches)
     customers.push({ ...maskedCustomer(c), selectionToken: await mintSearchToken(c) });
