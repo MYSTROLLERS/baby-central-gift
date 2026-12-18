@@ -54,10 +54,35 @@ const STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET");
 const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256");
 // Mike: separate URL. Primary gift.mystrollers.com;
 // gift.babycentralny.com alias redirects to it (see README DNS).
-const GIFT_PAGE_URL = env("GIFT_PAGE_URL") || "https://gift.mystrollers.com/";
+// DNS for gift.mystrollers.com is NOT set yet (Dec 17 2026: Stripe
+// success return landed on a DNS error after a real payment). Until
+// the CNAME exists, never send buyers there: return them to the page
+// they actually came from (request Origin), falling back to the
+// temporary GitHub Pages link. Once DNS is live, buyers arriving via
+// gift.mystrollers.com get that origin back automatically.
+const TEMP_GIFT_PAGE_URL = "https://mystrollers.github.io/baby-central-gift/";
+const GIFT_PAGE_URL = env("GIFT_PAGE_URL") || TEMP_GIFT_PAGE_URL;
 const ALLOWED_ORIGINS = (env("GIFT_ALLOWED_ORIGINS") ||
   "https://mystrollers.github.io,https://app.mystrollers.com,https://gift.mystrollers.com")
   .split(",").map((s) => s.trim());
+function giftPageUrl(req: Request): string {
+  const origin = (req.headers.get("origin") ?? "").replace(/\/+$/, "");
+  // GitHub Pages origin has no path; the gift page lives in the repo folder.
+  if (origin === "https://mystrollers.github.io") return TEMP_GIFT_PAGE_URL;
+  // Any other allowed origin (gift.mystrollers.com once DNS is live,
+  // or a future custom domain) hosts the page at its root. The app
+  // origin does not host the gift page, so it falls through.
+  if (origin && origin !== "https://app.mystrollers.com" &&
+      ALLOWED_ORIGINS.includes(origin)) {
+    return `${origin}/`;
+  }
+  // No usable Origin: env override, but never the gift domain while
+  // its DNS is unset — that is the exact failure this fixes.
+  if (GIFT_PAGE_URL && !GIFT_PAGE_URL.startsWith("https://gift.mystrollers.com")) {
+    return GIFT_PAGE_URL.endsWith("/") ? GIFT_PAGE_URL : `${GIFT_PAGE_URL}/`;
+  }
+  return TEMP_GIFT_PAGE_URL;
+}
 const MIN_CENTS = Math.max(100, Number(env("GIFT_MIN_CENTS")) || 1000);   // $10
 const MAX_CENTS = Math.min(200000, Number(env("GIFT_MAX_CENTS")) || 50000); // $500
 // Text provider: ikeono | twilio | manual (default manual = staff queue,
@@ -634,8 +659,8 @@ async function createCheckout(req: Request, b: any, ip: string) {
       `Baby Central gift money for ${clean(sel.recipient_name.split(" ")[0], 40)}`,
     "line_items[0][price_data][product_data][description]":
       `From ${fromName}. Added to the customer's Baby Central account. No expiration date.`,
-    success_url: `${GIFT_PAGE_URL}?paid=${code}`,
-    cancel_url: `${GIFT_PAGE_URL}?cancelled=${code}`,
+    success_url: `${giftPageUrl(req)}?paid=${code}`,
+    cancel_url: `${giftPageUrl(req)}?cancelled=${code}`,
     client_reference_id: order.id,
     "metadata[order_id]": order.id,
     "metadata[public_code]": code,
@@ -826,7 +851,7 @@ async function emailStaff(order: any, headline: string) {
         subject: `Gift money ${money(order.amount_cents)} from ${clean(order.from_name, 60)} to ${clean(order.recipient_name, 60)} — ${headline}`,
         html: `<h2>${esc(headline)}</h2><table>` +
           rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
-          `</table><p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
+          `</table><p>Staff page: ${TEMP_GIFT_PAGE_URL}staff.html</p>`,
       }),
     });
     if (!r.ok) throw new Error(`resend ${r.status}`);
@@ -863,7 +888,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
           SalePayments: { SalePayment: [{
             amount: -amount, paymentTypeID: types.credit,
             creditAccountID: credit.id, employeeID: await employeeId(),
-            registerID: await registerId(), remoteReference: order.public_code,
+            registerID: await registerId(), remoteReference: `${order.public_code}:deposit`,
           }] },
         }),
       }, "gift-sale-create");
@@ -877,20 +902,29 @@ async function fulfilOrder(orderId: string): Promise<void> {
     const existing = await ls(`Sale/${saleId}.json?load_relations=["SalePayments"]`, {}, "gift-sale-read");
     const payments = asArray(existing?.Sale?.SalePayments?.SalePayment);
     const alreadyCollected = payments.some((p: any) =>
-      Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005 && !isTrue(p.archived));
-    if (!isTrue(existing?.Sale?.completed) || !alreadyCollected) {
+      Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005 && !isTrue(p.archived) &&
+      (clean(p.remoteReference, 80) === `${order.public_code}:stripe` ||
+       clean(p.remoteReference, 80) === order.public_code ||
+       (order.stripe_payment_intent && clean(p.paymentID, 80) === clean(order.stripe_payment_intent, 80))));
+    if (!isTrue(existing?.Sale?.completed)) {
+      // Lightspeed gift-card tutorial, Option 1 step 2: the completing
+      // PUT carries ONLY the new collected payment. Re-sending the
+      // existing deposit payment by salePaymentID made Lightspeed
+      // recompute it as out of balance (400 on the Dec 17 $10 test:
+      // total 0, deposit -10 already on sale, +10 must be the only
+      // payment in the PUT so calcPayments nets to 0). remoteReference
+      // is a unique ID per SalePayment, so deposit/stripe legs differ.
+      // Retry-safe: if the +amount leg is already on the sale, PUT
+      // completed:true with no payments — never a second deposit leg.
       await ls(`Sale/${saleId}.json`, {
         method: "PUT",
-        body: JSON.stringify({
+        body: JSON.stringify(alreadyCollected ? { completed: true } : {
           completed: true,
-          SalePayments: { SalePayment: [...payments
-            .filter((p: any) => !isTrue(p.archived))
-            .map((p: any) => ({ salePaymentID: p.salePaymentID })),
-          {
+          SalePayments: { SalePayment: [{
             amount, paymentTypeID: types.gift,
             employeeID: await employeeId(), registerID: await registerId(),
             paymentID: clean(order.stripe_payment_intent, 80),
-            remoteReference: order.public_code,
+            remoteReference: `${order.public_code}:stripe`,
           }] },
         }),
       }, "gift-sale-complete");
