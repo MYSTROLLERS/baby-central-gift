@@ -713,8 +713,25 @@ async function paymentTypes() {
   let gift = LS_GIFT_PAYMENT_TYPE_ID
     ? types.find((t: any) => String(t.paymentTypeID) === LS_GIFT_PAYMENT_TYPE_ID)
     : byName(/gift money|stripe/i);
-  const giftIsFallback = !gift;
-  if (!gift) gift = byName(/^credit card$/i) ?? types.find((t: any) => /credit/i.test(clean(t.type, 40)));
+  let giftIsFallback = !gift;
+  if (!gift) {
+    // Collected leg must NOT be Credit Card type: on a $0-total
+    // deposit sale Lightspeed treats it as a card refund and 400s
+    // "Refunds are insufficient" (Dec 17 $10 test, retry too).
+    // Tutorial collected leg is Cash. Use a user-defined tender
+    // (behaves like cash, reports honestly), create it once.
+    try {
+      const created = await ls("PaymentType.json", {
+        method: "POST",
+        body: JSON.stringify({ name: "Gift Money - Stripe", type: "user defined" }),
+      }, "payment-type-create");
+      gift = created.PaymentType; giftIsFallback = false;
+    } catch (e) {
+      console.error("gift-money payment-type-create failed",
+        e instanceof LsError ? `${e.stage} ${e.status} ${e.lsMessage}` : "");
+      gift = byName(/^cash$/i) ?? types.find((t: any) => /cash/i.test(clean(t.type, 40)));
+    }
+  }
   if (!credit?.paymentTypeID || !gift?.paymentTypeID)
     throw new LsError("payment-types", 0, "Credit Account / gift payment type not found");
   cachedPaymentTypes = {
@@ -884,11 +901,9 @@ async function fulfilOrder(orderId: string): Promise<void> {
         body: JSON.stringify({
           customerID: order.recipient_customer_id, shopID: await shopId(),
           employeeID: await employeeId(), registerID: await registerId(),
-          completed: false,
           SalePayments: { SalePayment: [{
             amount: -amount, paymentTypeID: types.credit,
-            creditAccountID: credit.id, employeeID: await employeeId(),
-            registerID: await registerId(), remoteReference: `${order.public_code}:deposit`,
+            creditAccountID: credit.id,
           }] },
         }),
       }, "gift-sale-create");
@@ -902,10 +917,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
     const existing = await ls(`Sale/${saleId}.json?load_relations=["SalePayments"]`, {}, "gift-sale-read");
     const payments = asArray(existing?.Sale?.SalePayments?.SalePayment);
     const alreadyCollected = payments.some((p: any) =>
-      Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005 && !isTrue(p.archived) &&
-      (clean(p.remoteReference, 80) === `${order.public_code}:stripe` ||
-       clean(p.remoteReference, 80) === order.public_code ||
-       (order.stripe_payment_intent && clean(p.paymentID, 80) === clean(order.stripe_payment_intent, 80))));
+      Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005 && !isTrue(p.archived));
     if (!isTrue(existing?.Sale?.completed)) {
       // Lightspeed gift-card tutorial, Option 1 step 2: the completing
       // PUT carries ONLY the new collected payment. Re-sending the
@@ -920,11 +932,13 @@ async function fulfilOrder(orderId: string): Promise<void> {
         method: "PUT",
         body: JSON.stringify(alreadyCollected ? { completed: true } : {
           completed: true,
+          // Minimal tutorial payload: amount + paymentTypeID only.
+          // Extra paymentID (Stripe PI) / remoteReference / employee /
+          // register fields on a Credit Card tender made Lightspeed
+          // treat +10 as a refund: 400 out of balance, refunds
+          // insufficient. Stripe PI stays in our DB + staff email.
           SalePayments: { SalePayment: [{
             amount, paymentTypeID: types.gift,
-            employeeID: await employeeId(), registerID: await registerId(),
-            paymentID: clean(order.stripe_payment_intent, 80),
-            remoteReference: `${order.public_code}:stripe`,
           }] },
         }),
       }, "gift-sale-complete");
@@ -945,7 +959,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
       text_message_id: text.id ?? null,
       text_sent_at: text.status === "sent" ? new Date().toISOString() : null,
       error: [
-        types.giftIsFallback ? "Recorded under Credit Card payment type — create 'Gift Money - Stripe' type." : "",
+        types.giftIsFallback ? "Recorded under Cash payment type — create 'Gift Money - Stripe' type." : "",
         noteOk ? "" : "Customer note did not verify — add by hand.",
         text.status === "failed" ? "Recipient text failed — resend from staff page." : "",
         text.status === "manual_pending" ? "Text waiting in staff queue (manual provider)." : "",
