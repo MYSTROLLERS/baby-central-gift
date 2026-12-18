@@ -895,6 +895,55 @@ async function fulfilOrder(orderId: string): Promise<void> {
     const types = await paymentTypes();
     let saleId = clean(order.ls_sale_id, 20);
     let balanceBefore = order.ls_balance_before != null ? Number(order.ls_balance_before) : credit.balance;
+    // Tutorial amounts are correct (-amount Credit Account deposit,
+    // +amount collected, total 0), but a failed completing PUT can
+    // leave its collected leg saved on the uncompleted sale. The
+    // Dec 17 $10 sale was poisoned that way: first leg was Credit
+    // Card type, so every retry re-completed a refund-shaped sale
+    // and 400'd "Refunds are insufficient" without ever trying the
+    // fixed tender. Retry therefore inspects the old sale: a clean
+    // sale completes in place; a poisoned one is archived (DELETE
+    // archives an uncompleted sale, per Sale docs) ONLY after
+    // verifying the credit balance has not moved, then a fresh
+    // sale is created. Balance moved = never abandon, needs staff.
+    if (saleId) {
+      const old = await ls(`Sale/${saleId}.json?load_relations=["SalePayments"]`, {}, "gift-sale-read");
+      const oldPayments = asArray(old?.Sale?.SalePayments?.SalePayment).filter((p: any) => !isTrue(p.archived));
+      const depositLeg = oldPayments.find((p: any) =>
+        Math.abs(Number(p.amount) + amount) < 0.005 &&
+        String(p.paymentTypeID) === types.credit &&
+        String(p.creditAccountID ?? credit.id) === credit.id);
+      const collectedLegs = oldPayments.filter((p: any) =>
+        Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005);
+      const cleanCollected = collectedLegs.length === 1 &&
+        String(collectedLegs[0].paymentTypeID) === types.gift;
+      const poisoned = !isTrue(old?.Sale?.completed) && (
+        isTrue(old?.Sale?.archived) || isTrue(old?.Sale?.voided) || !depositLeg ||
+        collectedLegs.length > 1 ||
+        (collectedLegs.length === 1 && !cleanCollected) ||
+        // A collected leg already saved + a prior out-of-balance
+        // failure means completing this sale already proved bad.
+        (collectedLegs.length === 1 && /out of balance/i.test(order.error ?? "")));
+      if (poisoned) {
+        if (Math.abs(credit.balance - balanceBefore) > 0.005)
+          throw new LsError("balance-verify", 0,
+            `old sale ${saleId} poisoned but balance moved (before ${balanceBefore}, now ${credit.balance}) — not abandoning`);
+        if (!isTrue(old?.Sale?.archived))
+          await ls(`Sale/${saleId}.json`, { method: "DELETE" }, "gift-sale-archive");
+        const check = await ls(`CreditAccount/${credit.id}.json`, {}, "credit-account-verify");
+        const balNow = Number(check.CreditAccount.balance) || 0;
+        if (Math.abs(balNow - balanceBefore) > 0.005)
+          throw new LsError("balance-verify", 0,
+            `balance changed archiving old sale ${saleId} (before ${balanceBefore}, now ${balNow})`);
+        await audit("gift-sale-abandoned", `gift:${order.public_code}`,
+          { oldSaleId: saleId, balance: balNow });
+        saleId = ""; balanceBefore = balNow;
+        await db.from("gift_money_orders").update({
+          ls_sale_id: null, ls_balance_before: balanceBefore,
+          updated_at: new Date().toISOString(),
+        }).eq("id", order.id);
+      }
+    }
     if (!saleId) {
       const sale = await ls("Sale.json", {
         method: "POST",
@@ -917,26 +966,17 @@ async function fulfilOrder(orderId: string): Promise<void> {
     const existing = await ls(`Sale/${saleId}.json?load_relations=["SalePayments"]`, {}, "gift-sale-read");
     const payments = asArray(existing?.Sale?.SalePayments?.SalePayment);
     const alreadyCollected = payments.some((p: any) =>
-      Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005 && !isTrue(p.archived));
+      Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005 &&
+      String(p.paymentTypeID) === types.gift && !isTrue(p.archived));
     if (!isTrue(existing?.Sale?.completed)) {
       // Lightspeed gift-card tutorial, Option 1 step 2: the completing
-      // PUT carries ONLY the new collected payment. Re-sending the
-      // existing deposit payment by salePaymentID made Lightspeed
-      // recompute it as out of balance (400 on the Dec 17 $10 test:
-      // total 0, deposit -10 already on sale, +10 must be the only
-      // payment in the PUT so calcPayments nets to 0). remoteReference
-      // is a unique ID per SalePayment, so deposit/stripe legs differ.
-      // Retry-safe: if the +amount leg is already on the sale, PUT
-      // completed:true with no payments — never a second deposit leg.
+      // PUT carries ONLY the new collected payment, minimal payload
+      // amount + paymentTypeID. If that leg is already on a clean
+      // sale, PUT completed:true with no payments — never a second leg.
       await ls(`Sale/${saleId}.json`, {
         method: "PUT",
         body: JSON.stringify(alreadyCollected ? { completed: true } : {
           completed: true,
-          // Minimal tutorial payload: amount + paymentTypeID only.
-          // Extra paymentID (Stripe PI) / remoteReference / employee /
-          // register fields on a Credit Card tender made Lightspeed
-          // treat +10 as a refund: 400 out of balance, refunds
-          // insufficient. Stripe PI stays in our DB + staff email.
           SalePayments: { SalePayment: [{
             amount, paymentTypeID: types.gift,
           }] },
