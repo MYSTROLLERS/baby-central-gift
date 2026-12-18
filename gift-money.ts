@@ -309,10 +309,17 @@ const searchableName = (c: any) =>
   normalizeName([c.firstName, c.lastName, c.company].filter(Boolean).join(" "));
 const likePattern = (pattern: string) => encodeURIComponent(`~,${pattern}`);
 function nextCustomerPage(d: any): string {
-  const next = clean(d?.["@attributes"]?.next, 2000);
-  if (!next) return "";
-  const path = next.replace(/^.*\/Account\/[^/]+\//, "");
-  return path.startsWith("Customer.json") ? path : "";
+  const raw = d?.["@attributes"]?.next;
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  // Lightspeed returns an absolute next URL; it may also arrive
+  // relative or with &amp; separators. ls() prepends
+  // /Account/{id}/ itself, so strip everything up to Customer.json
+  // and hand ls() a bare relative path — never an absolute URL.
+  const next = raw.trim().replace(/&amp;/g, "&");
+  const i = next.indexOf("Customer.json");
+  if (i < 0) return "";
+  const path = next.slice(i);
+  return path === "Customer.json" || path.startsWith("Customer.json?") ? path : "";
 }
 type CustomerFetch = { customers: any[]; pages: number; failures: number; truncated: boolean };
 async function fetchCustomerPages(
@@ -323,13 +330,32 @@ async function fetchCustomerPages(
   let pages = 0, failures = 0, truncated = false;
   for (const initial of initialUrls) {
     let url = initial;
+    const seenUrls = new Set<string>();
     for (let page = 0; page < maxPagesPerQuery && url; page++) {
+      if (seenUrls.has(url)) { truncated = true; break; } // next-loop guard
+      seenUrls.add(url);
       let d: any;
       try {
         d = await ls(url, {}, "gift-customer-search");
-      } catch {
-        failures++; // ls() already logged stage/status; never log the query
-        break;
+      } catch (e: any) {
+        // One retry for rate-limit / server / timeout hiccups.
+        const status = Number(e?.status ?? 0);
+        if (status === 429 || status >= 500 || status === 0) {
+          await new Promise((r) => setTimeout(r, 800));
+          try { d = await ls(url, {}, "gift-customer-search-retry"); }
+          catch (e2: any) { e = e2; }
+        }
+        if (!d) {
+          failures++;
+          // Log stage/status/field/page only — never the query value.
+          const field = (url.split("?")[1] ?? "").split("&")
+            .map((kv) => kv.split("=")[0])
+            .find((k) => k.startsWith("Contact.") || k === "firstName" || k === "lastName" || k === "company") ?? "scan";
+          console.error("gift-money search failed stage=" + (e?.stage ?? "unknown"),
+            "status=" + (e?.status ?? "none"), "field=" + field, "page=" + page,
+            "message=" + clean(e?.lsMessage ?? e?.message ?? "", 160));
+          break;
+        }
       }
       pages++;
       for (const c of asArray(d?.Customer))
@@ -366,28 +392,30 @@ async function searchCustomer(req: Request, b: any, ip: string) {
     kind = "cell";
     const exact = (rows: any[]) => rows.filter((c) =>
       customerPhones(c).some((p: any) => phoneDigits(p.number) === cell));
-    // Narrow first: area, exchange and last-4 in order matches stored
-    // formats like (AAA) EEE-LLLL, AAA-EEE-LLLL and AAAEEELLLL alike,
-    // without pulling every customer who shares the last 4. Exact
-    // 10-digit match is still verified in code. If the narrow pattern
-    // finds nobody (odd stored format, or multi-% like unsupported),
-    // fall back to the broad last-4 scan, paginated.
-    const patterns = [
-      `%${cell.slice(0, 3)}%${cell.slice(3, 6)}%${cell.slice(6)}%`,
-      `%${cell.slice(-4)}%`,
-    ];
-    for (const pattern of patterns) {
-      const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
-        .map((f) => `${base}${f}=${likePattern(pattern)}`);
-      const got = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 8);
+    // Proven pattern only: broad last-4 contains, the exact syntax
+    // that found customers before the Dec 17 night fix. A narrow
+    // multi-% pattern (%AAA%EEE%LLLL%) was tried first and the live
+    // search then returned 502: if Lightspeed rejects that pattern,
+    // every field query fails. Exact 10-digit match is verified in
+    // code, paginated limit=100 following @attributes.next.
+    const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
+      .map((f) => `${base}${f}=${likePattern(`%${cell.slice(-4)}%`)}`);
+    fetched = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 8);
+    matches = exact(fetched.customers);
+    if (!matches.length && (fetched.failures || fetched.truncated)) {
+      // A failed/truncated field query must not poison the search:
+      // fall back to the kiosk-proven unfiltered scan (limit=100,
+      // follow next, exact digits in code) before giving up.
+      console.error("gift-money search fallback scan failures=" + fetched.failures,
+        "truncated=" + fetched.truncated, "candidates=" + fetched.customers.length);
+      const scan = await fetchCustomerPages(
+        [`Customer.json?load_relations=["Contact"]&archived=false&limit=100`],
+        20, (rows) => exact(rows).length >= 8);
+      matches = exact(scan.customers);
       fetched = {
-        customers: got.customers, pages: fetched.pages + got.pages,
-        failures: fetched.failures + got.failures,
-        truncated: fetched.truncated || got.truncated,
+        customers: scan.customers, pages: fetched.pages + scan.pages,
+        failures: scan.failures, truncated: scan.truncated,
       };
-      matches = exact(got.customers);
-      if (matches.length) break;
-      if (got.failures || got.truncated) break; // cannot claim "no customer"
     }
   } else if (normalizeName(name).split(/\s+/).filter((x) => x.length >= 2).length >= 2) {
     kind = "name";
@@ -407,6 +435,16 @@ async function searchCustomer(req: Request, b: any, ip: string) {
     ];
     fetched = await fetchCustomerPages(urls, 5, (rows) => verified(rows).length >= 8);
     matches = verified(fetched.customers);
+    if (!matches.length && (fetched.failures || fetched.truncated)) {
+      // Combined-field query may be rejected; fall back to the
+      // original single-field name queries, paginated.
+      const single = [last, first].flatMap((t) =>
+        ["lastName", "firstName"].map((f) => `${base}${f}=${likeValue(t)}`));
+      const got = await fetchCustomerPages(single, 5, (rows) => verified(rows).length >= 8);
+      matches = verified(got.customers);
+      fetched = { customers: got.customers, pages: fetched.pages + got.pages,
+        failures: got.failures, truncated: got.truncated };
+    }
   } else {
     return fail(req, "Enter the customer's 10-digit cell number. Or tap “Search by name instead” and enter first and last name.");
   }
