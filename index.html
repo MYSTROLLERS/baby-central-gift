@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Central — Send Gift Money</title>
+<meta name="description" content="Add gift money to a Baby Central customer's account. They get a text. No email needed.">
+<style>
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff7fa;color:#222}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+header{text-align:center;padding:18px 16px 4px}
+header img{max-width:230px;width:62%;height:auto}
+h1{font-size:28px;margin:8px 0 4px}
+.sub{color:#555;margin:0 0 6px;font-size:16px}
+main{max-width:560px;margin:0 auto;padding:12px 16px 44px}
+.card{background:#fff;border:1px solid #f0d7e2;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.step{font-size:13px;font-weight:700;letter-spacing:.08em;color:#c2437f;text-transform:uppercase;margin:0 0 8px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input,textarea{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;border-radius:12px;background:#fff}
+input:focus,textarea:focus{outline:2px solid #8ec9e8;border-color:#8ec9e8}
+button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:700;padding:15px 18px;width:100%}
+.primary{background:#2e9e62;color:#fff}.primary:disabled{background:#b9d8c6}
+.secondary{background:#eef6fb;color:#14507a}
+.linkbtn{background:none;color:#14507a;text-decoration:underline;font-size:15px;padding:10px}
+.result{display:block;width:100%;text-align:left;background:#fff;border:2px solid #e3e3e3;border-radius:14px;padding:14px;margin:10px 0;font-weight:600}
+.result small{display:block;color:#666;font-weight:400;margin-top:3px}
+.result.picked{border-color:#2e9e62;background:#eefaf2}
+.amounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0}
+.amounts button{background:#fff;border:2px solid #e3e3e3;color:#222;padding:16px 4px}
+.amounts button.picked{border-color:#c2437f;background:#fdeef4}
+.custombox{border:2px dashed #c2437f;background:#fff7fa;border-radius:16px;padding:14px;margin:14px 0 4px}
+.custombox label{margin-top:0}
+.customrow{display:flex;align-items:center;gap:8px;background:#fff;border:1.5px solid #ccc;border-radius:12px;padding:0 13px}
+.customrow span{font-size:20px;font-weight:800;color:#c2437f}
+.customrow input{border:0;padding-left:0;padding-right:0}
+.customrow input:focus{outline:none}
+.custombox.picked{border-style:solid;background:#fdeef4}
+.or{text-align:center;color:#888;font-weight:700;margin:12px 0 0}
+.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0;display:none}
+.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:12px;padding:14px;margin:12px 0;display:none}
+.hint{color:#666;font-size:14px;margin:6px 0 0}
+.check{display:flex;gap:10px;align-items:flex-start;font-weight:600;margin:16px 0}
+.check input{width:24px;height:24px;flex:none;margin-top:1px}
+.hidden{display:none!important}
+footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
+.big{font-size:22px;font-weight:800}
+</style>
+</head>
+<body>
+<div class="stripes"></div>
+<header>
+  <img src="logo.png" alt="Baby Central">
+  <h1>Send Gift Money</h1>
+  <p class="sub">Add money to a customer's Baby Central account.<br>They get a text. No email needed.</p>
+</header>
+<main>
+  <div id="msg" class="err" role="alert"></div>
+  <div id="done" class="ok"></div>
+
+  <section class="card" id="step1">
+    <p class="step">Step 1 — Find the customer</p>
+    <div id="cellSearch">
+      <label for="cell">Customer's cell number</label>
+      <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="917-555-1234">
+      <p class="hint">Best way. We match the exact cell number on their account.</p>
+      <p style="margin:14px 0 0"><button class="secondary" id="searchCellBtn">Search by cell number</button></p>
+      <button class="linkbtn" id="showName" type="button">Don't know the cell? Search by name instead</button>
+    </div>
+    <div id="nameSearch" class="hidden">
+      <label for="custName">Customer's first and last name</label>
+      <input id="custName" type="text" autocomplete="off" placeholder="Sarah Cohen">
+      <p style="margin:14px 0 0"><button class="secondary" id="searchNameBtn">Search by name</button></p>
+      <button class="linkbtn" id="showCell" type="button">Search by cell number instead</button>
+    </div>
+    <div id="results"></div>
+    <div id="recipientCellWrap" class="hidden">
+      <label for="recipientCell">Customer's cell number for the text</label>
+      <input id="recipientCell" type="tel" inputmode="tel" placeholder="917-555-1234">
+      <p class="hint">We do not have a cell number on this account yet.</p>
+    </div>
+  </section>
+
+  <section class="card hidden" id="step2">
+    <p class="step">Step 2 — How much?</p>
+    <div class="amounts" id="amounts"></div>
+    <p class="or">— or —</p>
+    <div class="custombox" id="customBox">
+      <label for="custom">Custom amount</label>
+      <div class="customrow"><span>$</span>
+        <input id="custom" type="number" inputmode="numeric" min="10" max="500" step="1" placeholder="Enter amount, like 75"></div>
+      <p class="hint">Any amount from $10 to $500.</p>
+    </div>
+    <label for="fromName">Who is this gift from?</label>
+    <input id="fromName" type="text" autocomplete="name" placeholder="Aunt Sara">
+    <label for="message">Message (optional)</label>
+    <textarea id="message" rows="3" maxlength="240" placeholder="Mazel tov on the baby!"></textarea>
+  </section>
+
+  <section class="card hidden" id="step3">
+    <p class="step">Step 3 — Your information and pay</p>
+    <label for="buyerName">Your name</label>
+    <input id="buyerName" type="text" autocomplete="name">
+    <label for="buyerPhone">Your cell number</label>
+    <input id="buyerPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="917-555-1234">
+    <label for="buyerEmail">Your email for the receipt (optional)</label>
+    <input id="buyerEmail" type="email" autocomplete="email">
+    <label class="check"><input type="checkbox" id="confirm">
+      <span id="confirmText">This is the right customer.</span></label>
+    <button class="primary" id="payBtn">Pay securely</button>
+    <p class="hint">Card, Apple Pay, or Google Pay on the next screen.
+    We never take card numbers by phone. Gift money has no expiration date
+    and is for use at Baby Central in store.</p>
+  </section>
+</main>
+<footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
+<script src="config.js"></script>
+<script>
+"use strict";
+const CFG = window.GIFT_CONFIG || {};
+const $ = (id) => document.getElementById(id);
+const DEMO = new URLSearchParams(location.search).has("demo");
+let picked = null, amountCents = 10000;
+const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
+function showErr(t){ const m=$("msg"); m.textContent=t||""; m.style.display=t?"block":"none";
+  if(t) m.scrollIntoView({behavior:"smooth",block:"center"}); }
+async function api(action, body){
+  if (DEMO) return demoApi(action, body);
+  const r = await fetch(CFG.apiBase, {method:"POST",
+    headers:{"Content-Type":"application/json"}, body:JSON.stringify({action,...body})});
+  const d = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(d.error || "Something went wrong. Please call Baby Central at 718-372-2229.");
+  return d;
+}
+function demoApi(action, body){
+  if (action==="search-customer") return Promise.resolve({ok:true,customers:[
+    {displayName:"Sarah C.",city:"Brooklyn",state:"NY",phoneLast4:"1234",hasCell:true,selectionToken:"demo-1"},
+    {displayName:"Sarah C.",city:"Brooklyn",state:"NY",phoneLast4:"9876",hasCell:true,selectionToken:"demo-2"}]});
+  if (action==="create-checkout") return Promise.resolve({ok:true,code:"GM-DEMO1",checkoutUrl:"#demo-paid"});
+  if (action==="gift-status") return Promise.resolve({ok:true,code:body.code,status:"fulfilled",
+    amount:"$100",fromName:"Aunt Sara",recipientFirstName:"Sarah",textSent:true});
+  return Promise.resolve({ok:true});
+}
+async function search(body, btn){
+  showErr(""); btn.disabled=true; btn.textContent="Searching…";
+  try {
+    const d = await api("search-customer", body);
+    renderResults(d.customers || []);
+    if (!(d.customers||[]).length)
+      showErr("No customer found. Check the number or name, or call Baby Central at 718-372-2229 and we will help.");
+  } catch(e){ showErr(e.message); }
+  btn.disabled=false; btn.textContent = body.cell ? "Search by cell number" : "Search by name";
+}
+function renderResults(list){
+  picked=null; $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
+  $("recipientCellWrap").classList.add("hidden");
+  const wrap=$("results"); wrap.innerHTML="";
+  if (list.length) {
+    const p=document.createElement("p"); p.className="hint";
+    p.textContent="Tap the right customer:"; wrap.appendChild(p);
+  }
+  list.forEach((c)=>{
+    const b=document.createElement("button"); b.type="button"; b.className="result";
+    const where=[c.city,c.state].filter(Boolean).join(", ");
+    b.innerHTML="";
+    b.append(document.createTextNode(c.displayName));
+    const s=document.createElement("small");
+    s.textContent=[where, c.phoneLast4?("cell ending "+c.phoneLast4):"no cell on file"]
+      .filter(Boolean).join(" · ");
+    b.appendChild(s);
+    b.onclick=()=>{
+      picked=c;
+      [...wrap.querySelectorAll(".result")].forEach(x=>x.classList.remove("picked"));
+      b.classList.add("picked");
+      $("recipientCellWrap").classList.toggle("hidden", !!c.hasCell);
+      $("confirmText").textContent="This is the right customer: "+c.displayName+
+        (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
+      $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
+      updatePay();
+      $("step2").scrollIntoView({behavior:"smooth"});
+    };
+    wrap.appendChild(b);
+  });
+}
+$("searchCellBtn").onclick=()=>{
+  const cell=$("cell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+  if (cell.length!==10) return showErr("Please enter the customer's full 10-digit cell number.");
+  search({cell}, $("searchCellBtn"));
+};
+$("searchNameBtn").onclick=()=>{
+  const name=$("custName").value.trim();
+  if (name.split(/\s+/).filter(x=>x.length>=2).length<2)
+    return showErr("Please enter the customer's first and last name.");
+  search({name}, $("searchNameBtn"));
+};
+$("showName").onclick=()=>{ $("cellSearch").classList.add("hidden"); $("nameSearch").classList.remove("hidden"); };
+$("showCell").onclick=()=>{ $("nameSearch").classList.add("hidden"); $("cellSearch").classList.remove("hidden"); };
+// Amounts
+(CFG.presets||[25,50,100,150,250]).forEach((dollars)=>{
+  const b=document.createElement("button"); b.type="button"; b.textContent="$"+dollars;
+  if (dollars*100===amountCents) b.classList.add("picked");
+  b.onclick=()=>{ amountCents=dollars*100; $("custom").value="";
+    $("customBox").classList.remove("picked");
+    [...$("amounts").children].forEach(x=>x.classList.remove("picked"));
+    b.classList.add("picked"); updatePay(); };
+  $("amounts").appendChild(b);
+});
+$("custom").oninput=()=>{
+  const v=Math.round(Number($("custom").value)||0);
+  $("customBox").classList.toggle("picked", v>0);
+  if (v>0){ amountCents=v*100;
+    [...$("amounts").children].forEach(x=>x.classList.remove("picked")); }
+  updatePay();
+};
+function updatePay(){ $("payBtn").textContent="Pay "+money(amountCents)+" securely"; }
+updatePay();
+$("payBtn").onclick=async()=>{
+  showErr("");
+  if (!picked) return showErr("Please find and tap the customer first.");
+  const btn=$("payBtn"); btn.disabled=true; btn.textContent="Opening secure payment…";
+  try {
+    const d=await api("create-checkout",{
+      selectionToken:picked.selectionToken, amountCents,
+      fromName:$("fromName").value.trim(), message:$("message").value.trim(),
+      buyerName:$("buyerName").value.trim(), buyerPhone:$("buyerPhone").value.trim(),
+      buyerEmail:$("buyerEmail").value.trim(),
+      recipientCell:$("recipientCell").value.trim(),
+      confirmRecipient:$("confirm").checked
+    });
+    if (DEMO) { showDone({code:d.code,amount:money(amountCents),
+      fromName:$("fromName").value.trim()||"you",
+      recipientFirstName:picked.displayName.split(" ")[0],textSent:true,status:"fulfilled"}); return; }
+    location.href=d.checkoutUrl;
+  } catch(e){ showErr(e.message); btn.disabled=false; updatePay(); }
+};
+function showDone(d){
+  const el=$("done"); el.style.display="block";
+  el.innerHTML="";
+  const h=document.createElement("div"); h.className="big"; h.textContent="Thank you!";
+  const p=document.createElement("p");
+  p.textContent = d.status==="fulfilled"
+    ? d.amount+" from "+d.fromName+" is now in "+d.recipientFirstName+
+      "'s Baby Central account."+(d.textSent?" We texted them.":"")
+    : "Your payment went through. We are adding "+d.amount+" to "+
+      d.recipientFirstName+"'s account now — gift "+d.code+".";
+  el.append(h,p);
+  ["step1","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
+  el.scrollIntoView({behavior:"smooth"});
+}
+// Return from Stripe: ?paid=GM-XXXXXX — poll until fulfilled.
+(async()=>{
+  const q=new URLSearchParams(location.search);
+  if (q.has("cancelled")) showErr("Payment was cancelled. No money was taken.");
+  const code=q.get("paid");
+  if (!code) return;
+  for (let i=0;i<10;i++){
+    try {
+      const d=await api("gift-status",{code});
+      showDone(d);
+      if (d.status==="fulfilled") return;
+    } catch(e){ /* keep polling briefly */ }
+    await new Promise(r=>setTimeout(r,3000));
+  }
+})();
+</script>
+</body>
+</html>

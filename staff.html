@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Central — Gift Money Staff</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#f7f7f7;color:#222}
+.stripes{height:12px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:24px}.card{background:#fff;border:1px solid #e3e3e3;border-radius:16px;padding:16px;margin:12px 0}
+label{display:block;font-weight:600;margin:12px 0 6px}
+input,select{width:100%;font-size:17px;padding:12px;border:1.5px solid #ccc;border-radius:12px}
+button{cursor:pointer;border:0;border-radius:12px;font-size:16px;font-weight:700;padding:13px 16px;background:#2e9e62;color:#fff}
+button.alt{background:#eef6fb;color:#14507a}button.warn{background:#c2437f}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1}
+.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;display:none;margin:12px 0}
+.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:12px;padding:12px;display:none;margin:12px 0}
+.badge{display:inline-block;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;background:#eee}
+.badge.good{background:#d9f2e2}.badge.bad{background:#fdecec}.badge.wait{background:#fff3cd}
+small{color:#666}.hidden{display:none!important}
+textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-radius:10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.actions button{flex:1;min-width:150px}
+</style>
+</head>
+<body>
+<div class="stripes"></div>
+<main>
+  <h1>Gift Money — Staff</h1>
+  <div id="msg" class="err"></div><div id="ok" class="ok"></div>
+
+  <section class="card" id="pinCard">
+    <label for="pin">Your staff PIN (same as Lightspeed)</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+    <p><button id="unlockBtn" style="width:100%">Unlock</button></p>
+  </section>
+
+  <section class="card hidden" id="searchCard">
+    <div class="row">
+      <div><label for="q">Search name, phone, or gift code</label>
+      <input id="q" type="search" placeholder="Sarah, 1234, GM-…"></div>
+      <div><label for="status">Status</label>
+      <select id="status">
+        <option value="">All</option>
+        <option value="fulfilled">Done</option>
+        <option value="needs_staff">Needs staff</option>
+        <option value="paid">Paid, adding</option>
+        <option value="pending_payment">Not paid yet</option>
+        <option value="refund_flagged">Refund / dispute</option>
+      </select></div>
+    </div>
+    <p><button id="searchBtn" style="width:100%">Search gifts</button></p>
+    <p><small>Send buyers this link: <b>gift.mystrollers.com</b></small></p>
+  </section>
+
+  <div id="list"></div>
+</main>
+<script src="config.js"></script>
+<script>
+"use strict";
+const CFG=window.GIFT_CONFIG||{}; const $=(id)=>document.getElementById(id);
+const DEMO=new URLSearchParams(location.search).has("demo");
+let staffToken="";
+function show(id,t){const e=$(id);e.textContent=t||"";e.style.display=t?"block":"none";}
+async function api(action,body){
+  if(DEMO) return demoApi(action,body);
+  const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action,staffToken,...body})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||"Something went wrong.");
+  return d;
+}
+function demoApi(action){
+  if(action==="staff-unlock") return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike"});
+  if(action==="staff-search") return Promise.resolve({ok:true,orders:[
+    {id:"1",code:"GM-ABC123",status:"fulfilled",recipientName:"Sarah Cohen",recipientPhone:"9175551234",
+     buyerName:"Sara Levi",buyerPhone:"7185559876",fromName:"Aunt Sara",message:"Mazel tov!",
+     amount:"$100",noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
+     createdAt:new Date().toISOString(),
+     textPreview:"Hi Sarah, good news from Baby Central! Aunt Sara added $100 to your Baby Central account. Message: \"Mazel tov!\" Use it in store anytime — just give your name at the counter. Questions? Call 718-372-2229."},
+    {id:"2",code:"GM-XYZ789",status:"needs_staff",recipientName:"Rachel Gold",recipientPhone:"9175555555",
+     buyerName:"Dovid Gold",buyerPhone:"7185551111",fromName:"Dovid",message:"",
+     amount:"$250",noteStatus:"pending",textStatus:"pending",
+     error:"balance-verify 0 balance moved 0 cents",createdAt:new Date().toISOString(),textPreview:""}]});
+  return Promise.resolve({ok:true,message:"Done (demo).",textStatus:"manual_pending"});
+}
+$("unlockBtn").onclick=async()=>{
+  show("msg",""); 
+  try{
+    const d=await api("staff-unlock",{pin:$("pin").value.trim()});
+    staffToken=d.staffToken;
+    $("pinCard").classList.add("hidden"); $("searchCard").classList.remove("hidden");
+    show("ok","Hello "+d.employeeName+".");
+    search();
+  }catch(e){show("msg",e.message);}
+};
+async function search(){
+  show("msg","");
+  try{
+    const d=await api("staff-search",{query:$("q").value.trim(),status:$("status").value});
+    render(d.orders||[]);
+  }catch(e){show("msg",e.message);}
+}
+$("searchBtn").onclick=search;
+function badge(status){
+  const map={fulfilled:["Done","good"],needs_staff:["Needs staff","bad"],
+    refund_flagged:["Refund / dispute","bad"],paid:["Paid, adding","wait"],
+    pending_payment:["Not paid yet","wait"],expired:["Expired",""],cancelled:["Cancelled",""]};
+  const [t,c]=map[status]||[status,""];
+  return '<span class="badge '+c+'">'+t+"</span>";
+}
+function render(orders){
+  const list=$("list"); list.innerHTML="";
+  if(!orders.length){list.innerHTML='<section class="card">No gifts found.</section>';return;}
+  orders.forEach((o)=>{
+    const card=document.createElement("section"); card.className="card";
+    const when=o.createdAt?new Date(o.createdAt).toLocaleString():"";
+    card.innerHTML="<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+"</div>"+
+      "<small>"+o.code+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
+      "<br>Recipient cell "+o.recipientPhone+" · note: "+o.noteStatus+" · text: "+o.textStatus+
+      (o.message?"<br>Message: ":"")+"</small>"+
+      (o.error?'<p style="color:#8a1f1f"></p>':"");
+    card.querySelectorAll("b")[1].textContent=o.recipientName;
+    card.querySelectorAll("b")[2].textContent=o.fromName;
+    if(o.message) card.querySelector("small").append(document.createTextNode(o.message));
+    if(o.error) card.querySelector("p").textContent=o.error;
+    if(o.textPreview && ["manual_pending","failed","pending"].includes(o.textStatus)){
+      const ta=document.createElement("textarea"); ta.rows=4; ta.readOnly=true; ta.value=o.textPreview;
+      card.appendChild(ta);
+    }
+    const actions=document.createElement("div"); actions.className="actions";
+    const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
+      if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);};
+    if(o.status==="fulfilled"){
+      mk("Resend text","alt",()=>act("staff-resend-text",o.id));
+      if(o.textStatus!=="sent"&&o.textStatus!=="manual_sent")
+        mk("Mark text sent","",()=>act("staff-mark-text-sent",o.id));
+    }
+    if(["paid","needs_staff"].includes(o.status))
+      mk("Retry adding money","warn",()=>act("staff-retry",o.id));
+    card.appendChild(actions);
+    list.appendChild(card);
+  });
+}
+async function act(action,orderId){
+  show("msg","");show("ok","");
+  try{const d=await api(action,{orderId});show("ok",d.message||"Done.");search();}
+  catch(e){show("msg",e.message);}
+}
+</script>
+</body>
+</html>

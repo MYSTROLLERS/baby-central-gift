@@ -1,0 +1,955 @@
+// Baby Central gift money backend — Supabase Edge Function (Deno/TS).
+// Dec 17, 2026. NOT deployed. No secrets in code: env only.
+//
+// Mike's flow: staff send buyer a link -> buyer searches the customer
+// by CELL NUMBER first (name fallback) -> picks the masked result ->
+// amount + who it is from + message -> pays on Stripe Checkout (card /
+// Apple Pay / Google Pay, never a card number by phone) -> webhook ->
+// money added as a deposit to that customer's Lightspeed credit
+// account + note appended on the customer (who gave + how much) ->
+// recipient gets a text. No recipient email anywhere.
+//
+// Reuses kiosk patterns/tables in the same Supabase project:
+// kiosk_oauth_tokens (Lightspeed OAuth, already connected Dec 17 2026),
+// kiosk_staff_pins (per-worker PINs), kiosk_audit (rate limits/audit).
+// New tables: sql/schema.sql (gift_money_orders/events/search_tokens).
+//
+// Actions (POST JSON {action,...}):
+//   health | search-customer | create-checkout | gift-status |
+//   staff-unlock | staff-search | staff-resend-text |
+//   staff-retry | staff-mark-text-sent
+// Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
+
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const env = (k: string) => Deno.env.get(k) ?? "";
+const SUPABASE_URL = env("SUPABASE_URL");
+function resolveServiceKey(): { key: string; source: string } {
+  const raw = env("SUPABASE_SECRET_KEYS");
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const named = parsed?.default ?? Object.values(parsed ?? {})[0];
+      if (typeof named === "string" && named) return { key: named, source: "SUPABASE_SECRET_KEYS" };
+    } catch { console.error("gift-money env SUPABASE_SECRET_KEYS is not valid JSON"); }
+  }
+  const legacy = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (legacy) return { key: legacy, source: "SUPABASE_SERVICE_ROLE_KEY" };
+  return { key: "", source: "none" };
+}
+const { key: SERVICE_KEY, source: SERVICE_KEY_SOURCE } = resolveServiceKey();
+const LS_CLIENT_ID = env("LIGHTSPEED_CLIENT_ID");
+const LS_CLIENT_SECRET = env("LIGHTSPEED_CLIENT_SECRET");
+const LS_ACCOUNT_ID = env("LIGHTSPEED_ACCOUNT_ID");
+const LS_SHOP_ID = env("LIGHTSPEED_SHOP_ID");
+const LS_EMPLOYEE_ID = env("LIGHTSPEED_EMPLOYEE_ID");
+const LS_REGISTER_ID = env("LIGHTSPEED_REGISTER_ID");
+// Optional: payment type that records the Stripe money in Lightspeed.
+// Create one in Retail named "Gift Money - Stripe" and set its ID, or
+// leave unset and the backend finds it by name, else falls back to the
+// Credit Card type (flagged in the order error/audit for accounting).
+const LS_GIFT_PAYMENT_TYPE_ID = env("LIGHTSPEED_GIFT_PAYMENT_TYPE_ID");
+const STRIPE_SECRET_KEY = env("STRIPE_SECRET_KEY");
+const STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET");
+const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256");
+// Mike: separate URL. Primary gift.mystrollers.com;
+// gift.babycentralny.com alias redirects to it (see README DNS).
+const GIFT_PAGE_URL = env("GIFT_PAGE_URL") || "https://gift.mystrollers.com/";
+const ALLOWED_ORIGINS = (env("GIFT_ALLOWED_ORIGINS") ||
+  "https://mystrollers.github.io,https://app.mystrollers.com,https://gift.mystrollers.com")
+  .split(",").map((s) => s.trim());
+const MIN_CENTS = Math.max(100, Number(env("GIFT_MIN_CENTS")) || 1000);   // $10
+const MAX_CENTS = Math.min(200000, Number(env("GIFT_MAX_CENTS")) || 50000); // $500
+// Text provider: ikeono | twilio | manual (default manual = staff queue,
+// nothing breaks before a provider is connected).
+// Staff email on every completed gift (Mike Dec 17 2026): Resend,
+// same key as registry/kiosk. Recipients env-overridable.
+const RESEND_API_KEY = env("RESEND_API_KEY");
+const GIFT_NOTIFY_EMAILS = (env("GIFT_NOTIFY_EMAILS") || "orders1@mystrollers.com")
+  .split(",").map((x) => x.trim()).filter(Boolean);
+const GIFT_EMAIL_FROM = env("GIFT_EMAIL_FROM") || "Baby Central <quotes@mystrollers.com>";
+const TEXT_PROVIDER = (env("TEXT_PROVIDER") || "manual").toLowerCase();
+const IKEONO_API_KEY = env("IKEONO_API_KEY");
+const IKEONO_API_BASE = env("IKEONO_API_BASE") || "https://api.ikeono.com";
+const TWILIO_ACCOUNT_SID = env("TWILIO_ACCOUNT_SID");
+const TWILIO_AUTH_TOKEN = env("TWILIO_AUTH_TOKEN");
+const TWILIO_FROM = env("TWILIO_FROM_NUMBER"); // E.164, A2P-registered
+const LS_API = "https://api.lightspeedapp.com/API/V3";
+const LS_AUTH = "https://cloud.lightspeedapp.com/auth/oauth";
+
+const fetchTimeout = (input: any, init: any = {}, ms = 15000) =>
+  fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(ms) });
+const dbFetch = (input: any, init: any = {}) => {
+  const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
+  const auth = headers.get("authorization") ?? "";
+  if (SERVICE_KEY.startsWith("sb_") && auth.includes(SERVICE_KEY)) headers.delete("authorization");
+  if (SERVICE_KEY && !headers.get("apikey")) headers.set("apikey", SERVICE_KEY);
+  return fetchTimeout(input, { ...init, headers }, 10000);
+};
+const db = createClient(SUPABASE_URL, SERVICE_KEY, {
+  auth: { persistSession: false }, global: { fetch: dbFetch },
+});
+function logDbError(stage: string, error: any) {
+  if (error) console.error("gift-money db", stage, error.code ?? "", String(error.message ?? error).slice(0, 300));
+}
+function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip");
+  if (cf) return cf.trim().toLowerCase();
+  const real = req.headers.get("x-real-ip");
+  if (real) return real.trim().toLowerCase();
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return (xff.split(",").pop() ?? "").trim().toLowerCase();
+  return "unknown";
+}
+function cors(req: Request) {
+  const origin = req.headers.get("origin") ?? "";
+  const allow = ALLOWED_ORIGINS.includes("*") || ALLOWED_ORIGINS.includes(origin)
+    ? origin || "*" : ALLOWED_ORIGINS[0];
+  return {
+    "Access-Control-Allow-Origin": allow,
+    "Access-Control-Allow-Headers": "content-type, authorization",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  };
+}
+const json = (req: Request, body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...cors(req) } });
+const fail = (req: Request, msg: string, status = 400) => json(req, { error: msg }, status);
+const GENERIC = "Something went wrong. Please call Baby Central at 718-372-2229.";
+const digits = (s: unknown) => String(s ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+const clean = (s: unknown, max = 200) => String(s ?? "").trim().replace(/\s+/g, " ").slice(0, max);
+const isEmail = (s: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s);
+const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
+const asArray = (v: any) => (Array.isArray(v) ? v : v ? [v] : []);
+const isTrue = (v: any) => v === true || v === "true";
+const notArchived = (x: any) => x && !isTrue(x.archived);
+async function sha256(s: string) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function hmacHex(secret: string, msg: string) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(msg));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const timingSafeEq = (a: string, b: string) => {
+  if (a.length !== b.length) return false;
+  let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+};
+
+// ---------- rate limit + audit (shared kiosk_audit) ----------
+async function rateLimited(key: string, maxPerHour: number): Promise<boolean> {
+  const since = new Date(Date.now() - 3600_000).toISOString();
+  const { count, error } = await db.from("kiosk_audit").select("id", { count: "exact", head: true })
+    .eq("rate_key", key).gte("created_at", since);
+  logDbError("rate-limit", error);
+  return (count ?? 0) >= maxPerHour;
+}
+async function audit(event: string, rateKey: string, detail: Record<string, unknown> = {}) {
+  const { error } = await db.from("kiosk_audit").insert({ event, rate_key: rateKey, detail });
+  logDbError("audit", error);
+}
+
+// ---------- Lightspeed (same OAuth connection as kiosk) ----------
+let cachedToken = "", cachedTokenExp = 0;
+async function lsToken(): Promise<string> {
+  if (cachedToken && cachedTokenExp > Date.now() + 60_000) return cachedToken;
+  const { data, error } = await db.from("kiosk_oauth_tokens").select("*")
+    .eq("provider", "lightspeed").maybeSingle();
+  logDbError("token-lookup", error);
+  if (!data) throw new Error("Lightspeed is not connected yet.");
+  if (new Date(data.expires_at).getTime() > Date.now() + 60_000) {
+    cachedToken = data.access_token; cachedTokenExp = new Date(data.expires_at).getTime();
+    return cachedToken;
+  }
+  const r = await fetchTimeout(`${LS_AUTH}/token`, {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token", client_id: LS_CLIENT_ID,
+      client_secret: LS_CLIENT_SECRET, refresh_token: data.refresh_token,
+    }),
+  });
+  if (!r.ok) throw new Error("Lightspeed connection expired. Please call the store.");
+  const t = await r.json();
+  await db.from("kiosk_oauth_tokens").update({
+    access_token: t.access_token, refresh_token: t.refresh_token ?? data.refresh_token,
+    expires_at: new Date(Date.now() + (t.expires_in ?? 3600) * 1000).toISOString(),
+    updated_at: new Date().toISOString(),
+  }).eq("provider", "lightspeed");
+  cachedToken = t.access_token;
+  cachedTokenExp = Date.now() + (t.expires_in ?? 3600) * 1000;
+  return cachedToken;
+}
+let cachedAccountId = LS_ACCOUNT_ID, cachedShopId = LS_SHOP_ID,
+  cachedEmployeeId = LS_EMPLOYEE_ID, cachedRegisterId = LS_REGISTER_ID;
+class LsError extends Error {
+  stage: string; status: number; lsMessage: string;
+  constructor(stage: string, status: number, lsMessage: string) {
+    super(GENERIC); this.stage = stage; this.status = status; this.lsMessage = lsMessage;
+  }
+}
+async function accountId(): Promise<string> {
+  if (cachedAccountId) return cachedAccountId;
+  const token = await lsToken();
+  const r = await fetch(`${LS_API}/Account.json`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+  });
+  const body = await r.json().catch(() => ({}));
+  const acct = asArray(body.Account)[0];
+  if (!r.ok || !acct?.accountID) throw new Error(GENERIC);
+  cachedAccountId = String(acct.accountID);
+  return cachedAccountId;
+}
+async function ls(path: string, init: RequestInit = {}, stage = path.split("?")[0]): Promise<any> {
+  const token = await lsToken();
+  const acct = await accountId();
+  const r = await fetchTimeout(`${LS_API}/Account/${acct}/${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = clean(body?.message ?? body?.error ?? JSON.stringify(body), 300);
+    console.error("gift-money lightspeed stage=" + stage, "status=" + r.status, "message=" + msg);
+    throw new LsError(stage, r.status, msg);
+  }
+  return body;
+}
+async function shopId(): Promise<string> {
+  if (cachedShopId) return cachedShopId;
+  const d = await ls("Shop.json?limit=10");
+  const shop = asArray(d.Shop).find(notArchived) ?? asArray(d.Shop)[0];
+  if (!shop?.shopID) throw new Error(GENERIC);
+  cachedShopId = String(shop.shopID);
+  return cachedShopId;
+}
+async function employeeId(): Promise<string> {
+  if (cachedEmployeeId) return cachedEmployeeId;
+  const d = await ls("Employee.json?limit=10");
+  const emp = asArray(d.Employee).find(notArchived) ?? asArray(d.Employee)[0];
+  if (!emp?.employeeID) throw new Error(GENERIC);
+  cachedEmployeeId = String(emp.employeeID);
+  return cachedEmployeeId;
+}
+async function registerId(): Promise<string> {
+  if (cachedRegisterId) return cachedRegisterId;
+  const sid = await shopId();
+  const { data } = await db.from("kiosk_oauth_tokens").select("*")
+    .eq("provider", "lightspeed-register").maybeSingle();
+  try {
+    const meta = JSON.parse(data?.access_token || "{}");
+    if (meta.registerID && String(meta.shopID) === sid) {
+      cachedRegisterId = String(meta.registerID);
+      return cachedRegisterId;
+    }
+  } catch { /* rediscover below */ }
+  const d = await ls("Register.json?limit=100", {}, "register-discover");
+  const mine = asArray(d.Register)
+    .filter((r: any) => String(r.shopID) === sid && notArchived(r) && r.registerID)
+    .sort((a: any, b: any) => Number(a.registerID) - Number(b.registerID));
+  const reg = mine.find((r: any) => isTrue(r.open)) ?? mine[0];
+  if (!reg) throw new LsError("register-discover", 0, `no register for shop ${sid}`);
+  cachedRegisterId = String(reg.registerID);
+  return cachedRegisterId;
+}
+
+// ---------- customer search: CELL first, name fallback (Mike) ----------
+// Public page, so results are masked hard: first name + last initial,
+// city/state, phone last 4. No email, street address, balance, or
+// customerID ever reaches the buyer. Picking a result mints an opaque
+// single-use token (30 min) that maps server-side to the customer.
+// Cell search needs the full 10 digits (exact match verified in code),
+// so nobody can browse the customer list. Name fallback needs first
+// AND last name. Rate limits + audit (query kind only, never the text).
+const customerPhones = (c: any) => asArray(c?.Contact?.Phones?.ContactPhone)
+  .map((x: any) => ({ number: clean(x.number, 40), useType: clean(x.useType, 20) }))
+  .filter((x: any) => x.number);
+function bestPhone(c: any): string {
+  const phones = customerPhones(c);
+  const mobile = phones.find((p: any) => /mobile|cell/i.test(p.useType) && digits(p.number).length === 10);
+  const any10 = phones.find((p: any) => digits(p.number).length === 10);
+  return digits((mobile ?? any10)?.number ?? "");
+}
+const fullName = (c: any) =>
+  [c.firstName, c.lastName].map((x: any) => clean(x, 80)).filter(Boolean).join(" ") ||
+  clean(c.company, 120);
+function maskedCustomer(c: any) {
+  const first = clean(c.firstName, 80) || clean(c.company, 80).split(" ")[0];
+  const lastInitial = clean(c.lastName, 80).slice(0, 1);
+  const addr = asArray(c?.Contact?.Addresses?.ContactAddress)[0] ?? {};
+  const phone = bestPhone(c);
+  return {
+    displayName: lastInitial ? `${first} ${lastInitial}.` : first,
+    city: clean(addr.city, 60), state: clean(addr.state, 20),
+    phoneLast4: phone ? phone.slice(-4) : "",
+    hasCell: !!phone,
+  };
+}
+const likeValue = (v: string) => encodeURIComponent(`~,%${v.replace(/[%|,]/g, " ").trim()}%`);
+async function mintSearchToken(c: any): Promise<string> {
+  const token = crypto.randomUUID();
+  const { error } = await db.from("gift_search_tokens").insert({
+    token, customer_id: String(c.customerID), recipient_name: fullName(c),
+    recipient_phone: bestPhone(c),
+    expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+  });
+  if (error) { logDbError("search-token-save", error); throw new Error(GENERIC); }
+  return token;
+}
+async function searchCustomer(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-search:${ip}`, 30))
+    return fail(req, "Too many searches. Please wait a little, or call Baby Central at 718-372-2229.", 429);
+  const cell = digits(b.cell);
+  const name = clean(b.name, 80);
+  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=20&`;
+  let matches: any[] = [], kind = "";
+  if (cell.length === 10) {
+    kind = "cell";
+    // Stored formatting varies; last-4 like-search, exact digits in code.
+    const queries = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
+      .map((f) => `${base}${f}=${likeValue(cell.slice(-4))}`);
+    const pages = await Promise.all(queries.map((u) => ls(u, {}, "gift-customer-search").catch(() => null)));
+    const byId = new Map<string, any>();
+    for (const d of pages) for (const c of asArray(d?.Customer))
+      if (c.customerID && notArchived(c)) byId.set(String(c.customerID), c);
+    matches = [...byId.values()]
+      .filter((c) => customerPhones(c).some((p: any) => digits(p.number) === cell));
+  } else if (name.split(/\s+/).filter((x) => x.length >= 2).length >= 2) {
+    kind = "name";
+    const tokens = name.toLowerCase().split(/\s+/).filter((x) => x.length >= 2).slice(0, 3);
+    const queries: string[] = [];
+    for (const t of tokens) for (const f of ["firstName", "lastName"])
+      queries.push(`${base}${f}=${likeValue(t)}`);
+    const pages = await Promise.all(queries.map((u) => ls(u, {}, "gift-customer-search").catch(() => null)));
+    const byId = new Map<string, any>();
+    for (const d of pages) for (const c of asArray(d?.Customer))
+      if (c.customerID && notArchived(c)) byId.set(String(c.customerID), c);
+    // Every typed name part must appear in the customer's name.
+    matches = [...byId.values()].filter((c) => {
+      const n = fullName(c).toLowerCase();
+      return tokens.every((t) => n.includes(t));
+    });
+  } else {
+    return fail(req, "Enter the customer's 10-digit cell number. Or tap “Search by name instead” and enter first and last name.");
+  }
+  matches = matches.slice(0, 8);
+  await audit("gift-search", `gift-search:${ip}`, { kind, results: matches.length });
+  const customers = [];
+  for (const c of matches)
+    customers.push({ ...maskedCustomer(c), selectionToken: await mintSearchToken(c) });
+  return json(req, { ok: true, customers });
+}
+
+// ---------- Stripe Checkout ----------
+async function stripe(path: string, params: Record<string, string>, idempotencyKey?: string) {
+  const r = await fetchTimeout(`https://api.stripe.com/v1/${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${STRIPE_SECRET_KEY}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+    },
+    body: new URLSearchParams(params),
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    console.error("gift-money stripe", path, r.status, clean(body?.error?.message, 200));
+    throw new Error(GENERIC);
+  }
+  return body;
+}
+const publicCode = () =>
+  "GM-" + [...crypto.getRandomValues(new Uint8Array(4))]
+    .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("").slice(0, 6);
+
+async function createCheckout(req: Request, b: any, ip: string) {
+  if (!STRIPE_SECRET_KEY) return fail(req, GENERIC, 500);
+  const buyerName = clean(b.buyerName, 100);
+  const buyerPhone = digits(b.buyerPhone);
+  const buyerEmail = clean(b.buyerEmail, 200);
+  const fromName = clean(b.fromName, 80) || buyerName;
+  const message = clean(b.message, 240);
+  const amountCents = Math.round(Number(b.amountCents) || 0);
+  if (!buyerName || buyerPhone.length !== 10)
+    return fail(req, "Please enter your name and your 10-digit cell number.");
+  if (buyerEmail && !isEmail(buyerEmail))
+    return fail(req, "Please check your email, or leave it blank.");
+  if (!fromName) return fail(req, "Please enter who this gift is from.");
+  if (amountCents < MIN_CENTS || amountCents > MAX_CENTS)
+    return fail(req, `Please choose an amount from ${money(MIN_CENTS)} to ${money(MAX_CENTS)}. For more, call Baby Central at 718-372-2229.`);
+  if (b.confirmRecipient !== true)
+    return fail(req, "Please check the box that this is the right customer.");
+  const [rlIp, rlPhone] = await Promise.all([
+    rateLimited(`gift-checkout:${ip}`, 10), rateLimited(`gift-checkout:${buyerPhone}`, 5)]);
+  if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+
+  // Consume the single-use selection token.
+  const token = clean(b.selectionToken, 80);
+  const { data: sel, error: selErr } = await db.from("gift_search_tokens")
+    .select("*").eq("token", token).maybeSingle();
+  logDbError("search-token-lookup", selErr);
+  if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
+    return fail(req, "That search expired. Please search for the customer again.", 410);
+  // Recipient cell: Lightspeed cell wins; buyer may supply one only
+  // when none is on file (money still goes to the account either way).
+  let recipientPhone = digits(sel.recipient_phone);
+  let phoneSource = "lightspeed";
+  if (recipientPhone.length !== 10) {
+    recipientPhone = digits(b.recipientCell);
+    phoneSource = "buyer";
+    if (recipientPhone.length !== 10)
+      return fail(req, "We do not have a cell number for this customer. Please enter their cell number so we can text them.");
+  }
+  // Velocity guard: same recipient, last 24h paid/pending total.
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const { data: recent } = await db.from("gift_money_orders")
+    .select("amount_cents,status").eq("recipient_customer_id", sel.customer_id)
+    .gte("created_at", since).in("status", ["paid", "fulfilling", "fulfilled", "needs_staff"]);
+  const recentTotal = (recent ?? []).reduce((s: number, r: any) => s + r.amount_cents, 0);
+  if (recentTotal + amountCents > 100000)
+    return fail(req, "This customer has received a lot of gift money today. Please call Baby Central at 718-372-2229 and we will help.", 429);
+
+  const code = publicCode();
+  const { data: order, error: insErr } = await db.from("gift_money_orders").insert({
+    public_code: code, recipient_customer_id: sel.customer_id,
+    recipient_name: sel.recipient_name, recipient_phone: recipientPhone,
+    recipient_phone_source: phoneSource, buyer_name: buyerName,
+    buyer_phone: buyerPhone, buyer_email: buyerEmail || null,
+    from_name: fromName, message, amount_cents: amountCents,
+  }).select("*").single();
+  if (insErr || !order) { logDbError("order-insert", insErr); return fail(req, GENERIC, 500); }
+  await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
+
+  const session = await stripe("checkout/sessions", {
+    mode: "payment",
+    "payment_method_types[0]": "card",
+    "line_items[0][quantity]": "1",
+    "line_items[0][price_data][currency]": "usd",
+    "line_items[0][price_data][unit_amount]": String(amountCents),
+    "line_items[0][price_data][product_data][name]":
+      `Baby Central gift money for ${clean(sel.recipient_name.split(" ")[0], 40)}`,
+    "line_items[0][price_data][product_data][description]":
+      `From ${fromName}. Added to the customer's Baby Central account. No expiration date.`,
+    success_url: `${GIFT_PAGE_URL}?paid=${code}`,
+    cancel_url: `${GIFT_PAGE_URL}?cancelled=${code}`,
+    client_reference_id: order.id,
+    "metadata[order_id]": order.id,
+    "metadata[public_code]": code,
+    "payment_intent_data[metadata][order_id]": order.id,
+    "payment_intent_data[description]": `Baby Central gift money ${code} from ${fromName}`,
+    "phone_number_collection[enabled]": "true",
+    ...(buyerEmail ? { customer_email: buyerEmail } : {}),
+    expires_at: String(Math.floor(Date.now() / 1000) + 60 * 60),
+  }, `gift-checkout-${order.id}`);
+  await db.from("gift_money_orders").update({
+    stripe_session_id: session.id, updated_at: new Date().toISOString(),
+  }).eq("id", order.id);
+  await Promise.all([
+    audit("gift-checkout-created", `gift-checkout:${ip}`, { code, amountCents }),
+    audit("gift-checkout-created", `gift-checkout:${buyerPhone}`, { code })]);
+  return json(req, { ok: true, checkoutUrl: session.url, code });
+}
+
+async function giftStatus(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-status:${ip}`, 60)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  if (!/^GM-[A-Z0-9]{6}$/.test(code)) return fail(req, GENERIC, 400);
+  const { data } = await db.from("gift_money_orders")
+    .select("public_code,status,amount_cents,from_name,recipient_name,text_status,created_at")
+    .eq("public_code", code).maybeSingle();
+  if (!data) return fail(req, "Gift not found.", 404);
+  const first = clean(data.recipient_name, 80).split(" ")[0];
+  return json(req, {
+    ok: true, code: data.public_code, status: data.status,
+    amount: money(data.amount_cents), fromName: data.from_name,
+    recipientFirstName: first, textSent: data.text_status === "sent" || data.text_status === "manual_sent",
+  });
+}
+
+// ---------- fulfilment: Lightspeed deposit + customer note + text ----------
+// Deposit mechanics (Lightspeed docs, checked Dec 17 2026):
+// CreditAccount linked to customer; negative balance = deposit.
+// SalePayment: deposit = negative "Credit Account" payment with
+// creditAccountID + positive payment of the money collected.
+// Changelog two-step: POST Sale with the credit-account payment,
+// then PUT Sale attaching the collected payment and completing it.
+// Balance is re-read and must move by exactly the gift amount.
+let cachedPaymentTypes: { credit: string; gift: string; giftIsFallback: boolean } | null = null;
+async function paymentTypes() {
+  if (cachedPaymentTypes) return cachedPaymentTypes;
+  const d = await ls("PaymentType.json?limit=100", {}, "payment-types");
+  const types = asArray(d.PaymentType).filter(notArchived);
+  const byName = (re: RegExp) => types.find((t: any) => re.test(clean(t.name, 80)));
+  const credit = byName(/^credit account$/i) ?? types.find((t: any) => /credit.?account/i.test(clean(t.type, 40)));
+  let gift = LS_GIFT_PAYMENT_TYPE_ID
+    ? types.find((t: any) => String(t.paymentTypeID) === LS_GIFT_PAYMENT_TYPE_ID)
+    : byName(/gift money|stripe/i);
+  const giftIsFallback = !gift;
+  if (!gift) gift = byName(/^credit card$/i) ?? types.find((t: any) => /credit/i.test(clean(t.type, 40)));
+  if (!credit?.paymentTypeID || !gift?.paymentTypeID)
+    throw new LsError("payment-types", 0, "Credit Account / gift payment type not found");
+  cachedPaymentTypes = {
+    credit: String(credit.paymentTypeID), gift: String(gift.paymentTypeID), giftIsFallback,
+  };
+  return cachedPaymentTypes;
+}
+async function ensureCreditAccount(customerId: string): Promise<{ id: string; balance: number }> {
+  const cust = await ls(`Customer/${customerId}.json?load_relations=["CreditAccount"]`, {}, "customer-read");
+  const c = cust.Customer;
+  if (!c || !notArchived(c)) throw new LsError("customer-read", 404, "customer not found/archived");
+  let id = clean(c.creditAccountID, 20);
+  if (!id || id === "0") {
+    const list = await ls(`CreditAccount.json?customerID=${encodeURIComponent(customerId)}&limit=10`,
+      {}, "credit-account-list").catch(() => null);
+    const found = asArray(list?.CreditAccount).find((a: any) =>
+      notArchived(a) && !isTrue(a.giftCard) && String(a.customerID) === customerId);
+    if (found) id = String(found.creditAccountID);
+  }
+  if (!id || id === "0") {
+    // No code field: a code makes it a gift card (docs sample), and
+    // Mike wants money in the CUSTOMER account, not a gift-card code.
+    const created = await ls("CreditAccount.json", {
+      method: "POST",
+      body: JSON.stringify({ name: "Customer Credit Account", customerID: customerId }),
+    }, "credit-account-create");
+    id = String(created.CreditAccount.creditAccountID);
+    // Link it on the customer if Lightspeed did not.
+    await ls(`Customer/${customerId}.json`, {
+      method: "PUT", body: JSON.stringify({ creditAccountID: id }),
+    }, "customer-link-credit").catch((e) =>
+      console.error("gift-money customer-link-credit failed", e instanceof LsError ? e.lsMessage : ""));
+  }
+  const acct = await ls(`CreditAccount/${id}.json`, {}, "credit-account-read");
+  const a = acct.CreditAccount;
+  if (!a || isTrue(a.giftCard)) throw new LsError("credit-account-read", 0, "not a customer credit account");
+  return { id, balance: Number(a.balance) || 0 };
+}
+async function appendCustomerNote(order: any): Promise<boolean> {
+  const date = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York" });
+  const line = `[${date}] Gift money ${money(order.amount_cents)} from ${order.from_name}` +
+    (order.message ? ` — "${clean(order.message, 240)}"` : "") +
+    ` (${order.public_code})`;
+  try {
+    const d = await ls(`Customer/${order.recipient_customer_id}.json?load_relations=["Note"]`,
+      {}, "customer-note-read");
+    const existing = clean(asArray(d?.Customer?.Note)[0]?.note ?? d?.Customer?.Note?.note ?? "", 20000);
+    if (existing.includes(order.public_code)) return true; // already appended
+    const note = (existing ? existing + "\n" + line : line).slice(-8000);
+    await ls(`Customer/${order.recipient_customer_id}.json`, {
+      method: "PUT", body: JSON.stringify({ Note: { note, isPublic: false } }),
+    }, "customer-note-update");
+    // Verify: a silently-ignored Note PUT must not read as done.
+    const check = await ls(`Customer/${order.recipient_customer_id}.json?load_relations=["Note"]`,
+      {}, "customer-note-verify");
+    const after = String(asArray(check?.Customer?.Note)[0]?.note ?? check?.Customer?.Note?.note ?? "");
+    return after.includes(order.public_code);
+  } catch (e) {
+    console.error("gift-money note failed", order.public_code,
+      e instanceof LsError ? `${e.stage} ${e.status} ${e.lsMessage}` : String(e).slice(0, 200));
+    return false;
+  }
+}
+const recipientText = (order: any) =>
+  `Hi ${clean(order.recipient_name, 80).split(" ")[0]}, good news from Baby Central! ` +
+  `${order.from_name} added ${money(order.amount_cents)} to your Baby Central account.` +
+  (order.message ? ` Message: "${clean(order.message, 240)}"` : "") +
+  ` Use it in store anytime — just give your name at the counter. Questions? Call 718-372-2229.`;
+async function sendRecipientText(order: any): Promise<{ status: string; provider: string; id?: string }> {
+  const to = digits(order.recipient_phone);
+  if (to.length !== 10) return { status: "no_phone", provider: TEXT_PROVIDER };
+  const body = recipientText(order);
+  try {
+    if (TEXT_PROVIDER === "ikeono" && IKEONO_API_KEY) {
+      // Ikeono Partner API (ikeono.com/partner-api, checked Dec 17 2026):
+      // POST /v1/messages. Partner access + exact payload must be
+      // confirmed with Ikeono before go-live; failure falls to manual.
+      const r = await fetchTimeout(`${IKEONO_API_BASE}/v1/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${IKEONO_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ to: `+1${to}`, body }),
+      });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(`ikeono ${r.status} ${clean(out?.error ?? "", 120)}`);
+      return { status: "sent", provider: "ikeono", id: clean(out?.id ?? out?.messageId, 80) || undefined };
+    }
+    if (TEXT_PROVIDER === "twilio" && TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_FROM) {
+      const r = await fetchTimeout(
+        `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`, {
+          method: "POST",
+          headers: {
+            Authorization: "Basic " + btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`),
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({ To: `+1${to}`, From: TWILIO_FROM, Body: body }),
+        });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(`twilio ${r.status} ${clean(out?.message, 120)}`);
+      return { status: "sent", provider: "twilio", id: clean(out?.sid, 80) || undefined };
+    }
+  } catch (e) {
+    console.error("gift-money text failed", order.public_code, String(e).slice(0, 200));
+    return { status: "failed", provider: TEXT_PROVIDER };
+  }
+  return { status: "manual_pending", provider: "manual" };
+}
+
+
+// ---------- staff email (every transaction) ----------
+async function emailStaff(order: any, headline: string) {
+  if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return;
+  // Once per headline state: fulfilled / needs_staff / refund_flagged.
+  const marker = `${headline}:${order.public_code}`;
+  const { data: prior } = await db.from("kiosk_audit").select("id")
+    .eq("event", "gift-staff-email").eq("rate_key", `gift-email:${marker}`).limit(1);
+  if (prior?.length) return;
+  const esc = (v: unknown) => clean(v, 300).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const rows: [string, string][] = [
+    ["Gift", order.public_code], ["Amount", money(order.amount_cents)],
+    ["From (giver)", order.from_name], ["Buyer", `${order.buyer_name} ${order.buyer_phone}`],
+    ["Recipient", order.recipient_name], ["Recipient cell", order.recipient_phone],
+    ["Message", order.message || "—"], ["Status", headline],
+    ["Customer note", order.note_status ?? "pending"],
+    ["Recipient text", order.text_status ?? "pending"],
+    ["Lightspeed sale", order.ls_sale_id ?? "—"],
+    ...(order.error ? [["Needs attention", order.error] as [string, string]] : []),
+  ];
+  try {
+    const r = await fetchTimeout("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+        subject: `Gift money ${money(order.amount_cents)} from ${clean(order.from_name, 60)} to ${clean(order.recipient_name, 60)} — ${headline}`,
+        html: `<h2>${esc(headline)}</h2><table>` +
+          rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
+          `</table><p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
+      }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}`);
+    await audit("gift-staff-email", `gift-email:${marker}`, { to: GIFT_NOTIFY_EMAILS.length });
+  } catch (e) {
+    console.error("gift-money staff email failed", order.public_code, String(e).slice(0, 200));
+  }
+}
+
+// Claim + fulfil exactly once. Safe to call from webhook, staff retry,
+// or status poll: the status transition is the lock, ls_sale_id is
+// saved before the completing PUT, and an existing sale is inspected
+// instead of duplicated.
+async function fulfilOrder(orderId: string): Promise<void> {
+  const { data: claimed } = await db.from("gift_money_orders")
+    .update({ status: "fulfilling", updated_at: new Date().toISOString() })
+    .eq("id", orderId).in("status", ["paid", "needs_staff"])
+    .select("*").maybeSingle();
+  if (!claimed) return; // already fulfilling/fulfilled, or not paid
+  const order = claimed;
+  const amount = order.amount_cents / 100;
+  try {
+    const credit = await ensureCreditAccount(order.recipient_customer_id);
+    const types = await paymentTypes();
+    let saleId = clean(order.ls_sale_id, 20);
+    let balanceBefore = order.ls_balance_before != null ? Number(order.ls_balance_before) : credit.balance;
+    if (!saleId) {
+      const sale = await ls("Sale.json", {
+        method: "POST",
+        body: JSON.stringify({
+          customerID: order.recipient_customer_id, shopID: await shopId(),
+          employeeID: await employeeId(), registerID: await registerId(),
+          completed: false,
+          SalePayments: { SalePayment: [{
+            amount: -amount, paymentTypeID: types.credit,
+            creditAccountID: credit.id, employeeID: await employeeId(),
+            registerID: await registerId(), remoteReference: order.public_code,
+          }] },
+        }),
+      }, "gift-sale-create");
+      saleId = String(sale.Sale.saleID);
+      await db.from("gift_money_orders").update({
+        ls_sale_id: saleId, ls_credit_account_id: credit.id,
+        ls_balance_before: balanceBefore, updated_at: new Date().toISOString(),
+      }).eq("id", order.id);
+    }
+    // Complete with the collected Stripe money (skip if already done).
+    const existing = await ls(`Sale/${saleId}.json?load_relations=["SalePayments"]`, {}, "gift-sale-read");
+    const payments = asArray(existing?.Sale?.SalePayments?.SalePayment);
+    const alreadyCollected = payments.some((p: any) =>
+      Number(p.amount) > 0 && Math.abs(Number(p.amount) - amount) < 0.005 && !isTrue(p.archived));
+    if (!isTrue(existing?.Sale?.completed) || !alreadyCollected) {
+      await ls(`Sale/${saleId}.json`, {
+        method: "PUT",
+        body: JSON.stringify({
+          completed: true,
+          SalePayments: { SalePayment: [...payments
+            .filter((p: any) => !isTrue(p.archived))
+            .map((p: any) => ({ salePaymentID: p.salePaymentID })),
+          {
+            amount, paymentTypeID: types.gift,
+            employeeID: await employeeId(), registerID: await registerId(),
+            paymentID: clean(order.stripe_payment_intent, 80),
+            remoteReference: order.public_code,
+          }] },
+        }),
+      }, "gift-sale-complete");
+    }
+    const after = await ls(`CreditAccount/${credit.id}.json`, {}, "credit-account-verify");
+    const balanceAfter = Number(after.CreditAccount.balance) || 0;
+    const moved = Math.round((balanceBefore - balanceAfter) * 100);
+    if (moved !== order.amount_cents)
+      throw new LsError("balance-verify", 0,
+        `balance moved ${moved} cents, expected ${order.amount_cents} (before ${balanceBefore}, after ${balanceAfter})`);
+    const noteOk = await appendCustomerNote(order);
+    const text = await sendRecipientText(order);
+    await db.from("gift_money_orders").update({
+      status: "fulfilled", ls_credit_account_id: credit.id, ls_sale_id: saleId,
+      ls_balance_before: balanceBefore, ls_balance_after: balanceAfter,
+      note_status: noteOk ? "done" : "failed",
+      text_status: text.status, text_provider: text.provider,
+      text_message_id: text.id ?? null,
+      text_sent_at: text.status === "sent" ? new Date().toISOString() : null,
+      error: [
+        types.giftIsFallback ? "Recorded under Credit Card payment type — create 'Gift Money - Stripe' type." : "",
+        noteOk ? "" : "Customer note did not verify — add by hand.",
+        text.status === "failed" ? "Recipient text failed — resend from staff page." : "",
+        text.status === "manual_pending" ? "Text waiting in staff queue (manual provider)." : "",
+      ].filter(Boolean).join(" ") || null,
+      fulfilled_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    }).eq("id", order.id);
+    await audit("gift-fulfilled", `gift:${order.public_code}`,
+      { amountCents: order.amount_cents, noteOk, textStatus: text.status });
+    await emailStaff({ ...order, note_status: noteOk ? "done" : "failed",
+      text_status: text.status, ls_sale_id: saleId,
+      error: noteOk && text.status !== "failed" ? null : "Check note/text on staff page." },
+      "Gift money added");
+  } catch (e) {
+    const msg = e instanceof LsError ? `${e.stage} ${e.status} ${e.lsMessage}` : String(e).slice(0, 300);
+    console.error("gift-money fulfil failed", order.public_code, msg);
+    await db.from("gift_money_orders").update({
+      status: "needs_staff", error: msg, updated_at: new Date().toISOString(),
+    }).eq("id", order.id);
+    await audit("gift-needs-staff", `gift:${order.public_code}`, { error: msg });
+    await emailStaff({ ...order, error: msg }, "Gift money NEEDS STAFF");
+  }
+}
+
+// ---------- Stripe webhook ----------
+async function stripeWebhook(req: Request) {
+  const raw = await req.text();
+  const sigHeader = req.headers.get("stripe-signature") ?? "";
+  const parts = Object.fromEntries(sigHeader.split(",").map((p) => {
+    const i = p.indexOf("="); return [p.slice(0, i).trim(), p.slice(i + 1).trim()];
+  }));
+  if (!STRIPE_WEBHOOK_SECRET || !parts.t || !parts.v1)
+    return new Response("bad signature", { status: 400 });
+  if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300)
+    return new Response("stale", { status: 400 });
+  const expected = await hmacHex(STRIPE_WEBHOOK_SECRET, `${parts.t}.${raw}`);
+  if (!timingSafeEq(expected, parts.v1))
+    return new Response("bad signature", { status: 400 });
+  const event = JSON.parse(raw);
+  const obj = event?.data?.object ?? {};
+  const orderId = clean(obj?.metadata?.order_id ?? obj?.client_reference_id, 60);
+  // Idempotency: first delivery inserts, duplicates stop here.
+  const { error: evErr } = await db.from("gift_money_events").insert({
+    event_id: clean(event.id, 80), event_type: clean(event.type, 80),
+    order_id: /^[0-9a-f-]{36}$/.test(orderId) ? orderId : null,
+  });
+  if (evErr) {
+    if (String(evErr.code) === "23505") return new Response("duplicate", { status: 200 });
+    logDbError("event-insert", evErr);
+    return new Response("db error", { status: 500 }); // Stripe retries
+  }
+  if (event.type === "checkout.session.completed" && obj.payment_status === "paid" && orderId) {
+    const { data: order } = await db.from("gift_money_orders").select("*").eq("id", orderId).maybeSingle();
+    if (order && order.status === "pending_payment") {
+      if (Number(obj.amount_total) !== order.amount_cents) {
+        await db.from("gift_money_orders").update({
+          status: "needs_staff",
+          error: `Stripe amount ${obj.amount_total} != order ${order.amount_cents}`,
+          updated_at: new Date().toISOString(),
+        }).eq("id", order.id);
+      } else {
+        await db.from("gift_money_orders").update({
+          status: "paid", paid_at: new Date().toISOString(),
+          stripe_session_id: clean(obj.id, 120),
+          stripe_payment_intent: clean(obj.payment_intent, 120),
+          stripe_event_id: clean(event.id, 80),
+          buyer_email: order.buyer_email || clean(obj.customer_details?.email, 200) || null,
+          updated_at: new Date().toISOString(),
+        }).eq("id", order.id);
+        await fulfilOrder(order.id);
+      }
+    }
+  } else if (event.type === "checkout.session.expired" && orderId) {
+    await db.from("gift_money_orders").update({
+      status: "expired", updated_at: new Date().toISOString(),
+    }).eq("id", orderId).eq("status", "pending_payment");
+  } else if (["charge.refunded", "charge.dispute.created"].includes(event.type)) {
+    // Never auto-debit: the money may already be spent. Flag for staff.
+    const pi = clean(obj.payment_intent, 120);
+    if (pi) await db.from("gift_money_orders").update({
+      status: "refund_flagged",
+      error: `${event.type} — check if gift money was spent before removing anything.`,
+      updated_at: new Date().toISOString(),
+    }).eq("stripe_payment_intent", pi);
+    await audit("gift-refund-flag", `gift:stripe`, { type: event.type });
+    if (pi) {
+      const { data: flagged } = await db.from("gift_money_orders").select("*")
+        .eq("stripe_payment_intent", pi).maybeSingle();
+      if (flagged) await emailStaff(flagged, "Gift money refund/dispute — check before removing");
+    }
+  }
+  return new Response("ok", { status: 200 });
+}
+
+// ---------- staff (same per-worker PINs as kiosk) ----------
+async function verifyStaff(b: any): Promise<{ name: string } | null> {
+  const pin = clean(b.pin, 20);
+  if (!/^\d{4,10}$/.test(pin)) return null;
+  const { data: rows } = await db.from("kiosk_staff_pins").select("*").eq("active", true);
+  for (const row of rows ?? [])
+    if (row.pin_hash && await sha256(`${row.salt}:${pin}`) === row.pin_hash)
+      return { name: row.name };
+  if (STAFF_PIN_SHA256 && await sha256(pin) === STAFF_PIN_SHA256)
+    return { name: "Shared staff PIN" };
+  return null;
+}
+async function staffUnlock(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-staff-pin:${ip}`, 10))
+    return fail(req, "Too many PIN tries. Please wait.", 429);
+  const staff = await verifyStaff(b);
+  if (!staff) {
+    await audit("gift-staff-pin-wrong", `gift-staff-pin:${ip}`, {});
+    return fail(req, "Wrong PIN.", 403);
+  }
+  const token = crypto.randomUUID();
+  const { error } = await db.from("kiosk_oauth_tokens").upsert({
+    provider: `gift-staff:${token}`,
+    access_token: JSON.stringify({ name: staff.name }),
+    expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+  if (error) { logDbError("staff-token-save", error); return fail(req, GENERIC, 500); }
+  return json(req, { ok: true, staffToken: token, employeeName: staff.name });
+}
+async function staffAuth(b: any): Promise<{ name: string } | null> {
+  const t = clean(b.staffToken, 80);
+  if (!t) return null;
+  const { data } = await db.from("kiosk_oauth_tokens").select("*")
+    .eq("provider", `gift-staff:${t}`).maybeSingle();
+  if (!data || new Date(data.expires_at).getTime() < Date.now()) return null;
+  try { return JSON.parse(data.access_token || "{}"); } catch { return null; }
+}
+const staffOrderView = (o: any) => ({
+  id: o.id, code: o.public_code, status: o.status,
+  recipientName: o.recipient_name, recipientPhone: o.recipient_phone,
+  buyerName: o.buyer_name, buyerPhone: o.buyer_phone,
+  fromName: o.from_name, message: o.message, amount: money(o.amount_cents),
+  amountCents: o.amount_cents, noteStatus: o.note_status,
+  textStatus: o.text_status, textProvider: o.text_provider,
+  lsSaleId: o.ls_sale_id, error: o.error, createdAt: o.created_at,
+  paidAt: o.paid_at, fulfilledAt: o.fulfilled_at,
+  textPreview: recipientText(o),
+});
+async function staffSearch(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Enter your PIN again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const q = clean(b.query, 80);
+  const qDigits = digits(q);
+  let query = db.from("gift_money_orders").select("*")
+    .order("created_at", { ascending: false }).limit(50);
+  if (clean(b.status, 30)) query = query.eq("status", clean(b.status, 30));
+  const { data, error } = await query;
+  if (error) { logDbError("staff-search", error); return fail(req, GENERIC, 500); }
+  const rows = (data ?? []).filter((o: any) => {
+    if (!q) return true;
+    const hay = [o.public_code, o.recipient_name, o.buyer_name, o.from_name]
+      .join(" ").toLowerCase();
+    return hay.includes(q.toLowerCase()) ||
+      (qDigits.length >= 4 && (o.recipient_phone.endsWith(qDigits) || o.buyer_phone.endsWith(qDigits)));
+  });
+  await audit("gift-staff-search", `gift-staff:${ip}`, { by: staff.name, results: rows.length });
+  return json(req, { ok: true, orders: rows.map(staffOrderView) });
+}
+async function staffOrderAction(req: Request, b: any, ip: string, action: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Enter your PIN again.", 403);
+  const id = clean(b.orderId, 60);
+  const { data: order } = await db.from("gift_money_orders").select("*").eq("id", id).maybeSingle();
+  if (!order) return fail(req, "Gift not found.", 404);
+  if (action === "staff-resend-text") {
+    if (order.status !== "fulfilled")
+      return fail(req, "Money is not in the account yet. Fix that first, then text.");
+    const text = await sendRecipientText(order);
+    await db.from("gift_money_orders").update({
+      text_status: text.status, text_provider: text.provider,
+      text_message_id: text.id ?? order.text_message_id,
+      text_sent_at: text.status === "sent" ? new Date().toISOString() : order.text_sent_at,
+      updated_at: new Date().toISOString(),
+    }).eq("id", id);
+    await audit("gift-text-resend", `gift:${order.public_code}`, { by: staff.name, status: text.status });
+    return json(req, { ok: true, textStatus: text.status,
+      message: text.status === "sent" ? "Text sent."
+        : text.status === "manual_pending" ? "Copy the text below and send it from the store texting app, then tap Mark text sent."
+        : "Text did not go. Check the cell number." });
+  }
+  if (action === "staff-mark-text-sent") {
+    await db.from("gift_money_orders").update({
+      text_status: "manual_sent", text_provider: "manual",
+      text_sent_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    }).eq("id", id);
+    await audit("gift-text-manual-sent", `gift:${order.public_code}`, { by: staff.name });
+    return json(req, { ok: true, message: "Marked as texted." });
+  }
+  if (action === "staff-retry") {
+    if (!["paid", "needs_staff"].includes(order.status))
+      return fail(req, `Nothing to retry — status is ${order.status}.`);
+    await audit("gift-retry", `gift:${order.public_code}`, { by: staff.name });
+    await fulfilOrder(id);
+    const { data: after } = await db.from("gift_money_orders").select("*").eq("id", id).maybeSingle();
+    return json(req, { ok: true, order: after ? staffOrderView(after) : null,
+      message: after?.status === "fulfilled" ? "Done — money is in the account."
+        : "Still needs help. See the error on the gift." });
+  }
+  return fail(req, GENERIC, 400);
+}
+
+// ---------- main ----------
+Deno.serve(async (req: Request) => {
+  const ip = clientIp(req);
+  const url = new URL(req.url);
+  try {
+    if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
+    if (url.searchParams.get("action") === "stripe-webhook" && req.method === "POST")
+      return await stripeWebhook(req);
+    if (req.method === "GET")
+      return json(req, { ok: true, service: "gift-money" });
+    const b = await req.json().catch(() => ({}));
+    switch (b.action) {
+      case "health": return json(req, {
+        ok: true, service: "gift-money",
+        stripeConfigured: !!STRIPE_SECRET_KEY, webhookConfigured: !!STRIPE_WEBHOOK_SECRET,
+        lightspeedConfigured: !!(LS_CLIENT_ID && LS_CLIENT_SECRET),
+        dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY),
+        textProvider: TEXT_PROVIDER, staffEmailConfigured: !!RESEND_API_KEY,
+        textConfigured: TEXT_PROVIDER === "manual" ||
+          (TEXT_PROVIDER === "ikeono" && !!IKEONO_API_KEY) ||
+          (TEXT_PROVIDER === "twilio" && !!TWILIO_ACCOUNT_SID && !!TWILIO_FROM),
+        minAmount: money(MIN_CENTS), maxAmount: money(MAX_CENTS),
+      });
+      case "search-customer": return await searchCustomer(req, b, ip);
+      case "create-checkout": return await createCheckout(req, b, ip);
+      case "gift-status": return await giftStatus(req, b, ip);
+      case "staff-unlock": return await staffUnlock(req, b, ip);
+      case "staff-search": return await staffSearch(req, b, ip);
+      case "staff-resend-text":
+      case "staff-mark-text-sent":
+      case "staff-retry": return await staffOrderAction(req, b, ip, b.action);
+      default: return fail(req, GENERIC, 400);
+    }
+  } catch (e) {
+    console.error("gift-money", e instanceof LsError ? `${e.stage} ${e.status} ${e.lsMessage}` : e);
+    return fail(req, GENERIC, 500);
+  }
+});
