@@ -1,4 +1,4 @@
-// Baby Central gift money backend — Supabase Edge Function (Deno/TS).
+// Baby Central gift certificate backend — Supabase Edge Function (Deno/TS).
 // Dec 17, 2026. NOT deployed. No secrets in code: env only.
 //
 // Mike's flow: staff send buyer a link -> buyer searches the customer
@@ -637,7 +637,7 @@ async function createCheckout(req: Request, b: any, ip: string) {
     .gte("created_at", since).in("status", ["paid", "fulfilling", "fulfilled", "needs_staff"]);
   const recentTotal = (recent ?? []).reduce((s: number, r: any) => s + r.amount_cents, 0);
   if (recentTotal + amountCents > 200000)
-    return fail(req, "This customer has received a lot of gift money today. Please call Baby Central at 718-372-2229 and we will help.", 429);
+    return fail(req, "This customer has received a lot of gift certificates today. Please call Baby Central at 718-372-2229 and we will help.", 429);
 
   const code = publicCode();
   const { data: order, error: insErr } = await db.from("gift_money_orders").insert({
@@ -657,7 +657,7 @@ async function createCheckout(req: Request, b: any, ip: string) {
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": String(amountCents),
     "line_items[0][price_data][product_data][name]":
-      `Baby Central gift money for ${clean(sel.recipient_name.split(" ")[0], 40)}`,
+      `Baby Central gift certificate for ${clean(sel.recipient_name.split(" ")[0], 40)}`,
     "line_items[0][price_data][product_data][description]":
       `From ${fromName}. Added to the customer's Baby Central account. No expiration date.`,
     success_url: `${giftPageUrl(req)}?paid=${code}`,
@@ -666,7 +666,7 @@ async function createCheckout(req: Request, b: any, ip: string) {
     "metadata[order_id]": order.id,
     "metadata[public_code]": code,
     "payment_intent_data[metadata][order_id]": order.id,
-    "payment_intent_data[description]": `Baby Central gift money ${code} from ${fromName}`,
+    "payment_intent_data[description]": `Baby Central gift certificate ${code} from ${fromName}`,
     "phone_number_collection[enabled]": "true",
     ...(buyerEmail ? { customer_email: buyerEmail } : {}),
     expires_at: String(Math.floor(Date.now() / 1000) + 60 * 60),
@@ -713,7 +713,7 @@ async function paymentTypes() {
   const credit = byName(/^credit account$/i) ?? types.find((t: any) => /credit.?account/i.test(clean(t.type, 40)));
   let gift = LS_GIFT_PAYMENT_TYPE_ID
     ? types.find((t: any) => String(t.paymentTypeID) === LS_GIFT_PAYMENT_TYPE_ID)
-    : byName(/gift money|stripe/i);
+    : byName(/gift (money|certificate)|stripe/i);
   let giftIsFallback = !gift;
   if (!gift) {
     // Collected leg must NOT be Credit Card type: on a $0-total
@@ -773,7 +773,7 @@ async function ensureCreditAccount(customerId: string): Promise<{ id: string; ba
 }
 async function appendCustomerNote(order: any): Promise<boolean> {
   const date = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York" });
-  const line = `[${date}] Gift money ${money(order.amount_cents)} from ${order.from_name}` +
+  const line = `[${date}] Gift certificate ${money(order.amount_cents)} from ${order.from_name}` +
     (order.message ? ` — "${clean(order.message, 240)}"` : "") +
     ` (${order.public_code})`;
   try {
@@ -798,7 +798,7 @@ async function appendCustomerNote(order: any): Promise<boolean> {
 }
 const recipientText = (order: any) =>
   `Hi ${clean(order.recipient_name, 80).split(" ")[0]}, good news from Baby Central! ` +
-  `${order.from_name} added ${money(order.amount_cents)} to your Baby Central account.` +
+  `${order.from_name} sent you a ${money(order.amount_cents)} gift certificate. It is in your Baby Central account.` +
   (order.message ? ` Message: "${clean(order.message, 240)}"` : "") +
   ` Use it in store anytime — just give your name at the counter. Questions? Call 718-372-2229.`;
 async function sendRecipientText(order: any): Promise<{ status: string; provider: string; id?: string }> {
@@ -866,7 +866,7 @@ async function emailStaff(order: any, headline: string) {
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
-        subject: `Gift money ${money(order.amount_cents)} from ${clean(order.from_name, 60)} to ${clean(order.recipient_name, 60)} — ${headline}`,
+        subject: `Gift certificate ${money(order.amount_cents)} from ${clean(order.from_name, 60)} to ${clean(order.recipient_name, 60)} — ${headline}`,
         html: `<h2>${esc(headline)}</h2><table>` +
           rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
           `</table><p>Staff page: ${TEMP_GIFT_PAGE_URL}staff.html</p>`,
@@ -1012,7 +1012,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
     await emailStaff({ ...order, note_status: noteOk ? "done" : "failed",
       text_status: text.status, ls_sale_id: saleId,
       error: noteOk && text.status !== "failed" ? null : "Check note/text on staff page." },
-      "Gift money added");
+      "Gift certificate added");
   } catch (e) {
     const msg = e instanceof LsError ? `${e.stage} ${e.status} ${e.lsMessage}` : String(e).slice(0, 300);
     console.error("gift-money fulfil failed", order.public_code, msg);
@@ -1020,7 +1020,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
       status: "needs_staff", error: msg, updated_at: new Date().toISOString(),
     }).eq("id", order.id);
     await audit("gift-needs-staff", `gift:${order.public_code}`, { error: msg });
-    await emailStaff({ ...order, error: msg }, "Gift money NEEDS STAFF");
+    await emailStaff({ ...order, error: msg }, "Gift certificate NEEDS STAFF");
   }
 }
 
@@ -1081,14 +1081,14 @@ async function stripeWebhook(req: Request) {
     const pi = clean(obj.payment_intent, 120);
     if (pi) await db.from("gift_money_orders").update({
       status: "refund_flagged",
-      error: `${event.type} — check if gift money was spent before removing anything.`,
+      error: `${event.type} — check if the gift certificate money was spent before removing anything.`,
       updated_at: new Date().toISOString(),
     }).eq("stripe_payment_intent", pi);
     await audit("gift-refund-flag", `gift:stripe`, { type: event.type });
     if (pi) {
       const { data: flagged } = await db.from("gift_money_orders").select("*")
         .eq("stripe_payment_intent", pi).maybeSingle();
-      if (flagged) await emailStaff(flagged, "Gift money refund/dispute — check before removing");
+      if (flagged) await emailStaff(flagged, "Gift certificate refund/dispute — check before removing");
     }
   }
   return new Response("ok", { status: 200 });
