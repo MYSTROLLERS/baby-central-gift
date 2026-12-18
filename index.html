@@ -46,6 +46,14 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:700
 .hidden{display:none!important}
 footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .big{font-size:22px;font-weight:800}
+.qrgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;text-align:center}
+.qrbox{border:2px solid #e3e3e3;border-radius:16px;padding:14px 8px}
+.qrbox img{width:100%;max-width:170px;height:auto}
+.qrbox .name{font-size:20px;font-weight:800;margin:4px 0}
+.qrbox .handle{font-size:14px;color:#555;word-break:break-all;margin:4px 0 10px}
+.qrbox a,.qrbox button{display:block;background:#eef6fb;color:#14507a;text-decoration:none;font-weight:700;border-radius:12px;padding:11px 6px;font-size:15px}
+.qrtoggle{background:#eef6fb;color:#14507a;display:flex;align-items:center;justify-content:space-between;text-align:left}.qrtoggle .chev{font-size:22px;line-height:1}.qrpanel{margin-top:14px}
+.manualnote{background:#fff7fa;border:1px solid #f0d7e2;border-radius:12px;padding:12px;margin:14px 0 0;font-weight:600}
 </style>
 </head>
 <body>
@@ -59,6 +67,30 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <main>
   <div id="msg" class="err" role="alert"></div>
   <div id="done" class="ok"></div>
+
+
+  <section class="card" id="venmoZelle">
+    <button type="button" class="qrtoggle" id="venmoZelleToggle" aria-expanded="false" aria-controls="venmoZellePanel">
+      <span>Pay with Venmo or Zelle</span><span class="chev" aria-hidden="true">▾</span>
+    </button>
+    <div class="qrpanel hidden" id="venmoZellePanel">
+    <div class="qrgrid">
+      <div class="qrbox">
+        <p class="name">Venmo</p>
+        <img src="venmo-qr.png" alt="Venmo QR code for @babycentral">
+        <p class="handle">@babycentral<br><strong>Please add 3% fee</strong><br>Example: $100 gift = $103</p>
+        <a href="https://venmo.com/u/babycentral" target="_blank" rel="noopener">Open Venmo</a>
+      </div>
+      <div class="qrbox">
+        <p class="name">Zelle</p>
+        <img src="zelle-qr.png" alt="Zelle QR code for info@babycentralny.com">
+        <p class="handle">info@babycentralny.com<br><strong>No fee</strong></p>
+        <button type="button" id="copyZelle">Copy Zelle email</button>
+      </div>
+    </div>
+    <p class="manualnote">After you pay with Venmo or Zelle, please call/text the store at <span style="white-space:nowrap">718-372-2229</span> so staff can add the money to your friend's account.</p>
+    </div>
+  </section>
 
   <section class="card" id="step1">
     <p class="step">Step 1 — Find your friend — who the gift is going to</p>
@@ -184,6 +216,17 @@ function renderResults(list){
     wrap.appendChild(b);
   });
 }
+
+$("venmoZelleToggle").onclick=()=>{
+  const panel=$("venmoZellePanel"), open=panel.classList.toggle("hidden")===false;
+  $("venmoZelleToggle").setAttribute("aria-expanded",String(open));
+  $("venmoZelleToggle").querySelector(".chev").textContent=open?"▴":"▾";
+};
+$("copyZelle").onclick=async()=>{
+  try{ await navigator.clipboard.writeText("info@babycentralny.com");
+    $("copyZelle").textContent="Copied!";
+  }catch(e){ $("copyZelle").textContent="info@babycentralny.com"; }
+};
 $("searchCellBtn").onclick=()=>{
   const cell=$("cell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
   if (cell.length!==10) return showErr("Please enter the customer's full 10-digit cell number.");
