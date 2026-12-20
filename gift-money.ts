@@ -22,7 +22,10 @@
 //   staff-search | staff-resend-text |
 //   staff-retry | staff-confirm-manual | staff-manual-not-seen |
 //   staff-mark-text-sent | staff-archive |
-//   staff-unarchive
+//   staff-unarchive | staff-groups |
+//   staff-group-confirm | staff-group-not-seen |
+//   staff-group-cancel | staff-group-close |
+//   staff-group-archive | staff-group-unarchive
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -1461,8 +1464,11 @@ async function staffGroups(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
   if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
-  const { data: groups, error } = await db.from("gift_groups").select("*")
+  const showArchived = b.showArchived === true;
+  let query = db.from("gift_groups").select("*")
     .order("created_at", { ascending: false }).limit(50);
+  if (!showArchived) query = query.is("archived_at", null);
+  const { data: groups, error } = await query;
   if (error) { logDbError("staff-groups", error); return fail(req, GENERIC, 500); }
   const out = [];
   for (const g of groups ?? []) {
@@ -1474,6 +1480,8 @@ async function staffGroups(req: Request, b: any, ip: string) {
       goal: money(g.goal_cents), collected: money(groupCollected(rows)),
       deadlineAt: g.deadline_at, error: g.error, createdAt: g.created_at,
       finalOrderId: g.final_order_id,
+      archived: !!g.archived_at, archivedAt: g.archived_at ?? null,
+      archivedBy: g.archived_by ?? null,
       contributions: rows.map((r: any) => ({
         id: r.id, code: r.public_code, status: r.status, name: r.contributor_name,
         phone: r.contributor_phone, message: r.message,
@@ -1490,6 +1498,29 @@ async function staffGroups(req: Request, b: any, ip: string) {
 async function staffGroupAction(req: Request, b: any, ip: string, action: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (action === "staff-group-archive" || action === "staff-group-unarchive") {
+    // Archive only hides the group on the staff page. Money, chips,
+    // and the share link do not change; unarchive brings it back.
+    const archiving = action === "staff-group-archive";
+    const gid = clean(b.groupId, 60);
+    const { data: group } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
+    if (!group) return fail(req, "Group gift not found.", 404);
+    if (archiving && group.archived_at)
+      return json(req, { ok: true, message: "Already archived." });
+    if (!archiving && !group.archived_at)
+      return json(req, { ok: true, message: "Not archived." });
+    const { error } = await db.from("gift_groups").update({
+      archived_at: archiving ? new Date().toISOString() : null,
+      archived_by: archiving ? staff.name : null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", gid);
+    if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
+    await audit(archiving ? "gift-group-archived" : "gift-group-unarchived",
+      `gift:${group.public_code}`, { by: staff.name, status: group.status });
+    return json(req, { ok: true, message: archiving
+      ? "Archived. It is hidden unless Show archived groups is on."
+      : "Moved back to the group list." });
+  }
   if (action === "staff-group-close") {
     const gid = clean(b.groupId, 60);
     const { data: group } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
@@ -1977,6 +2008,8 @@ Deno.serve(async (req: Request) => {
       case "staff-group-confirm":
       case "staff-group-not-seen":
       case "staff-group-cancel":
+      case "staff-group-archive":
+      case "staff-group-unarchive":
       case "staff-group-close": return await staffGroupAction(req, b, ip, b.action);
       case "staff-login": return await staffLogin(req, b, ip);
       case "staff-logout": return await staffLogout(req, b);

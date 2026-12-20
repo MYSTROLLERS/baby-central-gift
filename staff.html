@@ -82,6 +82,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
   <section class="card hidden" id="groupCard">
     <b>Group gifts</b>
     <p><small>Hidden link: gift.mystrollers.com/group.html — Venmo/Zelle chips count only after you see the payment.</small></p>
+    <label class="check"><input type="checkbox" id="showArchivedGroups"> Show archived groups</label>
     <p><button id="groupsBtn" class="alt" style="width:100%">Load group gifts</button></p>
     <div id="groupList"></div>
   </section>
@@ -101,7 +102,7 @@ async function api(action,body){
   if(!r.ok) throw new Error(d.error||"Something went wrong.");
   return d;
 }
-function demoApi(action){
+function demoApi(action,body){
   if(action==="staff-login"||action==="staff-unlock") return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike",role:"admin",expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
   if(action==="staff-create-user") return Promise.resolve({ok:true,message:"Login saved (demo)."});
   if(action==="staff-logout") return Promise.resolve({ok:true});
@@ -119,14 +120,19 @@ function demoApi(action){
      buyerName:"Dovid Gold",buyerPhone:"7185551111",fromName:"Dovid",message:"",
      amount:"$250",archived:false,noteStatus:"pending",textStatus:"pending",
      error:"balance-verify 0 balance moved 0 cents",createdAt:new Date().toISOString(),textPreview:""}]});
-  if(action==="staff-groups") return Promise.resolve({ok:true,groups:[
-    {id:"g1",code:"GG-TEST1234",status:"open",title:"Sarah's Baby Gift",
+  if(action==="staff-groups"){const gs=[
+    {id:"g1",code:"GG-TEST1234",status:"open",archived:false,title:"Sarah's Baby Gift",
      recipientName:"Sarah Cohen",recipientPhone:"9175551234",organizerName:"Aunt Sara",
      organizerPhone:"7185559876",goal:"$500",collected:"$350",
      deadlineAt:new Date(Date.now()+14*86400e3).toISOString(),error:"",
      contributions:[
       {id:"c1",code:"GC-AAA111",status:"paid",name:"Rachel",phone:"7185551111",message:"Mazal Tov!",amount:"$100",paymentMethod:"stripe",paymentAmount:"$100",fee:"$0"},
-      {id:"c2",code:"GC-BBB222",status:"manual_pending",name:"Miriam",phone:"7185552222",message:"",amount:"$50",paymentMethod:"venmo",paymentAmount:"$51.05",fee:"$1.05"}]}]});
+      {id:"c2",code:"GC-BBB222",status:"manual_pending",name:"Miriam",phone:"7185552222",message:"",amount:"$50",paymentMethod:"venmo",paymentAmount:"$51.05",fee:"$1.05"}]}];
+    if(body&&body.showArchived)gs.push({id:"g2",code:"GG-OLD12345",status:"completed",archived:true,
+      title:"Old Baby Gift",recipientName:"Rachel Gold",recipientPhone:"9175555555",
+      organizerName:"Dovid",organizerPhone:"7185551111",goal:"$250",collected:"$250",
+      deadlineAt:new Date().toISOString(),error:"",contributions:[]});
+    return Promise.resolve({ok:true,groups:gs});}
   return Promise.resolve({ok:true,message:"Done (demo).",textStatus:"manual_pending"});
 }
 function lockNow(msg){
@@ -260,17 +266,21 @@ function render(orders){
   });
 }
 async function loadGroups(){
-  try{const d=await api("staff-groups",{});renderGroups(d.groups||[]);}
+  try{const d=await api("staff-groups",{showArchived:$("showArchivedGroups").checked});
+    renderGroups(d.groups||[]);}
   catch(e){show("msg",e.message);}
 }
 $("groupsBtn").onclick=loadGroups;
+$("showArchivedGroups").onchange=loadGroups;
 function renderGroups(groups){
   const list=$("groupList");list.innerHTML="";
-  if(!groups.length){list.innerHTML="<p><small>No group gifts yet.</small></p>";return;}
+  if(!groups.length){list.innerHTML="<p><small>No group gifts"+
+    ($("showArchivedGroups").checked?"":" (archived groups are hidden)")+".</small></p>";return;}
   groups.forEach(g=>{
     const card=document.createElement("section");card.className="card";
     const head=document.createElement("div");
     head.innerHTML="<b></b> "+badge(g.status==="completed"?"fulfilled":g.status==="open"?"manual_pending":g.status)+
+      (g.archived?' <span class="badge">Archived</span>':"")+
       "<br><small>"+g.code+" · collected "+g.collected+" of "+g.goal+
       " · for "+g.recipientName+" "+g.recipientPhone+
       "<br>Organizer "+g.organizerName+" "+g.organizerPhone+
@@ -290,7 +300,14 @@ function renderGroups(groups){
       copyBtn.textContent="Copied!"; show("ok","Group link copied: "+groupLink);
       setTimeout(()=>{copyBtn.textContent="Copy group link";},2500);
     };
-    linkActions.appendChild(copyBtn);card.appendChild(linkActions);
+    linkActions.appendChild(copyBtn);
+    const archBtn=document.createElement("button");
+    if(g.archived){archBtn.className="alt";archBtn.textContent="Unarchive group";
+      archBtn.onclick=()=>groupAct("staff-group-unarchive",{groupId:g.id});}
+    else{archBtn.className="grey";archBtn.textContent="Archive group";
+      archBtn.onclick=()=>{if(confirm("Archive this group gift? It will be hidden unless Show archived groups is on. Money, chips, and the group link do not change."))
+        groupAct("staff-group-archive",{groupId:g.id});};}
+    linkActions.appendChild(archBtn);card.appendChild(linkActions);
     const linkText=document.createElement("p");
     linkText.innerHTML="<small></small>";
     linkText.querySelector("small").textContent=groupLink;
@@ -308,7 +325,7 @@ function renderGroups(groups){
       row.querySelectorAll("b")[1].textContent=c.name;
       if(c.message)row.querySelector("small").append(document.createTextNode(c.message));
       if(c.error)row.querySelector("p").textContent=c.error;
-      if(c.status==="manual_pending"){
+      if(c.status==="manual_pending"&&!g.archived){
         const actions=document.createElement("div");actions.className="actions";
         const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
           if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);};
@@ -323,7 +340,7 @@ function renderGroups(groups){
       }
       card.appendChild(row);
     });
-    if(g.status==="open"){
+    if(g.status==="open"&&!g.archived){
       const actions=document.createElement("div");actions.className="actions";
       const b=document.createElement("button");b.className="warn";
       b.textContent="Close Now — Deposit Collected "+g.collected;
