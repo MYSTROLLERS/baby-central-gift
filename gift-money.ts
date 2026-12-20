@@ -2276,7 +2276,11 @@ async function dailySummary(req: Request, b: any) {
 // One SAMPLE copy of every gift email type, fake data only, sent only
 // to the staff notify list (orders1). Gated by the same cron secret.
 // Proposed (not yet live) types are labeled PROPOSED in subject/body.
-async function sampleEmails(req: Request) {
+// Resend throttles bursts (429), so sends are paced and retried with
+// backoff; optional 1-based inclusive {start, end} range resends only
+// a subset (e.g. the ones that failed) without duplicating the rest.
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function sampleEmails(req: Request, b: any = {}) {
   const given = req.headers.get("x-gift-cron-secret") ?? "";
   if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
     return fail(req, GENERIC, 403);
@@ -2360,25 +2364,40 @@ async function sampleEmails(req: Request) {
       html: `<h2>${escHtml(h)}</h2><p><b>Sample only — this email is not live yet.</b></p><p>${escHtml(body)}</p>`,
     })),
   ];
-  let sent = 0; const failed: string[] = [];
-  for (const [i, s] of samples.entries()) {
-    try {
-      const r = await fetchTimeout("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
-          subject: `[SAMPLE ${i + 1}/${samples.length}] ${s.subject}`,
-          html: `<p><b>SAMPLE — fake data, no real gift.</b></p>` + s.html,
-          text: `SAMPLE — fake data, no real gift.\n${s.subject}`,
-        }),
-      });
-      if (!r.ok) throw new Error(`resend ${r.status}`);
-      sent++;
-    } catch (e) { failed.push(s.subject); }
+  const start = Math.min(samples.length, Math.max(1, Math.floor(Number(b.start ?? b.from)) || 1));
+  const end = Math.min(samples.length, Math.max(start, Math.floor(Number(b.end ?? b.to)) || samples.length));
+  let sent = 0; const failed: { n: number; subject: string; error: string }[] = [];
+  for (let i = start - 1; i < end; i++) {
+    const s = samples[i];
+    let lastErr = "";
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) await sleep(Math.min(8000, 1000 * 2 ** (attempt - 1)));
+      try {
+        const r = await fetchTimeout("https://api.resend.com/emails", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+            subject: `[SAMPLE ${i + 1}/${samples.length}] ${s.subject}`,
+            html: `<p><b>SAMPLE — fake data, no real gift.</b></p>` + s.html,
+            text: `SAMPLE — fake data, no real gift.\n${s.subject}`,
+          }),
+        });
+        if (r.ok) { sent++; lastErr = ""; break; }
+        lastErr = `resend ${r.status}`;
+        // Retry only throttle/server errors; other 4xx will not fix themselves.
+        if (r.status !== 429 && r.status < 500) break;
+        const retryAfter = Number(r.headers.get("retry-after"));
+        if (retryAfter > 0) await sleep(Math.min(10000, retryAfter * 1000));
+      } catch (e) { lastErr = String((e as Error)?.message ?? e).slice(0, 120); }
+    }
+    if (lastErr) failed.push({ n: i + 1, subject: s.subject, error: lastErr });
+    // Pace under Resend's per-second limit between samples.
+    if (i < end - 1) await sleep(650);
   }
-  await audit("gift-sample-emails", `gift-sample-emails:${Date.now()}`, { sent, failed: failed.length });
-  return json(req, { ok: failed.length === 0, sent, total: samples.length, failed });
+  await audit("gift-sample-emails", `gift-sample-emails:${Date.now()}`,
+    { sent, failed: failed.length, start, end, total: samples.length });
+  return json(req, { ok: failed.length === 0, sent, total: samples.length, start, end, failed });
 }
 
 // ---------- main ----------
@@ -2407,7 +2426,7 @@ Deno.serve(async (req: Request) => {
         dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
       });
       case "daily-summary": return await dailySummary(req, b);
-      case "sample-emails": return await sampleEmails(req);
+      case "sample-emails": return await sampleEmails(req, b);
       case "search-customer": return await searchCustomer(req, b, ip);
       case "selection-preview": return await selectionPreview(req, b, ip);
       case "create-checkout": return await createCheckout(req, b, ip);
