@@ -99,6 +99,12 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <div class="sharebox" id="shareBox"></div>
 <button class="primary" id="copyLinkBtn">Copy Share Link</button>
 <p style="margin:12px 0 0"><button class="pink" id="goChipBtn">Chip In</button></p>
+<div id="anotherGroup" class="hidden" style="background:#eefaf2;border:1px solid #a8dfc5;border-radius:14px;padding:16px;margin:16px 0;text-align:center">
+<h3 style="margin:0 0 6px">🎉 Goal reached!</h3>
+<p style="margin:0 0 14px;font-weight:700">Do you want to create another group gift?</p>
+<button class="primary" id="createAnotherBtn" type="button">Create Another Group Gift</button>
+<button class="linkbtn" id="anotherNoBtn" type="button">Not now</button>
+</div>
 <p class="hint center">Upon verification, your friend gets one text with the gift amount, everyone's names &amp; messages.</p>
 </section>
 
@@ -153,7 +159,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 const CFG=window.GIFT_CONFIG||{};const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 let groupCode=(params.get("g")||"").toUpperCase();
-let group=null,selectionToken="",pickedName="",goal=500,chip=50,method="stripe",pendingChip=null;
+let group=null,selectionToken="",pickedName="",goal=500,chip=50,method="stripe",pendingChip=null,anotherDismissedFor="";
 const moneyC=c=>"$"+(c%100?(c/100).toFixed(2):c/100);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(action,body){
@@ -283,6 +289,8 @@ function renderGroup(){
   $("chipTitle").textContent="Chip In — "+group.title;
   $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+group.remaining+" to go";
   $("goChipBtn").classList.toggle("hidden",group.status!=="open");
+  const goalReached=group.goalCents>0&&group.collectedCents>=group.goalCents&&group.status!=="cancelled";
+  $("anotherGroup").classList.toggle("hidden",!goalReached||anotherDismissedFor===groupCode);
 }
 async function loadGroup(){
   try{group=await api("group-view",{code:groupCode});renderGroup();show("Group");}
@@ -294,6 +302,18 @@ $("copyLinkBtn").onclick=async()=>{
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
 $("goChipBtn").onclick=()=>{err("");ok("");renderAmounts();show("Chip");};
+$("anotherNoBtn").onclick=()=>{anotherDismissedFor=groupCode;$("anotherGroup").classList.add("hidden");};
+$("createAnotherBtn").onclick=()=>{
+  err("");ok("");
+  group=null;groupCode="";selectionToken="";pickedName="";pendingChip=null;goal=500;
+  $("friendCell").value="";$("friendName").value="";$("friendResult").innerHTML="";
+  $("notFound").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
+  $("recipientCell").value="";$("goalCustom").value="";$("title").value="";
+  $("deadline").value="";$("confirmRecipient").checked=false;
+  $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
+  history.replaceState(null,"","group.html");
+  renderAmounts();show("Start");$("friendCell").focus();
+};
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 
