@@ -868,10 +868,9 @@ async function appendCustomerNote(order: any): Promise<boolean> {
   }
 }
 const recipientText = (order: any) =>
-  `Hi ${clean(order.recipient_name, 80).split(" ")[0]}, good news from Baby Central! ` +
-  `${order.from_name} sent you a ${money(order.amount_cents)} gift certificate. It is in your Baby Central account.` +
-  (order.message ? ` Message: "${clean(order.message, 240)}"` : "") +
-  ` Use it in store anytime — just give your name at the counter. Questions? Call 718-372-2229.`;
+  `Hey ${clean(order.recipient_name, 80).split(" ")[0]}, please confirm you received this message. ` +
+  `This is Baby Central. You received a ${money(order.amount_cents)} gift certificate to your account from ${order.from_name}.` +
+  (order.message ? ` Message: "${clean(order.message, 240)}"` : "");
 async function sendRecipientText(order: any): Promise<{ status: string; provider: string; id?: string }> {
   const to = digits(order.recipient_phone);
   if (to.length !== 10) return { status: "no_phone", provider: TEXT_PROVIDER };

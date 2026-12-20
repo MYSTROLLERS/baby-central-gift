@@ -104,7 +104,7 @@ function demoApi(action){
      buyerName:"Sara Levi",buyerPhone:"7185559876",fromName:"Aunt Sara",message:"Mazel tov!",
      amount:"$100",archived:false,noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
      createdAt:new Date().toISOString(),
-     textPreview:"Hi Sarah, good news from Baby Central! Aunt Sara added $100 to your Baby Central account. Message: \"Mazel tov!\" Use it in store anytime — just give your name at the counter. Questions? Call 718-372-2229."},
+     textPreview:"Hey Sarah, please confirm you received this message. This is Baby Central. You received a $100 gift certificate to your account from Aunt Sara. Message: \"Mazel tov!\""},
     {id:"3",code:"GM-VEN123",status:"manual_pending",paymentMethod:"venmo",paymentAmount:"$102",fee:"$2",
      recipientName:"Sarah Cohen",recipientPhone:"9175551234",buyerName:"Sara Levi",buyerPhone:"7185559876",
      fromName:"Aunt Sara",message:"Mabrook on your baby",amount:"$100",archived:false,
@@ -196,13 +196,21 @@ function render(orders){
     card.querySelectorAll("b")[2].textContent=o.fromName;
     if(o.message) card.querySelector("small").append(document.createTextNode(o.message));
     if(o.error) card.querySelector("p").textContent=o.error;
+    let ta=null;
     if(o.textPreview && ["manual_pending","failed","pending"].includes(o.textStatus)){
-      const ta=document.createElement("textarea"); ta.rows=4; ta.readOnly=true; ta.value=o.textPreview;
+      ta=document.createElement("textarea"); ta.rows=4; ta.readOnly=true; ta.value=o.textPreview;
       card.appendChild(ta);
     }
     const actions=document.createElement("div"); actions.className="actions";
     const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
-      if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);};
+      if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);return b;};
+    if(ta) mk("Copy entire message","",async(ev)=>{
+      const btn=ev.currentTarget;
+      try{ await navigator.clipboard.writeText(o.textPreview); }
+      catch(e){ ta.focus(); ta.select(); document.execCommand("copy"); }
+      btn.textContent="Copied!"; show("ok","Message copied. Paste it into the text to "+o.recipientName+".");
+      setTimeout(()=>{btn.textContent="Copy entire message";},2500);
+    });
     if(o.status==="fulfilled"){
       mk("Resend text","alt",()=>act("staff-resend-text",o.id));
       if(o.textStatus!=="sent"&&o.textStatus!=="manual_sent")
