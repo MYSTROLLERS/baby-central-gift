@@ -47,6 +47,11 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 
 <section class="card hidden" id="viewStart">
 <p class="step">Start a group gift</p>
+<div id="carriedFriend" class="hidden">
+<label>Group gift for</label>
+<div class="result picked" id="carriedFriendName"></div>
+<button class="linkbtn" id="changeFriend" type="button">Change friend</button>
+</div>
 <div id="cellSearch">
 <label for="friendCell">Who is it for? Find your friend by cell number</label>
 <input id="friendCell" type="tel" inputmode="tel" enterkeyhint="search" placeholder="917-555-1234">
@@ -203,7 +208,7 @@ document.querySelectorAll("#payOptions button").forEach(b=>b.onclick=()=>{method
 
 // ---- start ----
 async function search(body,field){
-  err("");ok("");selectionToken="";pickedName="";$("friendResult").innerHTML="";$("notFound").classList.add("hidden");
+  err("");ok("");selectionToken="";pickedName="";$("friendResult").innerHTML="";$("notFound").classList.add("hidden");$("carriedFriend").classList.add("hidden");
   try{
     const d=await api("search-customer",body);
     if(!d.customers||!d.customers.length){
@@ -235,6 +240,10 @@ $("searchNameBtn").onclick=()=>{
   search({name:$("friendName").value.trim()},"friendName");};
 $("friendCell").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchCellBtn").click();});
 $("friendName").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchNameBtn").click();});
+$("changeFriend").onclick=()=>{selectionToken="";pickedName="";
+  $("carriedFriend").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
+  $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
+  $("friendCell").focus();};
 $("showName").onclick=()=>{$("cellSearch").classList.add("hidden");$("nameSearch").classList.remove("hidden");$("friendName").focus();};
 $("showCell").onclick=()=>{$("nameSearch").classList.add("hidden");$("cellSearch").classList.remove("hidden");$("friendCell").focus();};
 $("nfTextBtn").onclick=()=>{
@@ -310,6 +319,7 @@ $("createAnotherBtn").onclick=()=>{
   $("notFound").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
   $("recipientCell").value="";$("goalCustom").value="";$("title").value="";
   $("deadline").value="";$("confirmRecipient").checked=false;
+  $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
   history.replaceState(null,"","group.html");
   renderAmounts();show("Start");$("friendCell").focus();
@@ -370,8 +380,32 @@ $("iPaidBtn").onclick=async()=>{
 };
 
 renderAmounts();
-if(params.get("paid")){ok("Thank you! Your chip in was received.");loadGroup();}
-else if(params.get("cancelled")){err("Payment cancelled. No money was taken.");loadGroup();}
-else if(groupCode)loadGroup();
-else show("Start");
+// Picked friend carried over from the gift page (#sel=token fragment):
+// validate it, pre-pick the friend, no searching again.
+async function loadCarriedFriend(){
+  const sel=new URLSearchParams(location.hash.replace(/^#\/?/,"")).get("sel")||"";
+  if(!sel||groupCode)return false;
+  history.replaceState(null,"",location.pathname+location.search);
+  show("Start");
+  try{
+    const d=await api("selection-preview",{selectionToken:sel});
+    selectionToken=sel;pickedName=d.customer.displayName||"";
+    $("carriedFriendName").innerHTML=esc(pickedName)+"<small>"+
+      esc(d.customer.phoneLast4?"cell ending "+d.customer.phoneLast4:"no cell on file")+"</small>";
+    $("carriedFriend").classList.remove("hidden");
+    $("cellSearch").classList.add("hidden");$("nameSearch").classList.add("hidden");
+    $("recipientCellWrap").classList.toggle("hidden",!!d.customer.hasCell);
+    if(!$("title").value&&pickedName)$("title").value=pickedName.split(" ")[0]+"'s Baby Gift";
+    ok("Friend carried over — no need to search again.");
+  }catch(e){err(e.message,"friendCell");}
+  return true;
+}
+loadCarriedFriend().then(carried=>{
+  if(carried)return;
+  if(params.get("paid")){ok("Thank you! Your chip in was received.");loadGroup();}
+  else if(params.get("cancelled")){err("Payment cancelled. No money was taken.");loadGroup();}
+  else if(groupCode)loadGroup();
+  else show("Start");
+});
+
 </script></body></html>
