@@ -244,7 +244,7 @@ $("searchNameBtn").onclick=()=>{
 $("friendCell").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchCellBtn").click();});
 $("friendName").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchNameBtn").click();});
 $("giveMyselfBtn").onclick=()=>{
-  location.href="gift-test.html"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");
+  location.href="index.html"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");
 };
 $("changeFriend").onclick=()=>{selectionToken="";pickedName="";
   $("carriedFriend").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
