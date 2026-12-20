@@ -983,6 +983,128 @@ async function emailStaff(order: any, headline: string) {
   }
 }
 
+// ---------- buyer receipt email (paid/confirmed only) ----------
+// Mike Dec 20 2026: a Zelle buyer confirmed by staff got no receipt.
+// The buyer/contributor email was collected but only staff were emailed.
+// Send one Resend receipt after payment is actually confirmed: Stripe
+// webhook paid, or staff confirms Venmo/Zelle was seen. Never on
+// checkout creation or the buyer's "I Paid" claim. Audit marker makes
+// retries/webhook redelivery send at most once; a failed send leaves no
+// marker, so a later retry can still deliver it. Receipt failure never
+// blocks deposit/fulfilment. No recipient email is ever used.
+const escHtml = (v: unknown) => clean(v, 500)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;");
+const recipientDisplay = (name: unknown) => {
+  const parts = clean(name, 80).split(" ").filter(Boolean);
+  return parts[0] ? parts[0] + (parts[1] ? ` ${parts[1][0]}.` : "") : "your friend";
+};
+const receiptDate = (iso: unknown) => {
+  const d = new Date(String(iso ?? ""));
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  }).format(Number.isFinite(d.getTime()) ? d : new Date());
+};
+async function emailBuyerReceipt(receipt: {
+  to: unknown; buyerName: unknown; code: string; kind: string;
+  giftCents: number; paymentCents: number; feeCents: number;
+  method: string; recipientName: unknown; fromName?: unknown;
+  message?: unknown; paidAt?: unknown; statusLine: string;
+}): Promise<boolean> {
+  const to = clean(receipt.to, 200);
+  if (!RESEND_API_KEY || !to || !isEmail(to)) return false;
+  const marker = `gift-receipt:${receipt.code}`;
+  const { data: prior } = await db.from("kiosk_audit").select("id")
+    .eq("event", "gift-buyer-receipt").eq("rate_key", marker).limit(1);
+  if (prior?.length) return true;
+  const method = methodLabel(receipt.method);
+  const rows: [string, string][] = [
+    ["Gift amount", money(receipt.giftCents)],
+    ...(receipt.feeCents > 0
+      ? [["Venmo fees", money(receipt.feeCents)] as [string, string]] : []),
+    ["Total paid", money(receipt.paymentCents)],
+    ["Paid by", method],
+    ["For", recipientDisplay(receipt.recipientName)],
+    ...(receipt.fromName ? [["From", clean(receipt.fromName, 120)] as [string, string]] : []),
+    ...(receipt.message ? [["Message", clean(receipt.message, 240)] as [string, string]] : []),
+    ["Gift code", receipt.code],
+    ["Payment confirmed", receiptDate(receipt.paidAt)],
+  ];
+  const firstName = clean(receipt.buyerName, 80).split(" ")[0];
+  const subject = `Baby Central gift certificate receipt — ${money(receipt.giftCents)} (${receipt.code})`;
+  const text = [
+    `Hi${firstName ? ` ${firstName}` : ""},`,
+    "",
+    "Thank you. Your Baby Central gift certificate payment is confirmed.",
+    receipt.statusLine,
+    "",
+    ...rows.map(([k, v]) => `${k}: ${v}`),
+    "",
+    "Questions? Call Baby Central at 718-372-2229.",
+    "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223",
+  ].join("\n");
+  try {
+    const r = await fetchTimeout("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: GIFT_EMAIL_FROM, to: [to],
+        ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+        subject, text,
+        html: `<h2>Thank you${firstName ? `, ${escHtml(firstName)}` : ""}!</h2>` +
+          `<p>Your Baby Central gift certificate payment is confirmed.</p>` +
+          `<p>${escHtml(receipt.statusLine)}</p><table>` +
+          rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
+          `</table><p>Questions? Call Baby Central at 718-372-2229.<br>` +
+          `Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223</p>`,
+      }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}`);
+    await audit("gift-buyer-receipt", marker, {
+      kind: receipt.kind, method: receipt.method,
+      giftCents: receipt.giftCents, paymentCents: receipt.paymentCents,
+    });
+    return true;
+  } catch (e) {
+    console.error("gift-money buyer receipt failed", receipt.code, String(e).slice(0, 200));
+    return false;
+  }
+}
+async function emailSingleBuyerReceipt(order: any, fulfilled: boolean) {
+  // The group completion order's buyer_email is the organizer, who did
+  // not pay the collected total. Contributors get their own receipts.
+  if ((order.payment_method ?? "stripe") === "group") return;
+  await emailBuyerReceipt({
+    to: order.buyer_email, buyerName: order.buyer_name, code: order.public_code,
+    kind: "single", giftCents: order.amount_cents,
+    paymentCents: order.payment_amount_cents ?? order.amount_cents,
+    feeCents: order.fee_cents ?? 0, method: order.payment_method ?? "stripe",
+    recipientName: order.recipient_name, fromName: order.from_name,
+    message: order.message, paidAt: order.paid_at,
+    statusLine: fulfilled
+      ? `The ${money(order.amount_cents)} gift certificate has been added to ${recipientDisplay(order.recipient_name)}'s Baby Central account.`
+      : `We are adding the ${money(order.amount_cents)} gift certificate to ${recipientDisplay(order.recipient_name)}'s Baby Central account.`,
+  });
+}
+async function emailGroupBuyerReceipt(contrib: any, group?: any) {
+  const g = group ?? (await db.from("gift_groups").select("*")
+    .eq("id", contrib.group_id).maybeSingle()).data;
+  if (!g) return;
+  await emailBuyerReceipt({
+    to: contrib.contributor_email, buyerName: contrib.contributor_name,
+    code: contrib.public_code, kind: "group-chip",
+    giftCents: contrib.amount_cents,
+    paymentCents: contrib.payment_amount_cents ?? contrib.amount_cents,
+    feeCents: contrib.fee_cents ?? 0, method: contrib.payment_method,
+    recipientName: g.recipient_name, fromName: contrib.contributor_name,
+    message: contrib.message, paidAt: contrib.paid_at,
+    statusLine: `Your ${money(contrib.amount_cents)} chip-in is counted toward the group gift ` +
+      `"${clean(g.title, 100) || "Group Gift"}" for ${recipientDisplay(g.recipient_name)}. ` +
+      "The collected total goes into their Baby Central account when the group gift completes.",
+  });
+}
+
 // Claim + fulfil exactly once. Safe to call from webhook, staff retry,
 // or status poll: the status transition is the lock, ls_sale_id is
 // saved before the completing PUT, and an existing sale is inspected
@@ -1113,6 +1235,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
     }).eq("id", order.id);
     await audit("gift-fulfilled", `gift:${order.public_code}`,
       { amountCents: order.amount_cents, noteOk, textStatus: text.status });
+    await emailSingleBuyerReceipt(order, true);
     await emailStaff({ ...order, note_status: noteOk ? "done" : "failed",
       text_status: text.status, ls_sale_id: saleId,
       error: noteOk && text.status !== "failed" ? null : "Check note/text on staff page." },
@@ -1124,6 +1247,9 @@ async function fulfilOrder(orderId: string): Promise<void> {
       status: "needs_staff", error: msg, updated_at: new Date().toISOString(),
     }).eq("id", order.id);
     await audit("gift-needs-staff", `gift:${order.public_code}`, { error: msg });
+    // Payment was confirmed even if deposit needs staff help; buyer
+    // still gets their one receipt, worded as being added.
+    await emailSingleBuyerReceipt(order, false);
     await emailStaff({ ...order, error: msg }, "Gift certificate NEEDS STAFF");
   }
 }
@@ -1552,7 +1678,7 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
     .eq("id", cid).maybeSingle();
   if (!contrib) return fail(req, "Chip-in not found.", 404);
   if (action === "staff-group-confirm") {
-    const { data: cgroup } = await db.from("gift_groups").select("archived_at")
+    const { data: cgroup } = await db.from("gift_groups").select("*")
       .eq("id", contrib.group_id).maybeSingle();
     if (cgroup?.archived_at)
       return fail(req, "This group is archived and cannot take chip-ins. Unarchive it first.");
@@ -1566,6 +1692,7 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
     if (!claimed) return fail(req, "Already confirmed by someone else.", 409);
     await audit("gift-group-chip-confirmed", `gift:${contrib.public_code}`,
       { by: staff.name, method: contrib.payment_method });
+    await emailGroupBuyerReceipt(claimed, cgroup);
     await maybeCompleteGroup(contrib.group_id);
     const { data: group } = await db.from("gift_groups").select("*")
       .eq("id", contrib.group_id).maybeSingle();
@@ -1637,13 +1764,14 @@ async function stripeWebhook(req: Request) {
           updated_at: new Date().toISOString(),
         }).eq("id", contrib.id);
       } else {
-        await db.from("gift_group_contributions").update({
+        const { data: paidContrib } = await db.from("gift_group_contributions").update({
           status: "paid", paid_at: new Date().toISOString(),
           stripe_session_id: clean(obj.id, 120),
           stripe_payment_intent: clean(obj.payment_intent, 120),
           contributor_email: contrib.contributor_email || clean(obj.customer_details?.email, 200) || null,
           updated_at: new Date().toISOString(),
-        }).eq("id", contrib.id).eq("status", "pending_payment");
+        }).eq("id", contrib.id).eq("status", "pending_payment").select("*").maybeSingle();
+        if (paidContrib) await emailGroupBuyerReceipt(paidContrib);
         await maybeCompleteGroup(contrib.group_id);
       }
     }
@@ -2162,6 +2290,7 @@ Deno.serve(async (req: Request) => {
         lightspeedConfigured: !!(LS_CLIENT_ID && LS_CLIENT_SECRET),
         dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY),
         textProvider: TEXT_PROVIDER, staffEmailConfigured: !!RESEND_API_KEY,
+        buyerReceiptConfigured: !!RESEND_API_KEY,
         textConfigured: TEXT_PROVIDER === "manual" ||
           (TEXT_PROVIDER === "ikeono" && !!IKEONO_API_KEY) ||
           (TEXT_PROVIDER === "twilio" && !!TWILIO_ACCOUNT_SID && !!TWILIO_FROM),
