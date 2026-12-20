@@ -719,6 +719,24 @@ const methodLabel = (method: string) =>
   method === "venmo" ? "Venmo" : method === "zelle" ? "Zelle"
   : method === "group" ? "Group gift (card/Venmo/Zelle chips)" : "Card / Stripe";
 
+// Velocity guard: cap PAID gift money per recipient per rolling 24h.
+// Only money actually received counts (paid_at set: card webhook or
+// staff-confirmed Venmo/Zelle). Unpaid manual_pending / pending_payment /
+// expired / refund-flagged orders never count, so testing and unconfirmed
+// claims cannot block a real customer. Cap is high ($10,000/day) so a
+// normal shower day or a $1,000 group goal is never blocked; it only
+// stops runaway/fraud volume. Group creation counts its goal against
+// the same cap even though no money has arrived yet.
+const RECIPIENT_DAILY_CAP_CENTS = 1000000; // $10,000 per recipient / 24h paid
+async function recipientVelocityExceeded(customerId: any, addCents: number): Promise<boolean> {
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const { data: recent } = await db.from("gift_money_orders")
+    .select("amount_cents,status").eq("recipient_customer_id", customerId)
+    .gte("paid_at", since).in("status", ["paid", "fulfilling", "fulfilled", "needs_staff"]);
+  const recentTotal = (recent ?? []).reduce((s: number, r: any) => s + r.amount_cents, 0);
+  return recentTotal + addCents > RECIPIENT_DAILY_CAP_CENTS;
+}
+
 // Shared validation + order insert for Stripe and manual Venmo/Zelle.
 // Manual orders start pending_payment and NEVER fulfil until the
 // buyer claims payment AND staff confirms seeing it.
@@ -759,13 +777,7 @@ async function createOrder(req: Request, b: any, ip: string, method: string) {
     if (recipientPhone.length !== 10)
       return fail(req, "We do not have a cell number for this customer. Please enter their cell number so we can text them.");
   }
-  // Velocity guard: same recipient, last 24h paid/pending total.
-  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  const { data: recent } = await db.from("gift_money_orders")
-    .select("amount_cents,status").eq("recipient_customer_id", sel.customer_id)
-    .gte("created_at", since).in("status", ["manual_pending", "paid", "fulfilling", "fulfilled", "needs_staff"]);
-  const recentTotal = (recent ?? []).reduce((s: number, r: any) => s + r.amount_cents, 0);
-  if (recentTotal + amountCents > 200000)
+  if (await recipientVelocityExceeded(sel.customer_id, amountCents))
     return fail(req, "This customer has received a lot of gift certificates today. Please call Baby Central at 718-372-2229 and we will help.", 429);
 
   const code = publicCode();
@@ -1749,12 +1761,7 @@ async function groupCreate(req: Request, b: any, ip: string) {
     if (recipientPhone.length !== 10)
       return fail(req, "We do not have a cell number for this customer. Please enter their cell number so we can text them.");
   }
-  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  const { data: recent } = await db.from("gift_money_orders")
-    .select("amount_cents,status").eq("recipient_customer_id", sel.customer_id)
-    .gte("created_at", since).in("status", ["manual_pending", "paid", "fulfilling", "fulfilled", "needs_staff"]);
-  const recentTotal = (recent ?? []).reduce((sum: number, r: any) => sum + r.amount_cents, 0);
-  if (recentTotal + goalCents > 200000)
+  if (await recipientVelocityExceeded(sel.customer_id, goalCents))
     return fail(req, "This customer has received a lot of gift certificates today. Please call Baby Central at 718-372-2229 and we will help.", 429);
   const code = groupCode();
   const { data: group, error: insErr } = await db.from("gift_groups").insert({
