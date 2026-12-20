@@ -305,7 +305,7 @@ function renderGroups(groups){
     if(g.archived){archBtn.className="alt";archBtn.textContent="Unarchive group";
       archBtn.onclick=()=>groupAct("staff-group-unarchive",{groupId:g.id});}
     else{archBtn.className="grey";archBtn.textContent="Archive group";
-      archBtn.onclick=()=>{if(confirm("Archive this group gift? It will be hidden unless Show archived groups is on. Money, chips, and the group link do not change."))
+      archBtn.onclick=()=>{if(confirm("Archive this group gift? It will be hidden unless Show archived groups is on, and it will be unable to take chip-ins until you unarchive it. Money already collected does not change."))
         groupAct("staff-group-archive",{groupId:g.id});};}
     linkActions.appendChild(archBtn);card.appendChild(linkActions);
     const linkText=document.createElement("p");

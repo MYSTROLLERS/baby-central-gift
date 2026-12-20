@@ -106,6 +106,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <div class="sharebox" id="shareBox"></div>
 <button class="primary" id="copyLinkBtn">Copy Share Link</button>
 <p style="margin:12px 0 0"><button class="pink" id="goChipBtn">Chip In</button></p>
+<div id="archivedNote" class="hidden" style="background:#fdecec;border:1px solid #f3b8b8;border-radius:14px;padding:16px;margin:16px 0;text-align:center;font-weight:700">This group gift is closed and cannot take chip-ins.<br>Please call Baby Central at 718-372-2229.</div>
 <div id="anotherGroup" class="hidden" style="background:#eefaf2;border:1px solid #a8dfc5;border-radius:14px;padding:16px;margin:16px 0;text-align:center">
 <h3 style="margin:0 0 6px">🎉 Goal reached!</h3>
 <p style="margin:0 0 14px;font-weight:700">Do you want to create another group gift?</p>
@@ -289,7 +290,8 @@ function renderGroup(){
   $("groupFriend").textContent=group.recipientDisplay;
   $("progressText").textContent=group.collected+" of "+group.goal;
   $("progressBar").style.width=pct+"%";
-  $("progressSub").textContent=group.status==="completed"?"100% — complete! 🎉 Money is in the account."
+  $("progressSub").textContent=group.archived?"This group gift is closed."
+    :group.status==="completed"?"100% — complete! 🎉 Money is in the account."
     :group.status!=="open"?"This group gift is complete. Thank you!"
     :pct+"% there — "+group.remaining+" to go!";
   $("deadlineText").textContent=group.deadlineAt?
@@ -302,8 +304,9 @@ function renderGroup(){
   $("shareBox").textContent=link.replace("https://","");
   $("chipTitle").textContent="Chip In — "+group.title;
   $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+group.remaining+" to go";
-  $("goChipBtn").classList.toggle("hidden",group.status!=="open");
-  const goalReached=group.goalCents>0&&group.collectedCents>=group.goalCents&&group.status!=="cancelled";
+  $("goChipBtn").classList.toggle("hidden",group.status!=="open"||!!group.archived);
+  $("archivedNote").classList.toggle("hidden",!group.archived);
+  const goalReached=!group.archived&&group.goalCents>0&&group.collectedCents>=group.goalCents&&group.status!=="cancelled";
   $("anotherGroup").classList.toggle("hidden",!goalReached||anotherDismissedFor===groupCode);
 }
 async function loadGroup(){
@@ -335,6 +338,7 @@ $("doneGroupBtn").onclick=()=>loadGroup();
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
   err("");ok("");
+  if(group&&group.archived)return err("This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.");
   if(!(chip>=10))return err("Please chip in $10 or more.","chipCustom");
   if(group&&chip*100>group.remainingCents)
     return err("Only "+group.remaining+" is left to reach the goal. Please chip in "+group.remaining+" or less.","chipCustom");

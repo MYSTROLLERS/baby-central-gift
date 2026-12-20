@@ -1185,7 +1185,7 @@ async function emailGroup(group: any, headline: string, extra = "") {
 // lock; final_order_id makes a second deposit impossible.
 async function completeGroup(groupId: string, closedBy: string): Promise<void> {
   const { data: group } = await db.from("gift_groups").select("*").eq("id", groupId).maybeSingle();
-  if (!group || group.status !== "open") return;
+  if (!group || group.status !== "open" || group.archived_at) return;
   const rows = await groupRows(groupId);
   const collected = groupCollected(rows);
   if (collected < GROUP_MIN_CHIP) {
@@ -1244,7 +1244,7 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
 
 async function maybeCompleteGroup(groupId: string) {
   const { data: group } = await db.from("gift_groups").select("*").eq("id", groupId).maybeSingle();
-  if (!group || group.status !== "open") return;
+  if (!group || group.status !== "open" || group.archived_at) return;
   const collected = groupCollected(await groupRows(groupId));
   if (collected >= group.goal_cents) await completeGroup(groupId, "goal");
   else if (new Date(group.deadline_at).getTime() < Date.now())
@@ -1256,6 +1256,7 @@ const groupPublicView = (group: any, rows: any[]) => {
   const parts = clean(group.recipient_name, 80).split(" ");
   return {
     ok: true, code: group.public_code, status: group.status, title: group.title,
+    archived: !!group.archived_at,
     recipientFirstName: parts[0] || "",
     recipientDisplay: parts[0] + (parts[1] ? ` ${parts[1][0]}.` : ""),
     organizerName: group.organizer_name,
@@ -1362,9 +1363,13 @@ async function groupChip(req: Request, b: any, ip: string) {
     return fail(req, `Please chip in ${money(GROUP_MIN_CHIP)} or more.`);
   const group = await loadGroup(clean(b.code, 20).toUpperCase());
   if (!group) return fail(req, "Group gift not found.", 404);
+  if (group.archived_at)
+    return fail(req, "This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.", 409);
   await maybeCompleteGroup(group.id);
   const { data: fresh } = await db.from("gift_groups").select("*").eq("id", group.id).maybeSingle();
-  if (!fresh || fresh.status !== "open")
+  if (!fresh || fresh.archived_at)
+    return fail(req, "This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.", 409);
+  if (fresh.status !== "open")
     return fail(req, "This group gift is already complete. Thank you!");
   const rows = await groupRows(group.id);
   // Reserve room for chips already started (card <70 min, manual
@@ -1446,6 +1451,9 @@ async function groupManualClaim(req: Request, b: any, ip: string) {
     return json(req, { ok: true, code, status: "manual_pending", already: true });
   if (contrib.status !== "pending_payment")
     return fail(req, `This chip-in is already ${contrib.status}. Please call the store.`);
+  const { data: claimGroup } = await db.from("gift_groups").select("*").eq("id", contrib.group_id).maybeSingle();
+  if (!claimGroup || claimGroup.archived_at)
+    return fail(req, "This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.", 409);
   const { data: claimed } = await db.from("gift_group_contributions").update({
     status: "manual_pending", manual_claimed_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -1499,8 +1507,9 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
   if (action === "staff-group-archive" || action === "staff-group-unarchive") {
-    // Archive only hides the group on the staff page. Money, chips,
-    // and the share link do not change; unarchive brings it back.
+    // Archiving hides the group on the staff page AND blocks new
+    // chip-ins (group-chip / manual claim check archived_at).
+    // Money already collected does not change; unarchive reopens.
     const archiving = action === "staff-group-archive";
     const gid = clean(b.groupId, 60);
     const { data: group } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
@@ -1518,13 +1527,15 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
     await audit(archiving ? "gift-group-archived" : "gift-group-unarchived",
       `gift:${group.public_code}`, { by: staff.name, status: group.status });
     return json(req, { ok: true, message: archiving
-      ? "Archived. It is hidden unless Show archived groups is on."
+      ? "Archived. Hidden unless Show archived groups is on, and it cannot take chip-ins."
       : "Moved back to the group list." });
   }
   if (action === "staff-group-close") {
     const gid = clean(b.groupId, 60);
     const { data: group } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
     if (!group) return fail(req, "Group gift not found.", 404);
+    if (group.archived_at)
+      return fail(req, "This group is archived. Unarchive it first.");
     if (group.status !== "open")
       return fail(req, `Nothing to close — status is ${group.status}.`);
     await audit("gift-group-staff-close", `gift:${group.public_code}`, { by: staff.name });
@@ -1540,6 +1551,10 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
     .eq("id", cid).maybeSingle();
   if (!contrib) return fail(req, "Chip-in not found.", 404);
   if (action === "staff-group-confirm") {
+    const { data: cgroup } = await db.from("gift_groups").select("archived_at")
+      .eq("id", contrib.group_id).maybeSingle();
+    if (cgroup?.archived_at)
+      return fail(req, "This group is archived and cannot take chip-ins. Unarchive it first.");
     if (contrib.status !== "manual_pending" || !MANUAL_METHODS.includes(contrib.payment_method))
       return fail(req, `Nothing to confirm — status is ${contrib.status}.`);
     const { data: claimed } = await db.from("gift_group_contributions").update({
