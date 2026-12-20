@@ -958,12 +958,35 @@ async function ensureCreditAccount(customerId: string): Promise<{ id: string; ba
     if (found) id = String(found.creditAccountID);
   }
   if (!id || id === "0") {
-    // No code field: a code makes it a gift card (docs sample), and
-    // Mike wants money in the CUSTOMER account, not a gift-card code.
-    const created = await ls("CreditAccount.json", {
+    // Dec 20 2026 real $50 gift failed here: "credit-account-create
+    // 400 Record could not be created. Code is mandatory." Root
+    // cause: without giftCard set, Lightspeed treats a new
+    // CreditAccount as a GIFT CARD (docs POST sample with a code
+    // returns giftCard:true) and demands its code. Customer credit
+    // accounts have code:"" + giftCard:false (docs GET samples), and
+    // giftCard status can be set on create (2022 changelog), so set
+    // giftCard:false explicitly and send NO code — Mike wants money
+    // in the CUSTOMER account, not a gift-card code. If this account
+    // still demands a code, retry once with a deterministic
+    // per-customer code + giftCard:false, and refuse to link the
+    // result if Lightspeed made it a gift card anyway.
+    const createCredit = (extra: Record<string, unknown>) => ls("CreditAccount.json", {
       method: "POST",
-      body: JSON.stringify({ name: "Customer Credit Account", customerID: customerId }),
+      body: JSON.stringify({
+        name: "Customer Credit Account", customerID: customerId,
+        giftCard: false, ...extra,
+      }),
     }, "credit-account-create");
+    let created;
+    try {
+      created = await createCredit({});
+    } catch (e) {
+      if (!(e instanceof LsError) || !/code is mandatory/i.test(e.lsMessage)) throw e;
+      created = await createCredit({ code: `BABYCENTRAL-${customerId}` });
+    }
+    if (isTrue(created.CreditAccount?.giftCard))
+      throw new LsError("credit-account-create", 0,
+        "created account came back as a gift card — not linking it");
     id = String(created.CreditAccount.creditAccountID);
     // Link it on the customer if Lightspeed did not.
     await ls(`Customer/${customerId}.json`, {
