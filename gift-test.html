@@ -76,9 +76,11 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .notfound label{text-align:left;margin-top:10px}
 .notfound input{margin-bottom:6px}
 .testbar{background:#222;color:#fff;text-align:center;font-weight:800;letter-spacing:.04em;padding:12px 10px;font-size:16px}
-.groupgift{border:2px solid #c2437f;text-align:center}
-.groupgift a{display:block;background:#2563eb;color:#fff;text-decoration:none;font-weight:800;font-size:20px;border-radius:14px;padding:16px 12px}
-.groupgift p{margin:10px 0 0;color:#555}
+.choiceopts{display:grid;gap:10px;margin:10px 0}
+.choiceopts button,.choiceopts a{display:block;text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222;text-decoration:none;font-weight:800;font-size:19px;border-radius:14px;padding:16px}
+.choiceopts small{display:block;font-weight:400;color:#666;font-size:15px;margin-top:3px}
+.choiceopts button.picked{border-color:#2e9e62;background:#eefaf2}
+.choiceopts a{border-color:#2563eb;background:#eff6ff}
 </style>
 </head>
 <body>
@@ -91,10 +93,6 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
   <p class="sub">Add money to a customer's Baby Central account.<br>Send a gift certificate any time. No email needed.<br><strong>Pay by card, Venmo, or Zelle below.</strong></p>
 </header>
 <main>
-  <section class="card groupgift">
-    <a href="group.html">Start Group Gift</a>
-    <p>Friends &amp; family chip in together for one big gift!</p>
-  </section>
   <div id="msg" class="err" role="alert"></div>
   <div id="done" class="ok"></div>
 
@@ -123,8 +121,17 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     </div>
   </section>
 
+  <section class="card hidden" id="choiceStep">
+    <p class="step">Step 2 — How do you want to give?</p>
+    <p id="choiceFor" style="font-weight:700;margin:0 0 6px"></p>
+    <div class="choiceopts">
+      <button type="button" id="singleChoice">Send gift myself<small>One gift certificate from you</small></button>
+      <a href="group.html" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
+    </div>
+  </section>
+
   <section class="card hidden" id="step2">
-    <p class="step">Step 2 — How much?</p>
+    <p class="step">Step 3 — How much?</p>
     <div class="amounts" id="amounts"></div>
     <p class="or">— or —</p>
     <div class="custombox" id="customBox">
@@ -147,7 +154,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
   </section>
 
   <section class="card hidden" id="step3">
-    <p class="step">Step 3 — Your information and pay</p>
+    <p class="step">Step 4 — Your information and pay</p>
     <label for="buyerName">Your name</label>
     <input id="buyerName" type="text" autocomplete="name">
     <label for="buyerPhone">Your cell number (if we need to contact you about this payment)</label>
@@ -187,7 +194,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 const CFG = window.GIFT_CONFIG || {};
 const $ = (id) => document.getElementById(id);
 const DEMO = true; // TEST COPY: demo only, never calls the live backend
-let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null;
+let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null, giftMode = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function clearFieldErrors(){ document.querySelectorAll(".field-error").forEach(el=>{
   el.classList.remove("field-error"); el.removeAttribute("aria-invalid"); }); }
@@ -215,8 +222,9 @@ function showFormScreen(){
   $("done").style.display="none";
   $("manualPay").classList.add("hidden");
   $("step1").classList.remove("hidden");
-  $("step2").classList.toggle("hidden", !picked);
-  $("step3").classList.toggle("hidden", !picked);
+  $("choiceStep").classList.toggle("hidden", !picked);
+  $("step2").classList.toggle("hidden", !(picked && giftMode==="single"));
+  $("step3").classList.toggle("hidden", !(picked && giftMode==="single"));
   const btn=$("payBtn"); btn.disabled=false; updatePay();
 }
 giftScreen("form","replace");
@@ -225,10 +233,10 @@ window.addEventListener("popstate",(e)=>{
   const screen=e.state && e.state.giftScreen;
   if (screen==="manual" && manualOrder) {
     $("done").style.display="none";
-    ["step1","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
+    ["step1","choiceStep","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
     $("manualPay").classList.remove("hidden");
   } else if (screen==="done") {
-    ["step1","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
+    ["step1","choiceStep","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
     $("done").style.display="block";
   } else {
     showFormScreen();
@@ -323,7 +331,9 @@ function showNotFound(body){
   card.scrollIntoView({behavior:"smooth",block:"center"});
 }
 function renderResults(list){
-  picked=null; $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
+  picked=null; giftMode=null; $("singleChoice").classList.remove("picked");
+  $("choiceStep").classList.add("hidden");
+  $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("recipientCellWrap").classList.add("hidden");
   const wrap=$("results"); wrap.innerHTML="";
   if (list.length) {
@@ -346,14 +356,22 @@ function renderResults(list){
       $("recipientCellWrap").classList.toggle("hidden", !!c.hasCell);
       $("confirmText").textContent="This is the right customer: "+c.displayName+
         (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
-      $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
+      giftMode=null; $("singleChoice").classList.remove("picked");
+      $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
+      $("choiceFor").textContent="For "+c.displayName+" — choose one:";
+      $("choiceStep").classList.remove("hidden");
       updatePay();
-      $("step2").scrollIntoView({behavior:"smooth"});
+      $("choiceStep").scrollIntoView({behavior:"smooth"});
     };
     wrap.appendChild(b);
   });
 }
 
+$("singleChoice").onclick=()=>{
+  giftMode="single"; $("singleChoice").classList.add("picked");
+  $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
+  updatePay(); $("step2").scrollIntoView({behavior:"smooth"});
+};
 $("searchCellBtn").onclick=()=>{
   const cell=$("cell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
   if (cell.length!==10) return showErr("Please enter the customer's full 10-digit cell number.","cell");
@@ -490,7 +508,7 @@ function showManualPay(d){
   const copy=$("copyZelle2");
   if(copy) copy.onclick=async()=>{ try{await navigator.clipboard.writeText("info@babycentralny.com");copy.textContent="Copied!";}catch(e){copy.textContent="info@babycentralny.com";} };
   $("manualCode").textContent=d.code;
-  ["step1","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
+  ["step1","choiceStep","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
   $("manualPay").classList.remove("hidden");
   giftScreen("manual","push"); // Back from here returns to the form
   $("manualPay").scrollIntoView({behavior:"smooth"});
@@ -525,7 +543,7 @@ function showDone(d){
     : "Your payment went through. We are adding "+d.amount+" to "+
       d.recipientFirstName+"'s account now — gift "+d.code+".";
   el.append(h,p);
-  ["step1","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
+  ["step1","choiceStep","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
   el.scrollIntoView({behavior:"smooth"});
 }
 // Return from Stripe: ?paid=GM-XXXXXX — poll until fulfilled.
