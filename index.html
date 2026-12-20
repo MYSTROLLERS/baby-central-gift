@@ -44,6 +44,9 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:700
 .check{display:flex;gap:10px;align-items:flex-start;font-weight:600;margin:16px 0}
 .check input{width:24px;height:24px;flex:none;margin-top:1px}
 .hidden{display:none!important}
+.field-error{border-color:#d92d20!important;outline:3px solid #f3b8b8!important;background:#fff5f5!important}
+.check.field-error{border:2px solid #d92d20;border-radius:12px;padding:12px}
+#results.field-error{border:2px solid #d92d20;border-radius:12px;padding:8px}
 footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .big{font-size:22px;font-weight:800}
 .qrgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;text-align:center}
@@ -139,7 +142,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
       <button type="button" data-method="venmo">Venmo<small id="venmoHint">Add 1.9% + $0.10 fee</small></button>
       <button type="button" data-method="zelle">Zelle<small>No fee</small></button>
     </div>
-    <label class="check"><input type="checkbox" id="confirm">
+    <label class="check" id="confirmLabel"><input type="checkbox" id="confirm">
       <span id="confirmText">This is the right customer.</span></label>
     <button class="primary" id="payBtn">Pay securely</button>
     <p class="hint" id="payHint">We never take card numbers by phone. This gift certificate has no expiration date
@@ -169,8 +172,19 @@ const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has("demo");
 let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
-function showErr(t){ const m=$("msg"); m.textContent=t||""; m.style.display=t?"block":"none";
+function clearFieldErrors(){ document.querySelectorAll(".field-error").forEach(el=>{
+  el.classList.remove("field-error"); el.removeAttribute("aria-invalid"); }); }
+function showErr(t, field){ const m=$("msg"); clearFieldErrors();
+  m.textContent=t||""; m.style.display=t?"block":"none";
+  if(t && field){ const el=typeof field==="string"?$(field):field;
+    if(el){ el.classList.add("field-error"); el.setAttribute("aria-invalid","true");
+      el.scrollIntoView({behavior:"smooth",block:"center"});
+      const target=el.matches("input,textarea,button")?el:el.querySelector("input,textarea,button");
+      if(target) setTimeout(()=>target.focus({preventScroll:true}),350);
+      return; } }
   if(t) m.scrollIntoView({behavior:"smooth",block:"center"}); }
+document.addEventListener("input",clearFieldErrors);
+document.addEventListener("change",clearFieldErrors);
 // Browser Back stays inside the gift flow. The steps are one page, so
 // without our own history entries Back leaves the page entirely and lands
 // on whatever came before it (for staff testing, the staff PIN page).
@@ -235,8 +249,8 @@ async function search(body, btn){
     const d = await api("search-customer", body);
     renderResults(d.customers || []);
     if (!(d.customers||[]).length)
-      showErr("No account found. Please call the store at 718-372-2229 to add your friend to our system.");
-  } catch(e){ showErr(e.message); }
+      showErr("No account found. Please call the store at 718-372-2229 to add your friend to our system.", body.cell?"cell":"custName");
+  } catch(e){ showErr(e.message, body.cell?"cell":"custName"); }
   btn.disabled=false; btn.textContent = body.cell ? "Search by cell number" : "Search by name";
 }
 function renderResults(list){
@@ -273,13 +287,13 @@ function renderResults(list){
 
 $("searchCellBtn").onclick=()=>{
   const cell=$("cell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
-  if (cell.length!==10) return showErr("Please enter the customer's full 10-digit cell number.");
+  if (cell.length!==10) return showErr("Please enter the customer's full 10-digit cell number.","cell");
   search({cell}, $("searchCellBtn"));
 };
 $("searchNameBtn").onclick=()=>{
   const name=$("custName").value.trim();
   if (name.split(/\s+/).filter(x=>x.length>=2).length<2)
-    return showErr("Please enter the customer's first and last name.");
+    return showErr("Please enter the customer's first and last name.","custName");
   search({name}, $("searchNameBtn"));
 };
 // Pressing Enter in a search box searches, same as tapping the button.
@@ -335,7 +349,21 @@ function updatePay(){
 updatePay();
 $("payBtn").onclick=async()=>{
   showErr("");
-  if (!picked) return showErr("Please find and tap the customer first.");
+  if (!picked) return showErr("Please find and tap the customer first.",
+    $("results").children.length?"results":"cell");
+  if (!$("recipientCellWrap").classList.contains("hidden") &&
+      $("recipientCell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"").length!==10)
+    return showErr("We do not have a cell number for this customer. Please enter their cell number so we can text them.","recipientCell");
+  if (amountCents<1000 || amountCents>100000)
+    return showErr("Please choose an amount from $10 to $1,000. For more, call Baby Central at 718-372-2229.","customBox");
+  if (!$("buyerName").value.trim())
+    return showErr("Please enter your name.","buyerName");
+  if ($("buyerPhone").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"").length!==10)
+    return showErr("Please enter your 10-digit cell number.","buyerPhone");
+  if ($("buyerEmail").value.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("buyerEmail").value.trim()))
+    return showErr("Please check your email, or leave it blank.","buyerEmail");
+  if (!$("confirm").checked)
+    return showErr("Please check the box that this is the right customer.","confirmLabel");
   const btn=$("payBtn"); btn.disabled=true;
   btn.textContent=payMethod==="card"?"Opening secure payment…":"One moment…";
   const payload={
@@ -357,7 +385,14 @@ $("payBtn").onclick=async()=>{
       fromName:$("fromName").value.trim()||"you",
       recipientFirstName:picked.displayName.split(" ")[0],textSent:true,status:"fulfilled"}); return; }
     location.href=d.checkoutUrl;
-  } catch(e){ showErr(e.message); btn.disabled=false; updatePay(); }
+  } catch(e){ const f=/check the box/i.test(e.message)?"confirmLabel"
+    :/your name/i.test(e.message)?"buyerName"
+    :/10-digit cell/i.test(e.message)?"buyerPhone"
+    :/email/i.test(e.message)?"buyerEmail"
+    :/amount/i.test(e.message)?"customBox"
+    :/cell number for this customer/i.test(e.message)?"recipientCell"
+    :/search.*customer|tap the customer/i.test(e.message)?"results":null;
+    showErr(e.message,f); btn.disabled=false; updatePay(); }
 };
 function showManualPay(d){
   manualOrder=d;
@@ -368,14 +403,18 @@ function showManualPay(d){
   const amt=parseFloat(String(d.paymentAmount).replace(/[^0-9.]/g,""))||0;
   const amtStr=amt.toFixed(2);
   const venmoUrl="https://venmo.com/babycentral?txn=pay&amount="+amtStr+"&note="+encodeURIComponent(d.code);
-  const zelleData=btoa(JSON.stringify({name:"BABY CENTRAL LLC",token:"info@babycentralny.com",action:"payment",amount:amtStr,memo:d.code}));
-  const qrPayload=d.paymentMethod==="venmo"?venmoUrl:"https://enroll.zellepay.com/qr-codes?data="+zelleData;
   const box=$("manualQrBox"); box.innerHTML="";
-  if(window.QRCode){ new QRCode(box,{text:qrPayload,width:260,height:260,correctLevel:QRCode.CorrectLevel.M});
-    $("manualQr").style.display="none"; } else { $("manualQr").style.display=""; }
+  // Venmo: dynamic QR with amount + gift code filled in.
+  // Zelle: the store's real bank QR image only. A made-up amount/memo
+  // payload made Zelle reject the code ("Unable to send money", Dec 19
+  // 2026), so Zelle customers type the amount + gift code themselves.
+  if(d.paymentMethod==="venmo" && window.QRCode){
+    new QRCode(box,{text:venmoUrl,width:260,height:260,correctLevel:QRCode.CorrectLevel.M});
+    $("manualQr").style.display="none";
+  } else { $("manualQr").style.display=""; }
   $("manualHandle").innerHTML=d.paymentMethod==="venmo"
     ? "@babycentral<br><strong>Includes 1.9% + $0.10 fee. Gift amount: "+d.amount+"</strong>"
-    : "info@babycentralny.com<br><strong>No fee</strong>";
+    : "info@babycentralny.com<br><strong>No fee. Type the amount above, and write the gift code below in the memo.</strong>";
   $("manualAction").innerHTML=d.paymentMethod==="venmo"
     ? '<a href="'+venmoUrl+'" target="_blank" rel="noopener">Open Venmo — amount filled in</a>'
     : '<button type="button" class="secondary" id="copyZelle2">Copy Zelle email</button>';
