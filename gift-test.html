@@ -332,7 +332,7 @@ function showNotFound(body){
   card.scrollIntoView({behavior:"smooth",block:"center"});
 }
 function renderResults(list){
-  picked=null; giftMode=null; try{sessionStorage.removeItem("bcGroupChosen");}catch(e){}
+  picked=null; giftMode=null;
   $("singleChoice").classList.remove("picked","hidden");
   $("groupChoice").classList.remove("picked");
   $("groupChoice").href="group.html";
@@ -360,7 +360,7 @@ function renderResults(list){
       $("recipientCellWrap").classList.toggle("hidden", !!c.hasCell);
       $("confirmText").textContent="This is the right customer: "+c.displayName+
         (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
-      giftMode=null; try{sessionStorage.removeItem("bcGroupChosen");}catch(e){}
+      giftMode=null;
       $("singleChoice").classList.remove("picked","hidden");
       $("groupChoice").classList.remove("picked");
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
@@ -374,21 +374,19 @@ function renderResults(list){
   });
 }
 
-function lockGroupChoice(){
+// No lock: choosing group never hides "Send gift myself".
+// Going Back from the group page shows both choices again, so the
+// customer can still switch to giving by themselves.
+$("groupChoice").addEventListener("click",()=>{
   giftMode="group";
-  try{sessionStorage.setItem("bcGroupChosen","1");}catch(e){}
-  $("singleChoice").classList.add("hidden");
   $("groupChoice").classList.add("picked");
+  $("singleChoice").classList.remove("picked","hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
-  $("choiceFor").textContent=$("choiceFor").textContent.replace("choose one:","group gift chosen:");
-}
-$("groupChoice").addEventListener("click",lockGroupChoice);
-window.addEventListener("pageshow",()=>{
-  try{if(sessionStorage.getItem("bcGroupChosen")==="1") lockGroupChoice();}catch(e){}
 });
 $("singleChoice").onclick=()=>{
-  if(giftMode==="group") return;
   giftMode="single"; $("singleChoice").classList.add("picked");
+  $("singleChoice").classList.remove("hidden");
+  $("groupChoice").classList.remove("picked");
   $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
   updatePay(); $("step2").scrollIntoView({behavior:"smooth"});
 };
