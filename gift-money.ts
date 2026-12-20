@@ -25,7 +25,8 @@
 //   staff-unarchive | staff-groups |
 //   staff-group-confirm | staff-group-not-seen |
 //   staff-group-cancel | staff-group-close |
-//   staff-group-archive | staff-group-unarchive
+//   staff-group-archive | staff-group-unarchive |
+//   daily-summary (cron secret header, 6:30 PM NY collected total)
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -1878,7 +1879,11 @@ async function staffSearch(req: Request, b: any, ip: string) {
   let query = db.from("gift_money_orders").select("*")
     .order("created_at", { ascending: false }).limit(50);
   if (!showArchived) query = query.is("archived_at", null);
-  if (clean(b.status, 30)) query = query.eq("status", clean(b.status, 30));
+  // "Group" in the staff Status filter is not an order status: a completed
+  // group gift is a normal order with payment_method 'group'.
+  const statusFilter = clean(b.status, 30);
+  if (statusFilter === "group") query = query.eq("payment_method", "group");
+  else if (statusFilter) query = query.eq("status", statusFilter);
   const { data, error } = await query;
   if (error) { logDbError("staff-search", error); return fail(req, GENERIC, 500); }
   const rows = (data ?? []).filter((o: any) => {
@@ -1986,6 +1991,159 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
   return fail(req, GENERIC, 400);
 }
 
+// ---------- daily 6:30 PM collected-total email (Mike Dec 20 2026) ----------
+// pg_cron fires at BOTH 22:30 and 23:30 UTC (sql/daily-summary-cron.sql);
+// only the run that is 6:30 PM in New York sends, so DST is handled.
+// Counts money actually COLLECTED today (NY date): single gifts by
+// paid_at (card webhook / staff-confirmed Venmo-Zelle) plus group
+// chip-ins by paid_at. The group completion order (payment_method
+// "group") is excluded so chip-ins are never double-counted. Pending
+// Venmo/Zelle (not yet seen by staff) and refund-flagged money are
+// reported separately, never in the collected total. Archived gifts
+// still count: archiving does not change money. Shabbat/Yom Tov
+// blackout: no email from candle-lighting to havdalah (fail closed).
+const DAILY_SUMMARY_SECRET = env("GIFT_DAILY_SUMMARY_SECRET");
+const nyDateKey = (d: Date) => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(d);
+const nyClock = (d: Date) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(d).map((x) => [x.type, x.value]));
+  return { hour: Number(p.hour) % 24, minute: Number(p.minute) };
+};
+async function dailySummaryBlackout(now: Date): Promise<boolean> {
+  const day = 86400_000;
+  const iso = (d: Date) => nyDateKey(d);
+  const urls = [
+    "https://www.hebcal.com/shabbat?cfg=json&latitude=40.59&longitude=-73.97&tzid=America/New_York",
+    `https://www.hebcal.com/hebcal?cfg=json&v=1&i=off&maj=on&c=on&latitude=40.59&longitude=-73.97&tzid=America/New_York&start=${iso(new Date(now.getTime() - 3 * day))}&end=${iso(new Date(now.getTime() + 3 * day))}`,
+  ];
+  const candles: number[] = [], havdalahs: number[] = [];
+  for (const u of urls) {
+    const r = await fetchTimeout(u, {}, 10000);
+    if (!r.ok) throw new Error(`hebcal ${r.status}`);
+    const data = await r.json();
+    for (const item of data?.items ?? []) {
+      const t = new Date(item?.date ?? "").getTime();
+      if (!Number.isFinite(t)) continue;
+      if (item.category === "candles") candles.push(t);
+      if (item.category === "havdalah") havdalahs.push(t);
+    }
+  }
+  if (!candles.length || !havdalahs.length) throw new Error("hebcal no candle/havdalah items");
+  return candles.some((c) => c <= now.getTime() &&
+    havdalahs.some((h) => h > c && h - c < 4 * day && now.getTime() < h));
+}
+async function dailySummary(req: Request, b: any) {
+  const given = req.headers.get("x-gift-cron-secret") ?? "";
+  if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
+    return fail(req, GENERIC, 403);
+  const now = new Date();
+  const today = nyDateKey(now);
+  const dryRun = b?.dryRun === true;
+  if (!dryRun && b?.forceTime !== true) {
+    const { hour, minute } = nyClock(now);
+    if (hour !== 18 || minute < 25 || minute > 59)
+      return json(req, { ok: true, skipped: "not 6:30 PM New York", date: today });
+  }
+  if (!dryRun) {
+    let blackout = true; // fail closed if hebcal cannot be checked
+    try { blackout = await dailySummaryBlackout(now); }
+    catch (e) { console.error("gift-money daily-summary blackout check failed", String(e).slice(0, 160)); }
+    if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout", date: today });
+    const { data: prior } = await db.from("kiosk_audit").select("id")
+      .eq("event", "gift-daily-summary").eq("rate_key", `gift-daily-summary:${today}`).limit(1);
+    if (prior?.length) return json(req, { ok: true, skipped: "already sent today", date: today });
+  }
+  const since = new Date(now.getTime() - 48 * 3600_000).toISOString();
+  const [ordersRes, contribsRes] = await Promise.all([
+    db.from("gift_money_orders")
+      .select("amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
+      .or(`paid_at.gte.${since},manual_claimed_at.gte.${since}`).limit(2000),
+    db.from("gift_group_contributions")
+      .select("amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
+      .or(`paid_at.gte.${since},manual_claimed_at.gte.${since}`).limit(2000),
+  ]);
+  logDbError("daily-summary-orders", ordersRes.error);
+  logDbError("daily-summary-contribs", contribsRes.error);
+  if (ordersRes.error || contribsRes.error) return fail(req, GENERIC, 500);
+  const paidToday = (r: any) => r.paid_at && nyDateKey(new Date(r.paid_at)) === today;
+  const claimedToday = (r: any) => r.manual_claimed_at && nyDateKey(new Date(r.manual_claimed_at)) === today;
+  const singles = (ordersRes.data ?? []).filter((r: any) =>
+    r.payment_method !== "group" && paidToday(r) &&
+    ["paid", "fulfilling", "fulfilled", "needs_staff"].includes(r.status));
+  const chips = (contribsRes.data ?? []).filter((r: any) => r.status === "paid" && paidToday(r));
+  const collected = [...singles, ...chips];
+  const sum = (rows: any[], k: string) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+  const byMethod = ["stripe", "venmo", "zelle"].map((m) => {
+    const rows = collected.filter((r: any) => (r.payment_method ?? "stripe") === m);
+    return { method: m, count: rows.length, giftCents: sum(rows, "amount_cents"),
+      collectedCents: rows.reduce((t, r) => t + (Number(r.payment_amount_cents) || Number(r.amount_cents) || 0), 0) };
+  });
+  const pending = [
+    ...(ordersRes.data ?? []).filter((r: any) => r.status === "manual_pending" && claimedToday(r)),
+    ...(contribsRes.data ?? []).filter((r: any) => r.status === "manual_pending" && claimedToday(r)),
+  ];
+  const refundFlagged = [
+    ...(ordersRes.data ?? []).filter((r: any) => r.payment_method !== "group" && r.status === "refund_flagged" && paidToday(r)),
+    ...(contribsRes.data ?? []).filter((r: any) => r.status === "refund_flagged" && paidToday(r)),
+  ];
+  const totalCollectedCents = byMethod.reduce((s, m) => s + m.collectedCents, 0);
+  const totalGiftCents = sum(collected, "amount_cents");
+  const totalFeesCents = sum(collected, "fee_cents");
+  const summary = {
+    date: today, totalCollected: money(totalCollectedCents),
+    totalCollectedCents, totalGiftCents, totalFeesCents,
+    count: collected.length, singleCount: singles.length, groupChipCount: chips.length,
+    singleGiftCents: sum(singles, "amount_cents"), groupGiftCents: sum(chips, "amount_cents"),
+    byMethod,
+    pendingCount: pending.length, pendingGiftCents: sum(pending, "amount_cents"),
+    refundFlaggedCount: refundFlagged.length, refundFlaggedGiftCents: sum(refundFlagged, "amount_cents"),
+  };
+  if (dryRun) return json(req, { ok: true, dryRun: true, summary });
+  if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return fail(req, GENERIC, 500);
+  const dateLabel = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", year: "numeric",
+  }).format(now);
+  const rows: [string, string][] = [
+    ["Total collected today", money(totalCollectedCents)],
+    ["Gift certificate amount", money(totalGiftCents)],
+    ...(totalFeesCents > 0 ? [["Venmo fees collected", money(totalFeesCents)] as [string, string]] : []),
+    ["Gifts collected", String(collected.length)],
+    ["Single gifts", `${singles.length} — ${money(summary.singleGiftCents)}`],
+    ["Group chip-ins", `${chips.length} — ${money(summary.groupGiftCents)}`],
+    ...byMethod.filter((m) => m.count > 0).map((m) =>
+      [methodLabel(m.method), `${m.count} — ${money(m.collectedCents)} collected`] as [string, string]),
+    ["Venmo/Zelle waiting to be checked (not counted)",
+      `${pending.length} — ${money(summary.pendingGiftCents)}`],
+    ...(refundFlagged.length ? [["Refund/dispute flagged today (not counted)",
+      `${refundFlagged.length} — ${money(summary.refundFlaggedGiftCents)}`] as [string, string]] : []),
+  ];
+  const esc = (v: unknown) => clean(v, 300).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const r = await fetchTimeout("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+      subject: `Gift certificates collected today: ${money(totalCollectedCents)} — ${dateLabel}`,
+      text: `Gift certificates collected today (${dateLabel}): ${money(totalCollectedCents)}\n` +
+        rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
+      html: `<h2>Gift certificates collected today: ${esc(money(totalCollectedCents))}</h2>` +
+        `<p>${esc(dateLabel)} — total as of 6:30 PM.</p><table>` +
+        rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
+        `</table><p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
+    }),
+  });
+  if (!r.ok) {
+    console.error("gift-money daily-summary email failed", r.status);
+    return fail(req, GENERIC, 502);
+  }
+  await audit("gift-daily-summary", `gift-daily-summary:${today}`,
+    { totalCollectedCents, count: collected.length, to: GIFT_NOTIFY_EMAILS.length });
+  return json(req, { ok: true, sent: true, summary });
+}
+
 // ---------- main ----------
 Deno.serve(async (req: Request) => {
   const ip = clientIp(req);
@@ -2008,7 +2166,9 @@ Deno.serve(async (req: Request) => {
           (TEXT_PROVIDER === "ikeono" && !!IKEONO_API_KEY) ||
           (TEXT_PROVIDER === "twilio" && !!TWILIO_ACCOUNT_SID && !!TWILIO_FROM),
         minAmount: money(MIN_CENTS), maxAmount: money(MAX_CENTS),
+        dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
       });
+      case "daily-summary": return await dailySummary(req, b);
       case "search-customer": return await searchCustomer(req, b, ip);
       case "selection-preview": return await selectionPreview(req, b, ip);
       case "create-checkout": return await createCheckout(req, b, ip);
