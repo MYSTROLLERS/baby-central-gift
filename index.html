@@ -73,6 +73,8 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .notfound a{display:block;text-decoration:none;font-weight:800;font-size:17px;border-radius:14px;padding:15px 8px}
 .notfound .callbtn{background:#2e9e62;color:#fff}
 .notfound .textbtn{background:#14507a;color:#fff}
+.notfound label{text-align:left;margin-top:10px}
+.notfound input{margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -139,7 +141,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     <p class="step">Step 3 — Your information and pay</p>
     <label for="buyerName">Your name</label>
     <input id="buyerName" type="text" autocomplete="name">
-    <label for="buyerPhone">Your cell number</label>
+    <label for="buyerPhone">Your cell number (if we need to contact you about this payment)</label>
     <input id="buyerPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="917-555-1234">
     <label for="buyerEmail">Your email for the receipt (optional)</label>
     <input id="buyerEmail" type="email" autocomplete="email">
@@ -261,20 +263,52 @@ async function search(body, btn){
 }
 function showNotFound(body){
   renderResults([]);
-  const who = body.name ? body.name : ("cell " + body.cell);
-  const textBody = "Hi Baby Central, please add " + who +
-    " to your system so I can send them a gift certificate.";
   const card=document.createElement("div"); card.className="notfound"; card.id="notFound";
   const h=document.createElement("p"); h.className="big"; h.textContent="Customer not found";
   const p=document.createElement("p");
-  p.textContent="Please call or text Baby Central at 718-372-2229 and we will add them to our system.";
+  p.textContent="Please call or text Baby Central at 718-372-2229 and we will add them to our system. "+
+    "For a text, please give us your friend's name and cell number first:";
+  // Collect BOTH name and cell before texting, whichever one was searched
+  // is prefilled. The SMS is prefilled with both so staff can add them.
+  const nameLabel=document.createElement("label"); nameLabel.htmlFor="notFoundName";
+  nameLabel.textContent="Your friend's first and last name";
+  const nameInput=document.createElement("input"); nameInput.id="notFoundName";
+  nameInput.type="text"; nameInput.autocomplete="off"; nameInput.placeholder="Sarah Cohen";
+  nameInput.value=body.name||"";
+  const cellLabel=document.createElement("label"); cellLabel.htmlFor="notFoundCell";
+  cellLabel.textContent="Your friend's cell number";
+  const cellInput=document.createElement("input"); cellInput.id="notFoundCell";
+  cellInput.type="tel"; cellInput.inputMode="tel"; cellInput.autocomplete="off";
+  cellInput.placeholder="917-555-1234"; cellInput.value=body.cell||"";
   const actions=document.createElement("div"); actions.className="actions";
   const call=document.createElement("a"); call.className="callbtn";
   call.href="tel:+17183722229"; call.textContent="Call Baby Central";
   const text=document.createElement("a"); text.className="textbtn";
-  text.href="sms:+17183722229?&body="+encodeURIComponent(textBody);
   text.textContent="Text Baby Central";
-  actions.append(call,text); card.append(h,p,actions);
+  const friendCell=()=>cellInput.value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+  const updateTextHref=()=>{
+    const textBody="Hi Baby Central, please add my friend to your system so I can send them a gift certificate. "+
+      "Name: "+nameInput.value.trim()+". Cell: "+friendCell()+".";
+    text.href="sms:+17183722229?&body="+encodeURIComponent(textBody);
+  };
+  nameInput.addEventListener("input",updateTextHref);
+  cellInput.addEventListener("input",updateTextHref);
+  updateTextHref();
+  text.onclick=(e)=>{
+    if (nameInput.value.trim().split(/\s+/).filter(x=>x.length>=2).length<2) {
+      e.preventDefault();
+      return showErr("Please enter your friend's first and last name so we can add them.",nameInput);
+    }
+    if (friendCell().length!==10) {
+      e.preventDefault();
+      return showErr("Please enter your friend's full 10-digit cell number so we can add them.",cellInput);
+    }
+    updateTextHref();
+  };
+  [nameInput,cellInput].forEach(inp=>inp.addEventListener("keydown",(e)=>{
+    if(e.key==="Enter"){ e.preventDefault(); text.click(); } }));
+  actions.append(call,text);
+  card.append(h,p,nameLabel,nameInput,cellLabel,cellInput,actions);
   $("results").appendChild(card);
   const field=$(body.cell?"cell":"custName");
   field.classList.add("field-error"); field.setAttribute("aria-invalid","true");
