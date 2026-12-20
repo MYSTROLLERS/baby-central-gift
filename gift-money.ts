@@ -574,6 +574,31 @@ async function searchCustomer(req: Request, b: any, ip: string) {
   return json(req, { ok: true, customers });
 }
 
+// Carry a picked friend from the gift page into group gifting
+// without searching again. The opaque selection token travels in the
+// URL fragment (#sel=...), never the query string. Preview only
+// validates + returns the masked display; group-create still consumes
+// the single-use token.
+async function selectionPreview(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-selection-preview:${ip}`, 60))
+    return fail(req, GENERIC, 429);
+  const token = clean(b.selectionToken, 80);
+  const { data: sel, error } = await db.from("gift_search_tokens")
+    .select("*").eq("token", token).maybeSingle();
+  logDbError("selection-preview", error);
+  if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
+    return fail(req, "That search expired. Please search for the customer again.", 410);
+  const parts = clean(sel.recipient_name, 160).split(/\s+/).filter(Boolean);
+  const displayName = parts.length > 1
+    ? `${parts[0]} ${parts[parts.length - 1].slice(0, 1)}.`
+    : (parts[0] || "Customer");
+  const phone = digits(sel.recipient_phone);
+  return json(req, { ok: true, customer: {
+    displayName, phoneLast4: phone.length === 10 ? phone.slice(-4) : "",
+    hasCell: phone.length === 10,
+  }});
+}
+
 // ---------- Stripe Checkout ----------
 async function stripe(path: string, params: Record<string, string>, idempotencyKey?: string) {
   const r = await fetchTimeout(`https://api.stripe.com/v1/${path}`, {
@@ -1939,6 +1964,7 @@ Deno.serve(async (req: Request) => {
         minAmount: money(MIN_CENTS), maxAmount: money(MAX_CENTS),
       });
       case "search-customer": return await searchCustomer(req, b, ip);
+      case "selection-preview": return await selectionPreview(req, b, ip);
       case "create-checkout": return await createCheckout(req, b, ip);
       case "create-manual": return await createManual(req, b, ip);
       case "manual-claim": return await manualClaim(req, b, ip);
