@@ -612,27 +612,44 @@ async function balanceLookup(req: Request, b: any, ip: string) {
     return fail(req, "Enter your 10-digit cell number and your last name.");
   await audit("gift-balance-lookup", `gift-balance:${ip}`, { kind: "attempt" });
   const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
+  const lastTokens = lastName.split(" ").filter(Boolean);
   const exact = (rows: any[]) => rows.filter((c) =>
     customerPhones(c).some((p: any) => phoneDigits(p.number) === cell) &&
-    searchableName(c).split(" ").includes(lastName));
+    lastTokens.every((t) => searchableName(c).split(" ").includes(t)));
   const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
     .map((f) => `${base}${f}=${likePattern(`%${cell.slice(-4)}%`)}`);
-  let fetched = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 2);
+  let fetched = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 8);
   let matches = exact(fetched.customers);
+  if (!matches.length) {
+    // Phone may sit in another ContactPhone slot the three field
+    // queries miss. Search by last name (last/first/company) and
+    // still verify exact cell + last name in code.
+    const byName = ["lastName", "firstName", "company"]
+      .map((f) => `${base}${f}=${likeValue(lastTokens[lastTokens.length - 1])}`);
+    const got = await fetchCustomerPages(byName, 5, (rows) => exact(rows).length >= 8);
+    matches = exact(got.customers);
+    fetched = { customers: got.customers, pages: fetched.pages + got.pages,
+      failures: got.failures, truncated: got.truncated };
+  }
   if (!matches.length && (fetched.failures || fetched.truncated)) {
     const scan = await fetchCustomerPages(
       [`Customer.json?load_relations=["Contact"]&archived=false&limit=100`],
-      20, (rows) => exact(rows).length >= 2);
+      20, (rows) => exact(rows).length >= 8);
     matches = exact(scan.customers);
     fetched = { customers: scan.customers, pages: fetched.pages + scan.pages,
       failures: scan.failures, truncated: scan.truncated };
   }
   if (!matches.length && (fetched.failures || fetched.truncated))
     return fail(req, "Balance check is not working right now. Please try again in a minute, or call Baby Central at 718-372-2229.", 502);
-  if (matches.length !== 1)
+  if (!matches.length)
     return fail(req, "We could not match that cell number and last name. Please check both, or call Baby Central at 718-372-2229.", 404);
+  // Couples/duplicates often share one cell + last name (e.g. two
+  // Abadi accounts). Failing on ambiguity broke Mike's own test, so
+  // show the combined gift money across the matched accounts.
   const customer = matches[0];
-  const balanceCents = await readCreditBalanceCents(String(customer.customerID));
+  let balanceCents = 0;
+  for (const m of matches.slice(0, 8))
+    balanceCents += await readCreditBalanceCents(String(m.customerID));
   const masked = maskedCustomer(customer);
   return json(req, { ok: true, displayName: masked.displayName,
     phoneLast4: masked.phoneLast4, balanceCents, balance: money(balanceCents),
