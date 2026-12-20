@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Baby Central — Group Gifting Gift Certificate</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff7fa;color:#222}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+header{text-align:center;padding:16px 16px 2px}header img{max-width:230px;width:62%}
+h1{font-size:30px;margin:8px 0 4px}.sub{color:#555;margin:0 0 8px;font-size:16px}
+main{max-width:560px;margin:0 auto;padding:10px 16px 44px}
+.card{background:#fff;border:1px solid #f0d7e2;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.step{font-size:13px;font-weight:800;letter-spacing:.08em;color:#c2437f;text-transform:uppercase;margin:0 0 8px}
+label{display:block;font-weight:700;margin:14px 0 6px}
+input,textarea{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;border-radius:12px}
+button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:800;padding:15px 18px;width:100%}
+.primary{background:#2563eb;color:#fff}.pink{background:#e56b9f;color:#fff}.green{background:#2e9e62;color:#fff}.secondary{background:#eef6fb;color:#14507a}
+.amounts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0}
+.amounts button{background:#fff;border:2px solid #e3e3e3;color:#222;padding:16px 2px}
+.amounts button.picked{border-color:#c2437f;background:#fdeef4}
+.customrow{display:flex;align-items:center;gap:8px;border:1.5px solid #ccc;border-radius:12px;padding:0 13px;background:#fff}
+.customrow span{font-size:20px;font-weight:800;color:#c2437f}.customrow input{border:0;padding-left:0}
+.hint{color:#666;font-size:14px;margin:6px 0 0}.big{font-size:34px;font-weight:900;color:#e56b9f;text-align:center;margin:8px 0}
+.bar{height:26px;background:#ececf3;border-radius:999px;overflow:hidden}.bar i{display:block;height:100%;background:#2e9e62;border-radius:999px;transition:width .4s}
+.center{text-align:center}.row{display:flex;justify-content:space-between;padding:9px 2px;border-bottom:1px solid #f1e3ea;font-size:17px}
+.row small{display:block;color:#777;font-size:14px}
+.sharebox{background:#fff7fa;border:2px dashed #c2437f;border-radius:14px;padding:14px;word-break:break-all;font-weight:700;text-align:center;margin:12px 0}
+.payopts{display:grid;gap:10px;margin:10px 0}.payopts button{text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222}
+.payopts button small{display:block;font-weight:400;color:#666;margin-top:3px}.payopts button.picked{border-color:#c2437f;background:#fdeef4}
+.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0;display:none;font-weight:700}
+.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:12px;padding:14px;margin:12px 0;display:none;font-weight:700}
+.field-error{border-color:#d92d20!important;outline:3px solid #f3b8b8!important;background:#fff5f5!important}
+.hidden{display:none!important}
+footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
+.result{width:100%;text-align:left;border:2px solid #e3e3e3;background:#fff;border-radius:14px;padding:14px;margin:10px 0;font-weight:700;color:#222}
+.result.picked{border-color:#2e9e62;background:#eefaf2}.result small{display:block;color:#666;font-weight:400;margin-top:3px}
+.check{display:flex;gap:10px;align-items:flex-start;font-weight:600}.check input{width:auto;margin-top:3px}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.presets button{width:auto;padding:10px 14px;background:#fff;border:2px solid #e3e3e3;color:#222;font-size:15px}
+.presets button.picked{border-color:#c2437f;background:#fdeef4}
+.qrbox{text-align:center;margin:14px 0}.qrbox img{max-width:260px;width:80%}
+</style></head><body>
+<div class="stripes"></div>
+<header><img src="logo.png" alt="Baby Central"><h1>Group Gifting</h1>
+<p class="sub">Friends chip in together. One big Gift Certificate!</p></header>
+<main>
+<div id="msg" class="err"></div><div id="done" class="ok"></div>
+
+<section class="card hidden" id="viewStart">
+<p class="step">Start a group gift</p>
+<label for="friendCell">Who is it for? Find your friend by cell number</label>
+<input id="friendCell" type="tel" inputmode="tel" enterkeyhint="search" placeholder="917-555-1234">
+<p style="margin:12px 0 0"><button class="secondary" id="searchCellBtn">Search by cell number</button></p>
+<label for="friendName">Or search by first and last name</label>
+<input id="friendName" enterkeyhint="search" placeholder="Sarah Cohen">
+<p style="margin:12px 0 0"><button class="secondary" id="searchNameBtn">Search by name</button></p>
+<div id="friendResult"></div>
+<div id="notFound" class="hidden">
+<p class="hint" style="font-weight:700;color:#8a1f1f">Customer not found. Please call or text Baby Central at 718-372-2229 and we will add them to our system.</p>
+<label for="nfName">Your friend's first and last name</label><input id="nfName">
+<label for="nfCell">Your friend's cell number</label><input id="nfCell" type="tel" inputmode="tel">
+<p style="margin:12px 0 0"><button class="secondary" id="nfTextBtn">Text Baby Central</button></p>
+<p style="margin:10px 0 0"><a href="tel:+17183722229"><button class="secondary" type="button">Call Baby Central</button></a></p>
+</div>
+<div id="recipientCellWrap" class="hidden">
+<label for="recipientCell">Your friend's cell number (so we can text them)</label>
+<input id="recipientCell" type="tel" inputmode="tel">
+</div>
+<label>Gift Certificate goal</label>
+<div class="amounts" id="goalAmounts"></div>
+<label for="goalCustom">Or enter a goal ($25 to $1,000)</label>
+<div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="25" max="1000" placeholder="500"></div>
+<p class="hint">Money goes into your friend's Baby Central account when the group gift is complete. If the goal is not reached by the finish date, whatever was collected goes in.</p>
+<label for="organizer">Your name (organizer)</label><input id="organizer">
+<label for="organizerPhone">Your cell number (if we need to contact you about this payment)</label>
+<input id="organizerPhone" type="tel" inputmode="tel">
+<label for="organizerEmail">Your email (optional)</label><input id="organizerEmail" type="email" inputmode="email">
+<label for="title">Group gift title</label><input id="title" placeholder="Sarah's Baby Gift">
+<label for="deadline">Finish by (optional — 14 days if blank)</label><input id="deadline" type="date">
+<label class="check"><input type="checkbox" id="confirmRecipient"><span>This is the right customer.</span></label>
+<p style="margin:16px 0 0"><button class="primary" id="createBtn">Create Group Gift</button></p>
+<p class="hint center">You get a link to share with family &amp; friends.</p>
+</section>
+
+<section class="card hidden" id="viewGroup">
+<p class="step">Share it</p>
+<h2 class="center" id="groupTitle" style="margin:4px 0"></h2>
+<p class="center hint">Gift Certificate for <span id="groupFriend"></span></p>
+<div class="big" id="progressText"></div>
+<div class="bar"><i id="progressBar" style="width:0%"></i></div>
+<p class="center" style="font-weight:800" id="progressSub"></p>
+<p class="center hint" id="deadlineText"></p>
+<div id="contributors"></div>
+<div class="sharebox" id="shareBox"></div>
+<button class="primary" id="copyLinkBtn">Copy Share Link</button>
+<p style="margin:12px 0 0"><button class="pink" id="goChipBtn">Chip In</button></p>
+<p class="hint center">Upon verification, your friend gets one text with the gift amount, everyone's names &amp; messages.</p>
+</section>
+
+<section class="card hidden" id="viewChip">
+<p class="step">Chip in</p>
+<h2 class="center" style="margin:4px 0" id="chipTitle">Chip In</h2>
+<p class="center hint" id="chipProgress"></p>
+<label>How much?</label><div class="amounts" id="chipAmounts"></div>
+<label for="chipCustom">Or enter an amount ($10 or more)</label>
+<div class="customrow"><span>$</span><input id="chipCustom" type="number" inputmode="numeric" min="10" placeholder="75"></div>
+<label for="chipName">Your name</label><input id="chipName">
+<label for="chipPhone">Your cell number (if we need to contact you about this payment)</label>
+<input id="chipPhone" type="tel" inputmode="tel">
+<label for="chipEmail">Your email (optional, for receipt)</label><input id="chipEmail" type="email" inputmode="email">
+<label>Message (optional)</label>
+<div class="presets" id="msgPresets"></div>
+<textarea id="chipMessage" rows="2" maxlength="240" placeholder="Enter message here"></textarea>
+<label>How do you want to pay?</label>
+<div class="payopts" id="payOptions">
+<button type="button" data-method="stripe" class="picked">Card, Apple Pay, or Google Pay<small>Pay securely online</small></button>
+<button type="button" data-method="venmo">Venmo<small id="venmoHint">Add 1.9% + $0.10 Venmo fees</small></button>
+<button type="button" data-method="zelle">Zelle<small>No fee</small></button>
+</div>
+<button class="pink" id="chipBtn">Chip In $50</button>
+<p style="margin:10px 0 0"><button class="secondary" id="backGroupBtn">← Back</button></p>
+</section>
+
+<section class="card hidden" id="viewPay">
+<p class="step">Pay now</p>
+<h2 class="center" id="payTitle"></h2>
+<p class="center" id="payText" style="font-weight:700"></p>
+<div class="qrbox"><div id="qrBox" style="display:flex;justify-content:center"></div>
+<img id="payQr" src="zelle-qr.png" alt="Payment QR code" class="hidden"></div>
+<p class="center hint" id="payNote"></p>
+<p id="openVenmoWrap" class="hidden"><a id="openVenmo" href="#"><button class="primary" type="button">Open Venmo</button></a></p>
+<p><button class="green" id="iPaidBtn">I Paid — Send to Store</button></p>
+<p class="hint center">Staff will check the payment, then it counts toward the group gift.</p>
+</section>
+
+<section class="card hidden" id="viewDone">
+<p class="step">Thank you</p>
+<h2 class="center" id="doneTitle">🎉 Thank you!</h2>
+<p class="center" id="doneText"></p>
+<p><button class="primary" id="doneGroupBtn">See Group Gift</button></p>
+</section>
+</main>
+<footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
+<script src="config.js"></script>
+<script src="qrcode.min.js"></script>
+<script>
+"use strict";
+const CFG=window.GIFT_CONFIG||{};const $=id=>document.getElementById(id);
+const params=new URLSearchParams(location.search);
+let groupCode=(params.get("g")||"").toUpperCase();
+let group=null,selectionToken="",pickedName="",goal=500,chip=50,method="stripe",pendingChip=null;
+const moneyC=c=>"$"+(c%100?(c/100).toFixed(2):c/100);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(action,body){
+  const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action,...body})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||"Something went wrong. Please call Baby Central at 718-372-2229.");
+  return d;
+}
+function show(view){
+  ["Start","Group","Chip","Pay","Done"].forEach(v=>$("view"+v).classList.toggle("hidden",v!==view));
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function err(t,field){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
+  m.textContent=t||"";m.style.display=t?"block":"none";
+  if(t&&field){const el=$(field);el.classList.add("field-error");
+    el.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>el.focus(),300);}}
+function ok(t){const m=$("done");m.textContent=t||"";m.style.display=t?"block":"none";
+  if(t)m.scrollIntoView({behavior:"smooth",block:"center"});}
+document.addEventListener("input",e=>{e.target.classList&&e.target.classList.remove("field-error");});
+function amountButtons(el,values,get,set){
+  el.innerHTML=values.map(v=>'<button type="button" data-v="'+v+'" class="'+(get()===v?"picked":"")+'">$'+v+"</button>").join("");
+  el.querySelectorAll("button").forEach(b=>b.onclick=()=>{set(+b.dataset.v);renderAmounts();});
+}
+const venmoCents=c=>c+Math.round(c*0.019)+10;
+function renderAmounts(){
+  amountButtons($("goalAmounts"),[250,500,750,1000],()=>goal,v=>{goal=v;$("goalCustom").value="";});
+  amountButtons($("chipAmounts"),[25,50,100,150],()=>chip,v=>{chip=v;$("chipCustom").value="";});
+  $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+moneyC(chip*100)+" chip in = "+moneyC(venmoCents(chip*100));
+  $("chipBtn").textContent="Chip In "+moneyC(method==="venmo"?venmoCents(chip*100):chip*100);
+  document.querySelectorAll("#payOptions button").forEach(b=>b.classList.toggle("picked",b.dataset.method===method));
+}
+$("goalCustom").oninput=e=>{const v=+e.target.value;if(v>0)goal=v;renderAmounts();};
+$("chipCustom").oninput=e=>{const v=+e.target.value;if(v>0)chip=v;renderAmounts();};
+document.querySelectorAll("#payOptions button").forEach(b=>b.onclick=()=>{method=b.dataset.method;renderAmounts();});
+["Mabrook on your baby","Mazal Tov on your baby","Congratulations on your baby","Best wishes","Write my own"]
+.forEach(t=>{const b=document.createElement("button");b.type="button";b.textContent=t;
+  b.onclick=()=>{document.querySelectorAll("#msgPresets button").forEach(x=>x.classList.toggle("picked",x===b));
+    $("chipMessage").value=t==="Write my own"?"":t;$("chipMessage").focus();};
+  $("msgPresets").appendChild(b);});
+
+// ---- start ----
+async function search(body,field){
+  err("");ok("");selectionToken="";pickedName="";$("friendResult").innerHTML="";$("notFound").classList.add("hidden");
+  try{
+    const d=await api("search-customer",body);
+    if(!d.customers||!d.customers.length){
+      $("nfName").value=$("friendName").value.trim();$("nfCell").value=$("friendCell").value.trim();
+      $("notFound").classList.remove("hidden");
+      return err("Customer not found. Please call or text Baby Central and we will add them.",field);
+    }
+    if(d.customers.length>1)ok("More than one account shows. Choose which account you want the money to go into.");
+    d.customers.forEach(c=>{
+      const b=document.createElement("button");b.type="button";b.className="result";
+      b.innerHTML=esc(c.displayName||"Customer")+"<small>"+esc([[c.city,c.state].filter(Boolean).join(", "),c.phoneLast4?"cell ending "+c.phoneLast4:""].filter(Boolean).join(" · "))+"</small>";
+      b.onclick=()=>{selectionToken=c.selectionToken;pickedName=c.displayName||"";
+        document.querySelectorAll(".result").forEach(x=>x.classList.toggle("picked",x===b));
+        $("recipientCellWrap").classList.toggle("hidden",!!c.hasCell);
+        if(!$("title").value&&pickedName)$("title").value=pickedName.split(" ")[0]+"'s Baby Gift";
+        err("");};
+      $("friendResult").appendChild(b);
+    });
+    if(d.customers.length===1)$("friendResult").querySelector(".result").click();
+  }catch(e){err(e.message,field);}
+}
+$("searchCellBtn").onclick=()=>{
+  const d=$("friendCell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+  if(d.length!==10)return err("Please enter your friend's full 10-digit cell number.","friendCell");
+  search({cell:d},"friendCell");};
+$("searchNameBtn").onclick=()=>{
+  if($("friendName").value.trim().split(/\s+/).length<2)
+    return err("Please enter first and last name.","friendName");
+  search({name:$("friendName").value.trim()},"friendName");};
+$("friendCell").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchCellBtn").click();});
+$("friendName").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchNameBtn").click();});
+$("nfTextBtn").onclick=()=>{
+  const name=$("nfName").value.trim(),cell=$("nfCell").value.replace(/\D/g,"");
+  if(name.split(/\s+/).length<2)return err("Please enter your friend's first and last name.","nfName");
+  if(cell.length!==10)return err("Please enter your friend's full 10-digit cell number.","nfCell");
+  location.href="sms:+17183722229?&body="+encodeURIComponent(
+    "Hi Baby Central, please add my friend to your system so I can start a group gift. Name: "+name+". Cell: "+cell+".");
+};
+$("createBtn").onclick=async()=>{
+  err("");ok("");
+  if(!selectionToken)return err("Please search and pick your friend first.","friendCell");
+  if(!(goal>=25&&goal<=1000))return err("Please pick a goal from $25 to $1,000.","goalCustom");
+  if(!$("organizer").value.trim())return err("Please enter your name.","organizer");
+  if($("organizerPhone").value.replace(/\D/g,"").length!==10)
+    return err("Please enter your 10-digit cell number.","organizerPhone");
+  if(!$("confirmRecipient").checked)
+    return err("Please check the box that this is the right customer.","confirmRecipient");
+  $("createBtn").disabled=true;
+  try{
+    const d=await api("group-create",{selectionToken,goalCents:Math.round(goal*100),
+      organizerName:$("organizer").value.trim(),organizerPhone:$("organizerPhone").value,
+      organizerEmail:$("organizerEmail").value.trim(),title:$("title").value.trim(),
+      deadline:$("deadline").value?new Date($("deadline").value+"T23:59:59").toISOString():"",
+      recipientCell:$("recipientCell").value,confirmRecipient:true});
+    groupCode=d.code;group=d;
+    history.replaceState(null,"","group.html?g="+groupCode);
+    renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
+  }catch(e){err(e.message);}
+  $("createBtn").disabled=false;
+};
+
+// ---- group view ----
+function renderGroup(){
+  if(!group)return;
+  const pct=group.goalCents?Math.min(100,Math.round(group.collectedCents/group.goalCents*100)):0;
+  $("groupTitle").textContent=group.title;
+  $("groupFriend").textContent=group.recipientDisplay;
+  $("progressText").textContent=group.collected+" of "+group.goal;
+  $("progressBar").style.width=pct+"%";
+  $("progressSub").textContent=group.status==="completed"?"100% — complete! 🎉 Money is in the account."
+    :group.status!=="open"?"This group gift is complete. Thank you!"
+    :pct+"% there — "+group.remaining+" to go!";
+  $("deadlineText").textContent=group.deadlineAt?
+    "Finish by "+new Date(group.deadlineAt).toLocaleDateString():"";
+  $("contributors").innerHTML=(group.contributors||[]).map(c=>
+    '<div class="row"><span>'+esc(c.name)+(c.message?'<small>"'+esc(c.message)+'"</small>':"")+
+    "</span><strong>"+esc(c.amount)+"</strong></div>").join("")+
+    (group.pendingCount?'<p class="hint center">'+group.pendingCount+" payment(s) waiting for staff to check.</p>":"");
+  const link=location.origin+location.pathname+"?g="+groupCode;
+  $("shareBox").textContent=link.replace("https://","");
+  $("chipTitle").textContent="Chip In — "+group.title;
+  $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+group.remaining+" to go";
+  $("goChipBtn").classList.toggle("hidden",group.status!=="open");
+}
+async function loadGroup(){
+  try{group=await api("group-view",{code:groupCode});renderGroup();show("Group");}
+  catch(e){err(e.message);show("Start");}
+}
+$("copyLinkBtn").onclick=async()=>{
+  const link=location.origin+location.pathname+"?g="+groupCode;
+  try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
+  catch(e){$("copyLinkBtn").textContent=link;}
+  setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
+$("goChipBtn").onclick=()=>{err("");ok("");renderAmounts();show("Chip");};
+$("backGroupBtn").onclick=()=>show("Group");
+$("doneGroupBtn").onclick=()=>loadGroup();
+
+// ---- chip in ----
+$("chipBtn").onclick=async()=>{
+  err("");ok("");
+  if(!(chip>=10))return err("Please chip in $10 or more.","chipCustom");
+  if(group&&chip*100>group.remainingCents)
+    return err("Only "+group.remaining+" is left to reach the goal. Please chip in "+group.remaining+" or less.","chipCustom");
+  if(!$("chipName").value.trim())return err("Please enter your name.","chipName");
+  if($("chipPhone").value.replace(/\D/g,"").length!==10)
+    return err("Please enter your 10-digit cell number.","chipPhone");
+  $("chipBtn").disabled=true;
+  try{
+    const d=await api("group-chip",{code:groupCode,amountCents:Math.round(chip*100),
+      paymentMethod:method,contributorName:$("chipName").value.trim(),
+      contributorPhone:$("chipPhone").value,contributorEmail:$("chipEmail").value.trim(),
+      message:$("chipMessage").value.trim()});
+    if(method==="stripe"){location.href=d.checkoutUrl;return;}
+    pendingChip=d;
+    $("payTitle").textContent=method==="venmo"?"Pay with Venmo":"Pay with Zelle";
+    $("payText").textContent="Please send "+d.paymentAmount+
+      (method==="venmo"?" (includes 1.9% + $0.10 Venmo fees)":"")+
+      " — your chip in is "+d.amount+".";
+    $("payNote").textContent=method==="venmo"
+      ?"Write this chip-in code in the payment note: "+d.code
+      :"Send to info@babycentralny.com. Type the amount and write this chip-in code in the memo: "+d.code;
+    const box=$("qrBox");box.innerHTML="";
+    if(method==="venmo"){
+      const amt=(parseFloat(d.paymentAmount.replace("$",""))).toFixed(2);
+      const url="https://venmo.com/babycentral?txn=pay&amount="+amt+"&note="+encodeURIComponent(d.code);
+      $("openVenmo").href=url;$("openVenmoWrap").classList.remove("hidden");
+      $("payQr").classList.add("hidden");
+      if(window.QRCode)new QRCode(box,{text:url,width:260,height:260});
+    }else{
+      $("openVenmoWrap").classList.add("hidden");
+      $("payQr").src="zelle-qr.png";$("payQr").classList.remove("hidden");
+    }
+    show("Pay");
+  }catch(e){err(e.message);}
+  $("chipBtn").disabled=false;
+};
+$("iPaidBtn").onclick=async()=>{
+  if(!pendingChip)return;
+  $("iPaidBtn").disabled=true;
+  try{
+    await api("group-manual-claim",{code:pendingChip.code,contributorPhone:$("chipPhone").value});
+    $("doneText").textContent="Sent to the store. Staff will check your "+
+      (pendingChip.paymentMethod==="venmo"?"Venmo":"Zelle")+
+      " payment, then your "+pendingChip.amount+" counts toward the group gift.";
+    show("Done");
+  }catch(e){err(e.message);}
+  $("iPaidBtn").disabled=false;
+};
+
+renderAmounts();
+if(params.get("paid")){ok("Thank you! Your chip in was received.");loadGroup();}
+else if(params.get("cancelled")){err("Payment cancelled. No money was taken.");loadGroup();}
+else if(groupCode)loadGroup();
+else show("Start");
+</script></body></html>

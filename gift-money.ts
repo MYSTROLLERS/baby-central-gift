@@ -600,7 +600,8 @@ const MANUAL_METHODS = ["venmo", "zelle"];
 const manualPaymentCents = (method: string, amountCents: number) =>
   method === "venmo" ? amountCents + Math.round(amountCents * 0.019) + 10 : amountCents;
 const methodLabel = (method: string) =>
-  method === "venmo" ? "Venmo" : method === "zelle" ? "Zelle" : "Card / Stripe";
+  method === "venmo" ? "Venmo" : method === "zelle" ? "Zelle"
+  : method === "group" ? "Group gift (card/Venmo/Zelle chips)" : "Card / Stripe";
 
 // Shared validation + order insert for Stripe and manual Venmo/Zelle.
 // Manual orders start pending_payment and NEVER fulfil until the
@@ -779,7 +780,8 @@ async function paymentTypes(method = "stripe") {
   const byName = (re: RegExp) => types.find((t: any) => re.test(clean(t.name, 80)));
   const credit = byName(/^credit account$/i) ?? types.find((t: any) => /credit.?account/i.test(clean(t.type, 40)));
   const tenderName = method === "venmo" ? "Gift Certificate - Venmo"
-    : method === "zelle" ? "Gift Certificate - Zelle" : "Gift Money - Stripe";
+    : method === "zelle" ? "Gift Certificate - Zelle"
+    : method === "group" ? "Gift Certificate - Group" : "Gift Money - Stripe";
   let gift = method === "stripe" && LS_GIFT_PAYMENT_TYPE_ID
     ? types.find((t: any) => String(t.paymentTypeID) === LS_GIFT_PAYMENT_TYPE_ID)
     : method === "stripe" ? byName(/gift (money|certificate)|stripe/i)
@@ -1097,6 +1099,433 @@ async function fulfilOrder(orderId: string): Promise<void> {
   }
 }
 
+
+// ---------- group gifting (hidden link, Dec 19 2026) ----------
+// gift.mystrollers.com/group.html?g=GG-XXXXXXXX — not linked from the
+// live gift page. Safe defaults: goal $25-$1,000, chip $10 up to what
+// is left (never overfunded), deadline default 14 days (max 60).
+// Only CONFIRMED money counts (Stripe paid, or Venmo/Zelle staff saw).
+// At goal / deadline / staff close, collected total is deposited ONCE
+// as one normal order (payment_method "group") through fulfilOrder:
+// Lightspeed deposit + customer note + one recipient text naming
+// everyone. Unpaid/pending chips never deposit.
+const groupCode = () => "GG-" + [...crypto.getRandomValues(new Uint8Array(8))]
+  .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("");
+const contribCode = () => "GC-" + [...crypto.getRandomValues(new Uint8Array(6))]
+  .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("");
+const GROUP_MIN_GOAL = 2500, GROUP_MAX_GOAL = 100000, GROUP_MIN_CHIP = 1000;
+
+async function groupRows(groupId: string) {
+  const { data } = await db.from("gift_group_contributions").select("*")
+    .eq("group_id", groupId).order("created_at", { ascending: true });
+  return data ?? [];
+}
+const groupCollected = (rows: any[]) =>
+  rows.filter((r) => r.status === "paid").reduce((sum, r) => sum + r.amount_cents, 0);
+
+async function emailGroup(group: any, headline: string, extra = "") {
+  if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return;
+  const marker = `${headline}:${group.public_code}:${extra}`;
+  const { data: prior } = await db.from("kiosk_audit").select("id")
+    .eq("event", "gift-staff-email").eq("rate_key", `gift-email:${marker}`).limit(1);
+  if (prior?.length) return;
+  const esc = (v: unknown) => clean(v, 300).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const rows = await groupRows(group.id);
+  const lines = rows.map((r: any) =>
+    `${r.contributor_name} ${money(r.amount_cents)} ${methodLabel(r.payment_method)} ${r.status}`).join("<br>");
+  try {
+    const r = await fetchTimeout("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+        subject: `Group gift ${group.public_code} for ${clean(group.recipient_name, 60)} — ${headline}`,
+        html: `<h2>${esc(headline)}</h2><p><b>${esc(group.title)}</b> · goal ${money(group.goal_cents)}` +
+          ` · collected ${money(groupCollected(rows))} · organizer ${esc(group.organizer_name)} ${esc(group.organizer_phone)}` +
+          `<br>Recipient ${esc(group.recipient_name)} ${esc(group.recipient_phone)}</p><p>${lines}</p>` +
+          `<p>Staff page: ${TEMP_GIFT_PAGE_URL}staff.html</p>`,
+      }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}`);
+    await audit("gift-staff-email", `gift-email:${marker}`, { to: GIFT_NOTIFY_EMAILS.length });
+  } catch (e) {
+    console.error("gift-money group email failed", group.public_code, String(e).slice(0, 200));
+  }
+}
+
+// Deposit collected total exactly once. Atomic status claim is the
+// lock; final_order_id makes a second deposit impossible.
+async function completeGroup(groupId: string, closedBy: string): Promise<void> {
+  const { data: group } = await db.from("gift_groups").select("*").eq("id", groupId).maybeSingle();
+  if (!group || group.status !== "open") return;
+  const rows = await groupRows(groupId);
+  const collected = groupCollected(rows);
+  if (collected < GROUP_MIN_CHIP) {
+    if (closedBy !== "goal") {
+      await db.from("gift_groups").update({ status: "expired", closed_by: closedBy,
+        completed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        .eq("id", groupId).eq("status", "open");
+      await emailGroup(group, "Group gift ended — nothing collected, no deposit");
+    }
+    return;
+  }
+  const { data: claimed } = await db.from("gift_groups")
+    .update({ status: "completing", closed_by: closedBy, updated_at: new Date().toISOString() })
+    .eq("id", groupId).eq("status", "open").select("*").maybeSingle();
+  if (!claimed) return;
+  const paid = rows.filter((r: any) => r.status === "paid");
+  const names = [...new Set(paid.map((r: any) => clean(r.contributor_name, 60)))];
+  const fromName = clean(`Group gift from ${names.join(", ")}`, 240);
+  const message = clean(paid.filter((r: any) => r.message)
+    .map((r: any) => `${clean(r.contributor_name, 40)}: "${clean(r.message, 120)}"`).join(" "), 900);
+  const { data: order, error: insErr } = await db.from("gift_money_orders").insert({
+    public_code: publicCode(), status: "paid", paid_at: new Date().toISOString(),
+    recipient_customer_id: group.recipient_customer_id,
+    recipient_name: group.recipient_name, recipient_phone: group.recipient_phone,
+    recipient_phone_source: group.recipient_phone_source,
+    buyer_name: group.organizer_name, buyer_phone: group.organizer_phone,
+    buyer_email: group.organizer_email, from_name: fromName, message,
+    amount_cents: collected, payment_method: "group",
+    payment_amount_cents: collected, fee_cents: 0,
+  }).select("*").single();
+  if (insErr || !order) {
+    logDbError("group-final-order", insErr);
+    await db.from("gift_groups").update({ status: "needs_staff",
+      error: "Could not create final gift order — check before depositing by hand.",
+      updated_at: new Date().toISOString() }).eq("id", groupId);
+    await emailGroup(group, "Group gift NEEDS STAFF — final order failed");
+    return;
+  }
+  await db.from("gift_groups").update({ final_order_id: order.id,
+    updated_at: new Date().toISOString() }).eq("id", groupId);
+  await audit("gift-group-completed", `gift:${group.public_code}`,
+    { collected, goal: group.goal_cents, closedBy, order: order.public_code });
+  await fulfilOrder(order.id);
+  const { data: after } = await db.from("gift_money_orders").select("status").eq("id", order.id).maybeSingle();
+  await db.from("gift_groups").update({
+    status: after?.status === "fulfilled" ? "completed" : "needs_staff",
+    completed_at: new Date().toISOString(),
+    error: after?.status === "fulfilled" ? null
+      : `Final gift ${order.public_code} is ${after?.status} — retry it on the staff page.`,
+    updated_at: new Date().toISOString(),
+  }).eq("id", groupId);
+  await emailGroup(group, after?.status === "fulfilled"
+    ? "Group gift complete — money added, text queued"
+    : "Group gift NEEDS STAFF — deposit did not finish");
+}
+
+async function maybeCompleteGroup(groupId: string) {
+  const { data: group } = await db.from("gift_groups").select("*").eq("id", groupId).maybeSingle();
+  if (!group || group.status !== "open") return;
+  const collected = groupCollected(await groupRows(groupId));
+  if (collected >= group.goal_cents) await completeGroup(groupId, "goal");
+  else if (new Date(group.deadline_at).getTime() < Date.now())
+    await completeGroup(groupId, "deadline");
+}
+
+const groupPublicView = (group: any, rows: any[]) => {
+  const collected = groupCollected(rows);
+  const parts = clean(group.recipient_name, 80).split(" ");
+  return {
+    ok: true, code: group.public_code, status: group.status, title: group.title,
+    recipientFirstName: parts[0] || "",
+    recipientDisplay: parts[0] + (parts[1] ? ` ${parts[1][0]}.` : ""),
+    organizerName: group.organizer_name,
+    goalCents: group.goal_cents, goal: money(group.goal_cents),
+    collectedCents: collected, collected: money(collected),
+    remainingCents: Math.max(0, group.goal_cents - collected),
+    remaining: money(Math.max(0, group.goal_cents - collected)),
+    deadlineAt: group.deadline_at,
+    contributors: rows.filter((r) => r.status === "paid").map((r) => ({
+      name: r.contributor_name, amount: money(r.amount_cents),
+      amountCents: r.amount_cents, message: r.message || "",
+    })),
+    pendingCount: rows.filter((r) => r.status === "manual_pending").length,
+  };
+};
+
+async function loadGroup(code: string) {
+  if (!/^GG-[A-Z0-9]{8}$/.test(code)) return null;
+  const { data } = await db.from("gift_groups").select("*")
+    .eq("public_code", code).maybeSingle();
+  return data ?? null;
+}
+
+async function groupCreate(req: Request, b: any, ip: string) {
+  const organizerName = clean(b.organizerName, 100);
+  const organizerPhone = digits(b.organizerPhone);
+  const organizerEmail = clean(b.organizerEmail, 200);
+  const title = clean(b.title, 100) || "Group Gift";
+  const goalCents = Math.round(Number(b.goalCents) || 0);
+  if (!organizerName || organizerPhone.length !== 10)
+    return fail(req, "Please enter your name and your 10-digit cell number.");
+  if (organizerEmail && !isEmail(organizerEmail))
+    return fail(req, "Please check your email, or leave it blank.");
+  if (goalCents < GROUP_MIN_GOAL || goalCents > GROUP_MAX_GOAL)
+    return fail(req, `Please pick a goal from ${money(GROUP_MIN_GOAL)} to ${money(GROUP_MAX_GOAL)}.`);
+  if (b.confirmRecipient !== true)
+    return fail(req, "Please check the box that this is the right customer.");
+  let deadline = b.deadline ? new Date(clean(b.deadline, 40)) : new Date(Date.now() + 14 * 86400_000);
+  if (isNaN(deadline.getTime()) || deadline.getTime() < Date.now() + 3600_000)
+    return fail(req, "Please pick a finish date in the future.");
+  if (deadline.getTime() > Date.now() + 60 * 86400_000)
+    deadline = new Date(Date.now() + 60 * 86400_000);
+  const [rlIp, rlPhone] = await Promise.all([
+    rateLimited(`gift-group-create:${ip}`, 10),
+    rateLimited(`gift-group-create:${organizerPhone}`, 5)]);
+  if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+  const token = clean(b.selectionToken, 80);
+  const { data: sel, error: selErr } = await db.from("gift_search_tokens")
+    .select("*").eq("token", token).maybeSingle();
+  logDbError("group-search-token", selErr);
+  if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
+    return fail(req, "That search expired. Please search for the customer again.", 410);
+  let recipientPhone = digits(sel.recipient_phone);
+  let phoneSource = "lightspeed";
+  if (recipientPhone.length !== 10) {
+    recipientPhone = digits(b.recipientCell); phoneSource = "buyer";
+    if (recipientPhone.length !== 10)
+      return fail(req, "We do not have a cell number for this customer. Please enter their cell number so we can text them.");
+  }
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const { data: recent } = await db.from("gift_money_orders")
+    .select("amount_cents,status").eq("recipient_customer_id", sel.customer_id)
+    .gte("created_at", since).in("status", ["manual_pending", "paid", "fulfilling", "fulfilled", "needs_staff"]);
+  const recentTotal = (recent ?? []).reduce((sum: number, r: any) => sum + r.amount_cents, 0);
+  if (recentTotal + goalCents > 200000)
+    return fail(req, "This customer has received a lot of gift certificates today. Please call Baby Central at 718-372-2229 and we will help.", 429);
+  const code = groupCode();
+  const { data: group, error: insErr } = await db.from("gift_groups").insert({
+    public_code: code, recipient_customer_id: sel.customer_id,
+    recipient_name: sel.recipient_name, recipient_phone: recipientPhone,
+    recipient_phone_source: phoneSource, organizer_name: organizerName,
+    organizer_phone: organizerPhone, organizer_email: organizerEmail || null,
+    title, goal_cents: goalCents, deadline_at: deadline.toISOString(),
+  }).select("*").single();
+  if (insErr || !group) { logDbError("group-insert", insErr); return fail(req, GENERIC, 500); }
+  await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
+  await audit("gift-group-created", `gift:${code}`, { goalCents });
+  await emailGroup(group, "Group gift started (hidden link)");
+  return json(req, { ok: true, code, sharePath: `group.html?g=${code}`,
+    ...groupPublicView(group, []) });
+}
+
+async function groupView(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-group-view:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const group = await loadGroup(clean(b.code, 20).toUpperCase());
+  if (!group) return fail(req, "Group gift not found.", 404);
+  await maybeCompleteGroup(group.id); // deadline deposits what's collected
+  const { data: fresh } = await db.from("gift_groups").select("*").eq("id", group.id).maybeSingle();
+  return json(req, groupPublicView(fresh ?? group, await groupRows(group.id)));
+}
+
+async function groupChip(req: Request, b: any, ip: string) {
+  const method = clean(b.paymentMethod, 20).toLowerCase();
+  if (!["stripe", ...MANUAL_METHODS].includes(method)) return fail(req, GENERIC, 400);
+  const name = clean(b.contributorName, 100);
+  const phone = digits(b.contributorPhone);
+  const email = clean(b.contributorEmail, 200);
+  const message = clean(b.message, 240);
+  const amountCents = Math.round(Number(b.amountCents) || 0);
+  if (!name || phone.length !== 10)
+    return fail(req, "Please enter your name and your 10-digit cell number.");
+  if (email && !isEmail(email)) return fail(req, "Please check your email, or leave it blank.");
+  if (amountCents < GROUP_MIN_CHIP)
+    return fail(req, `Please chip in ${money(GROUP_MIN_CHIP)} or more.`);
+  const group = await loadGroup(clean(b.code, 20).toUpperCase());
+  if (!group) return fail(req, "Group gift not found.", 404);
+  await maybeCompleteGroup(group.id);
+  const { data: fresh } = await db.from("gift_groups").select("*").eq("id", group.id).maybeSingle();
+  if (!fresh || fresh.status !== "open")
+    return fail(req, "This group gift is already complete. Thank you!");
+  const rows = await groupRows(group.id);
+  // Reserve room for chips already started (card <70 min, manual
+  // pending) so two people cannot overfund past the $1,000 cap.
+  const reserved = rows.filter((r: any) =>
+    r.status === "manual_pending" ||
+    (r.status === "pending_payment" &&
+      Date.now() - new Date(r.created_at).getTime() < 70 * 60_000))
+    .reduce((sum: number, r: any) => sum + r.amount_cents, 0);
+  const remaining = fresh.goal_cents - groupCollected(rows) - reserved;
+  if (remaining <= 0) { await completeGroup(group.id, "goal");
+    return fail(req, "This group gift just reached its goal. Thank you!"); }
+  if (remaining <= 0)
+    return fail(req, "Other chip-ins are being checked right now. Please try again in a little while, or call the store.");
+  if (amountCents > remaining)
+    return fail(req, `Only ${money(remaining)} is left to reach the goal. Please chip in ${money(remaining)} or less.`);
+  const [rlIp, rlPhone] = await Promise.all([
+    rateLimited(`gift-group-chip:${ip}`, 20),
+    rateLimited(`gift-group-chip:${phone}`, 10)]);
+  if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+  const code = contribCode();
+  const paymentAmountCents = manualPaymentCents(method, amountCents);
+  const { data: contrib, error: insErr } = await db.from("gift_group_contributions").insert({
+    group_id: group.id, public_code: code, contributor_name: name,
+    contributor_phone: phone, contributor_email: email || null, message,
+    amount_cents: amountCents, payment_method: method,
+    payment_amount_cents: paymentAmountCents,
+    fee_cents: paymentAmountCents - amountCents,
+  }).select("*").single();
+  if (insErr || !contrib) { logDbError("group-chip-insert", insErr); return fail(req, GENERIC, 500); }
+  await audit("gift-group-chip-created", `gift:${group.public_code}`,
+    { method, amountCents, contrib: code });
+  if (method !== "stripe")
+    return json(req, { ok: true, code, groupCode: group.public_code,
+      status: "pending_payment", paymentMethod: method,
+      amount: money(amountCents), paymentAmount: money(paymentAmountCents),
+      fee: money(paymentAmountCents - amountCents) });
+  if (!STRIPE_SECRET_KEY) return fail(req, GENERIC, 500);
+  const base = giftPageUrl(req).replace(/index\.html$/, "").replace(/\?$/, "");
+  const session = await stripe("checkout/sessions", {
+    mode: "payment",
+    "payment_method_types[0]": "card",
+    "line_items[0][quantity]": "1",
+    "line_items[0][price_data][currency]": "usd",
+    "line_items[0][price_data][unit_amount]": String(amountCents),
+    "line_items[0][price_data][product_data][name]":
+      `Group gift chip-in — ${clean(fresh.title, 60)}`,
+    "line_items[0][price_data][product_data][description]":
+      `From ${name}. Goes into the customer's Baby Central account when the group gift completes.`,
+    success_url: `${base}group.html?g=${group.public_code}&paid=${code}`,
+    cancel_url: `${base}group.html?g=${group.public_code}&cancelled=${code}`,
+    client_reference_id: contrib.id,
+    "metadata[group_contribution_id]": contrib.id,
+    "metadata[group_code]": group.public_code,
+    "payment_intent_data[metadata][group_contribution_id]": contrib.id,
+    "payment_intent_data[description]": `Baby Central group gift ${group.public_code} chip ${code} from ${name}`,
+    "phone_number_collection[enabled]": "true",
+    ...(email ? { customer_email: email } : {}),
+    expires_at: String(Math.floor(Date.now() / 1000) + 60 * 60),
+  }, `gift-group-chip-${contrib.id}`);
+  await db.from("gift_group_contributions").update({
+    stripe_session_id: session.id, updated_at: new Date().toISOString(),
+  }).eq("id", contrib.id);
+  return json(req, { ok: true, checkoutUrl: session.url, code, groupCode: group.public_code });
+}
+
+// Venmo/Zelle chip: I Paid only queues it for staff, no money yet.
+async function groupManualClaim(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-group-claim:${ip}`, 20)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  const phone = digits(b.contributorPhone);
+  if (!/^GC-[A-Z0-9]{6}$/.test(code) || phone.length !== 10) return fail(req, GENERIC, 400);
+  const { data: contrib } = await db.from("gift_group_contributions").select("*")
+    .eq("public_code", code).maybeSingle();
+  if (!contrib || contrib.contributor_phone !== phone ||
+      !MANUAL_METHODS.includes(contrib.payment_method))
+    return fail(req, "Chip-in not found.", 404);
+  if (contrib.status === "manual_pending")
+    return json(req, { ok: true, code, status: "manual_pending", already: true });
+  if (contrib.status !== "pending_payment")
+    return fail(req, `This chip-in is already ${contrib.status}. Please call the store.`);
+  const { data: claimed } = await db.from("gift_group_contributions").update({
+    status: "manual_pending", manual_claimed_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }).eq("id", contrib.id).eq("status", "pending_payment").select("*").maybeSingle();
+  if (!claimed) return fail(req, "Please try again, or call the store.", 409);
+  const { data: group } = await db.from("gift_groups").select("*").eq("id", contrib.group_id).maybeSingle();
+  if (group) await emailGroup(group,
+    `PENDING — CHECK ${methodLabel(claimed.payment_method).toUpperCase()} chip-in ${code} before counting it`, code);
+  return json(req, { ok: true, code, status: "manual_pending",
+    paymentMethod: claimed.payment_method, amount: money(claimed.amount_cents),
+    paymentAmount: money(claimed.payment_amount_cents ?? claimed.amount_cents) });
+}
+
+// ---------- staff: group gifts ----------
+async function staffGroups(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const { data: groups, error } = await db.from("gift_groups").select("*")
+    .order("created_at", { ascending: false }).limit(50);
+  if (error) { logDbError("staff-groups", error); return fail(req, GENERIC, 500); }
+  const out = [];
+  for (const g of groups ?? []) {
+    const rows = await groupRows(g.id);
+    out.push({
+      id: g.id, code: g.public_code, status: g.status, title: g.title,
+      recipientName: g.recipient_name, recipientPhone: g.recipient_phone,
+      organizerName: g.organizer_name, organizerPhone: g.organizer_phone,
+      goal: money(g.goal_cents), collected: money(groupCollected(rows)),
+      deadlineAt: g.deadline_at, error: g.error, createdAt: g.created_at,
+      finalOrderId: g.final_order_id,
+      contributions: rows.map((r: any) => ({
+        id: r.id, code: r.public_code, status: r.status, name: r.contributor_name,
+        phone: r.contributor_phone, message: r.message,
+        amount: money(r.amount_cents), paymentMethod: r.payment_method,
+        paymentAmount: money(r.payment_amount_cents ?? r.amount_cents),
+        fee: money(r.fee_cents ?? 0), confirmedBy: r.manual_confirmed_by,
+        lastCheckedBy: r.manual_last_checked_by, error: r.error,
+      })),
+    });
+  }
+  return json(req, { ok: true, groups: out });
+}
+
+async function staffGroupAction(req: Request, b: any, ip: string, action: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (action === "staff-group-close") {
+    const gid = clean(b.groupId, 60);
+    const { data: group } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
+    if (!group) return fail(req, "Group gift not found.", 404);
+    if (group.status !== "open")
+      return fail(req, `Nothing to close — status is ${group.status}.`);
+    await audit("gift-group-staff-close", `gift:${group.public_code}`, { by: staff.name });
+    await completeGroup(gid, staff.name);
+    const { data: after } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
+    return json(req, { ok: true, message: after?.status === "completed"
+      ? "Closed — collected money is in the account, text queued."
+      : after?.status === "expired" ? "Closed — nothing collected, no deposit."
+      : "Closed, but deposit needs help. See the error." });
+  }
+  const cid = clean(b.contributionId, 60);
+  const { data: contrib } = await db.from("gift_group_contributions").select("*")
+    .eq("id", cid).maybeSingle();
+  if (!contrib) return fail(req, "Chip-in not found.", 404);
+  if (action === "staff-group-confirm") {
+    if (contrib.status !== "manual_pending" || !MANUAL_METHODS.includes(contrib.payment_method))
+      return fail(req, `Nothing to confirm — status is ${contrib.status}.`);
+    const { data: claimed } = await db.from("gift_group_contributions").update({
+      status: "paid", paid_at: new Date().toISOString(),
+      manual_confirmed_at: new Date().toISOString(), manual_confirmed_by: staff.name,
+      error: null, updated_at: new Date().toISOString(),
+    }).eq("id", cid).eq("status", "manual_pending").select("*").maybeSingle();
+    if (!claimed) return fail(req, "Already confirmed by someone else.", 409);
+    await audit("gift-group-chip-confirmed", `gift:${contrib.public_code}`,
+      { by: staff.name, method: contrib.payment_method });
+    await maybeCompleteGroup(contrib.group_id);
+    const { data: group } = await db.from("gift_groups").select("*")
+      .eq("id", contrib.group_id).maybeSingle();
+    return json(req, { ok: true, message: group?.status === "completed"
+      ? "Payment counted — goal reached, money added, text queued."
+      : "Payment counted toward the group gift." });
+  }
+  if (action === "staff-group-cancel") {
+    if (!["pending_payment", "manual_pending"].includes(contrib.status))
+      return fail(req, `Cannot cancel — status is ${contrib.status}.`);
+    const { error } = await db.from("gift_group_contributions").update({
+      status: "cancelled", error: `Cancelled by ${staff.name} — payment not received.`,
+      updated_at: new Date().toISOString(),
+    }).eq("id", cid).in("status", ["pending_payment", "manual_pending"]);
+    if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
+    await audit("gift-group-chip-cancelled", `gift:${contrib.public_code}`, { by: staff.name });
+    return json(req, { ok: true, message: "Chip-in cancelled. That amount is open for someone else." });
+  }
+  if (action === "staff-group-not-seen") {
+    if (contrib.status !== "manual_pending")
+      return fail(req, `Nothing pending — status is ${contrib.status}.`);
+    const { error } = await db.from("gift_group_contributions").update({
+      manual_last_checked_at: new Date().toISOString(), manual_last_checked_by: staff.name,
+      error: `${methodLabel(contrib.payment_method)} payment not seen yet — checked by ${staff.name}. Do not count it until it shows.`,
+      updated_at: new Date().toISOString(),
+    }).eq("id", cid).eq("status", "manual_pending");
+    if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
+    return json(req, { ok: true, message: "Marked not seen yet. It stays pending — not counted." });
+  }
+  return fail(req, GENERIC, 400);
+}
+
 // ---------- Stripe webhook ----------
 async function stripeWebhook(req: Request) {
   const raw = await req.text();
@@ -1113,18 +1542,40 @@ async function stripeWebhook(req: Request) {
     return new Response("bad signature", { status: 400 });
   const event = JSON.parse(raw);
   const obj = event?.data?.object ?? {};
-  const orderId = clean(obj?.metadata?.order_id ?? obj?.client_reference_id, 60);
+  const contribId = clean(obj?.metadata?.group_contribution_id, 60);
+  const orderId = contribId ? "" : clean(obj?.metadata?.order_id ?? obj?.client_reference_id, 60);
   // Idempotency: first delivery inserts, duplicates stop here.
   const { error: evErr } = await db.from("gift_money_events").insert({
     event_id: clean(event.id, 80), event_type: clean(event.type, 80),
-    order_id: /^[0-9a-f-]{36}$/.test(orderId) ? orderId : null,
+    order_id: /^[0-9a-f-]{36}$/.test(orderId) ? orderId : null, // group chips: no order yet
   });
   if (evErr) {
     if (String(evErr.code) === "23505") return new Response("duplicate", { status: 200 });
     logDbError("event-insert", evErr);
     return new Response("db error", { status: 500 }); // Stripe retries
   }
-  if (event.type === "checkout.session.completed" && obj.payment_status === "paid" && orderId) {
+  if (event.type === "checkout.session.completed" && obj.payment_status === "paid" && contribId) {
+    const { data: contrib } = await db.from("gift_group_contributions").select("*")
+      .eq("id", contribId).maybeSingle();
+    if (contrib && contrib.status === "pending_payment") {
+      if (Number(obj.amount_total) !== contrib.amount_cents) {
+        await db.from("gift_group_contributions").update({
+          status: "refund_flagged",
+          error: `Stripe amount ${obj.amount_total} != chip ${contrib.amount_cents} — do not count, check with staff.`,
+          updated_at: new Date().toISOString(),
+        }).eq("id", contrib.id);
+      } else {
+        await db.from("gift_group_contributions").update({
+          status: "paid", paid_at: new Date().toISOString(),
+          stripe_session_id: clean(obj.id, 120),
+          stripe_payment_intent: clean(obj.payment_intent, 120),
+          contributor_email: contrib.contributor_email || clean(obj.customer_details?.email, 200) || null,
+          updated_at: new Date().toISOString(),
+        }).eq("id", contrib.id).eq("status", "pending_payment");
+        await maybeCompleteGroup(contrib.group_id);
+      }
+    }
+  } else if (event.type === "checkout.session.completed" && obj.payment_status === "paid" && orderId) {
     const { data: order } = await db.from("gift_money_orders").select("*").eq("id", orderId).maybeSingle();
     if (order && order.status === "pending_payment") {
       if (Number(obj.amount_total) !== order.amount_cents) {
@@ -1145,6 +1596,10 @@ async function stripeWebhook(req: Request) {
         await fulfilOrder(order.id);
       }
     }
+  } else if (event.type === "checkout.session.expired" && contribId) {
+    await db.from("gift_group_contributions").update({
+      status: "expired", updated_at: new Date().toISOString(),
+    }).eq("id", contribId).eq("status", "pending_payment");
   } else if (event.type === "checkout.session.expired" && orderId) {
     await db.from("gift_money_orders").update({
       status: "expired", updated_at: new Date().toISOString(),
@@ -1152,6 +1607,20 @@ async function stripeWebhook(req: Request) {
   } else if (["charge.refunded", "charge.dispute.created"].includes(event.type)) {
     // Never auto-debit: the money may already be spent. Flag for staff.
     const pi = clean(obj.payment_intent, 120);
+    if (pi) {
+      const { data: chip } = await db.from("gift_group_contributions").select("*")
+        .eq("stripe_payment_intent", pi).maybeSingle();
+      if (chip) {
+        await db.from("gift_group_contributions").update({
+          status: "refund_flagged",
+          error: `${event.type} — if the group gift already deposited, check if the money was spent before removing anything.`,
+          updated_at: new Date().toISOString(),
+        }).eq("id", chip.id);
+        const { data: grp } = await db.from("gift_groups").select("*")
+          .eq("id", chip.group_id).maybeSingle();
+        if (grp) await emailGroup(grp, "Group chip refund/dispute — check before removing", chip.public_code);
+      }
+    }
     if (pi) await db.from("gift_money_orders").update({
       status: "refund_flagged",
       error: `${event.type} — check if the gift certificate money was spent before removing anything.`,
@@ -1474,6 +1943,15 @@ Deno.serve(async (req: Request) => {
       case "create-manual": return await createManual(req, b, ip);
       case "manual-claim": return await manualClaim(req, b, ip);
       case "gift-status": return await giftStatus(req, b, ip);
+      case "group-create": return await groupCreate(req, b, ip);
+      case "group-view": return await groupView(req, b, ip);
+      case "group-chip": return await groupChip(req, b, ip);
+      case "group-manual-claim": return await groupManualClaim(req, b, ip);
+      case "staff-groups": return await staffGroups(req, b, ip);
+      case "staff-group-confirm":
+      case "staff-group-not-seen":
+      case "staff-group-cancel":
+      case "staff-group-close": return await staffGroupAction(req, b, ip, b.action);
       case "staff-login": return await staffLogin(req, b, ip);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);

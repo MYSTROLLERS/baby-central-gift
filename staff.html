@@ -79,6 +79,12 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
   </section>
 
   <div id="list"></div>
+  <section class="card hidden" id="groupCard">
+    <b>Group gifts</b>
+    <p><small>Hidden link: gift.mystrollers.com/group.html — Venmo/Zelle chips count only after you see the payment.</small></p>
+    <p><button id="groupsBtn" class="alt" style="width:100%">Load group gifts</button></p>
+    <div id="groupList"></div>
+  </section>
 </main>
 <script src="config.js"></script>
 <script>
@@ -113,6 +119,14 @@ function demoApi(action){
      buyerName:"Dovid Gold",buyerPhone:"7185551111",fromName:"Dovid",message:"",
      amount:"$250",archived:false,noteStatus:"pending",textStatus:"pending",
      error:"balance-verify 0 balance moved 0 cents",createdAt:new Date().toISOString(),textPreview:""}]});
+  if(action==="staff-groups") return Promise.resolve({ok:true,groups:[
+    {id:"g1",code:"GG-TEST1234",status:"open",title:"Sarah's Baby Gift",
+     recipientName:"Sarah Cohen",recipientPhone:"9175551234",organizerName:"Aunt Sara",
+     organizerPhone:"7185559876",goal:"$500",collected:"$350",
+     deadlineAt:new Date(Date.now()+14*86400e3).toISOString(),error:"",
+     contributions:[
+      {id:"c1",code:"GC-AAA111",status:"paid",name:"Rachel",phone:"7185551111",message:"Mazal Tov!",amount:"$100",paymentMethod:"stripe",paymentAmount:"$100",fee:"$0"},
+      {id:"c2",code:"GC-BBB222",status:"manual_pending",name:"Miriam",phone:"7185552222",message:"",amount:"$50",paymentMethod:"venmo",paymentAmount:"$51.05",fee:"$1.05"}]}]});
   return Promise.resolve({ok:true,message:"Done (demo).",textStatus:"manual_pending"});
 }
 function lockNow(msg){
@@ -121,6 +135,7 @@ function lockNow(msg){
   $("sessionCard").classList.add("hidden");
   $("userCard").classList.add("hidden");
   $("searchCard").classList.add("hidden");$("list").innerHTML="";
+  $("groupCard").classList.add("hidden");$("groupList").innerHTML="";
   if(msg)show("msg",msg);
 }
 function tickLock(){
@@ -142,6 +157,7 @@ $("unlockBtn").onclick=async()=>{
     $("pinCard").classList.add("hidden");
     $("sessionCard").classList.remove("hidden");
     $("searchCard").classList.remove("hidden");
+    $("groupCard").classList.remove("hidden");
     $("who").textContent="Logged in: "+d.employeeName;
     if(d.role==="admin")$("userCard").classList.remove("hidden");
     if(d.needsSetup){$("newAdmin").checked=true;
@@ -149,7 +165,7 @@ $("unlockBtn").onclick=async()=>{
       show("ok","Hello "+d.employeeName+". Create your username below — PIN will stop working after that.");}
     else show("ok","Hello "+d.employeeName+".");
     tickLock();clearInterval(lockTimer);lockTimer=setInterval(tickLock,30000);
-    search();
+    search();loadGroups();
   }catch(e){show("msg",e.message);}
 };
 $("logoutBtn").onclick=async()=>{try{await api("staff-logout",{});}catch(e){}lockNow("Logged out.");};
@@ -188,7 +204,8 @@ function render(orders){
     card.innerHTML="<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+(o.archived?' <span class="badge">Archived</span>':"")+"</div>"+
       "<small>"+o.code+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
       "<br>Paid by: "+(o.paymentMethod==="venmo"?"Venmo — check "+o.paymentAmount+" (incl. "+o.fee+" fee)"
-        :o.paymentMethod==="zelle"?"Zelle — check "+o.paymentAmount:"Card / Stripe")+
+        :o.paymentMethod==="zelle"?"Zelle — check "+o.paymentAmount
+        :o.paymentMethod==="group"?"Group gift chips (card/Venmo/Zelle)":"Card / Stripe")+
       "<br>Recipient cell "+o.recipientPhone+" · note: "+o.noteStatus+" · text: "+o.textStatus+
       (o.message?"<br>Message: ":"")+"</small>"+
       (o.error?'<p style="color:#8a1f1f"></p>':"");
@@ -241,6 +258,70 @@ function render(orders){
     card.appendChild(actions);
     list.appendChild(card);
   });
+}
+async function loadGroups(){
+  try{const d=await api("staff-groups",{});renderGroups(d.groups||[]);}
+  catch(e){show("msg",e.message);}
+}
+$("groupsBtn").onclick=loadGroups;
+function renderGroups(groups){
+  const list=$("groupList");list.innerHTML="";
+  if(!groups.length){list.innerHTML="<p><small>No group gifts yet.</small></p>";return;}
+  groups.forEach(g=>{
+    const card=document.createElement("section");card.className="card";
+    const head=document.createElement("div");
+    head.innerHTML="<b></b> "+badge(g.status==="completed"?"fulfilled":g.status==="open"?"manual_pending":g.status)+
+      "<br><small>"+g.code+" · collected "+g.collected+" of "+g.goal+
+      " · for "+g.recipientName+" "+g.recipientPhone+
+      "<br>Organizer "+g.organizerName+" "+g.organizerPhone+
+      (g.deadlineAt?" · finish by "+new Date(g.deadlineAt).toLocaleDateString():"")+"</small>"+
+      (g.error?'<p style="color:#8a1f1f"></p>':"");
+    head.querySelector("b").textContent=g.title+" — "+g.collected+" of "+g.goal;
+    if(g.error)head.querySelector("p").textContent=g.error;
+    card.appendChild(head);
+    (g.contributions||[]).forEach(c=>{
+      const row=document.createElement("div");
+      row.style.cssText="border-top:1px solid #eee;padding:10px 0";
+      row.innerHTML="<b>"+c.amount+"</b> from <b></b> "+badge(c.status)+
+        "<br><small>"+c.code+" · "+c.phone+" · paid by "+
+        (c.paymentMethod==="venmo"?"Venmo — check "+c.paymentAmount+" (incl. "+c.fee+" fee)"
+         :c.paymentMethod==="zelle"?"Zelle — check "+c.paymentAmount:"Card / Stripe")+
+        (c.confirmedBy?" · confirmed by "+c.confirmedBy:"")+
+        (c.message?"<br>Message: ":"")+"</small>"+
+        (c.error?'<p style="color:#8a1f1f"></p>':"");
+      row.querySelectorAll("b")[1].textContent=c.name;
+      if(c.message)row.querySelector("small").append(document.createTextNode(c.message));
+      if(c.error)row.querySelector("p").textContent=c.error;
+      if(c.status==="manual_pending"){
+        const actions=document.createElement("div");actions.className="actions";
+        const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
+          if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);};
+        mk("✓ Payment Seen — Count It","",()=>{
+          if(confirm("Did you SEE the "+c.paymentAmount+" "+c.paymentMethod+" payment for "+c.code+"? Tap OK only if yes. It will count toward the group gift."))
+            groupAct("staff-group-confirm",{contributionId:c.id});});
+        mk("Not Seen Yet","alt",()=>groupAct("staff-group-not-seen",{contributionId:c.id}));
+        mk("Cancel Chip-In","grey",()=>{
+          if(confirm("Cancel this chip-in? Use only if the payment never came. The amount opens for someone else."))
+            groupAct("staff-group-cancel",{contributionId:c.id});});
+        row.appendChild(actions);
+      }
+      card.appendChild(row);
+    });
+    if(g.status==="open"){
+      const actions=document.createElement("div");actions.className="actions";
+      const b=document.createElement("button");b.className="warn";
+      b.textContent="Close Now — Deposit Collected "+g.collected;
+      b.onclick=()=>{if(confirm("Close this group gift now and deposit "+g.collected+" into "+g.recipientName+"'s account? Unpaid chips will not count."))
+        groupAct("staff-group-close",{groupId:g.id});};
+      actions.appendChild(b);card.appendChild(actions);
+    }
+    list.appendChild(card);
+  });
+}
+async function groupAct(action,body){
+  show("msg","");show("ok","");
+  try{const d=await api(action,body);show("ok",d.message||"Done.");loadGroups();search();}
+  catch(e){show("msg",e.message);}
 }
 async function act(action,orderId){
   show("msg","");show("ok","");
