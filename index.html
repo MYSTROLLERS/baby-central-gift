@@ -54,6 +54,9 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .qrbox a,.qrbox button{display:block;background:#eef6fb;color:#14507a;text-decoration:none;font-weight:700;border-radius:12px;padding:11px 6px;font-size:15px}
 .qrtoggle{background:#eef6fb;color:#14507a;display:flex;align-items:center;justify-content:space-between;text-align:left}.qrtoggle .chev{font-size:22px;line-height:1}.qrpanel{margin-top:14px}
 .manualnote{background:#fff7fa;border:1px solid #f0d7e2;border-radius:12px;padding:12px;margin:14px 0 0;font-weight:600}
+.msgopts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.msgopts button{width:auto;background:#fff;border:2px solid #e3e3e3;color:#222;font-size:15px;padding:10px 14px;border-radius:999px}
+.msgopts button.picked{border-color:#c2437f;background:#fdeef4}
 </style>
 </head>
 <body>
@@ -128,7 +131,14 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     <label for="fromName">Who is this gift from?</label>
     <input id="fromName" type="text" autocomplete="name" placeholder="Aunt Sara">
     <label for="message">Message (optional)</label>
-    <textarea id="message" rows="3" maxlength="240" placeholder="Mazel tov on the baby!"></textarea>
+    <div class="msgopts" id="messageOptions">
+      <button type="button" data-message="Mabrook on your baby">Mabrook on your baby</button>
+      <button type="button" data-message="Mazal Tov on your baby">Mazal Tov on your baby</button>
+      <button type="button" data-message="Congratulations on your baby">Congratulations on your baby</button>
+      <button type="button" data-message="Best wishes">Best wishes</button>
+      <button type="button" data-message="">Write my own</button>
+    </div>
+    <textarea id="message" rows="3" maxlength="240" placeholder="Enter message here"></textarea>
   </section>
 
   <section class="card hidden" id="step3">
@@ -256,6 +266,19 @@ $("custom").oninput=()=>{
   if (v>0){ amountCents=v*100;
     [...$("amounts").children].forEach(x=>x.classList.remove("picked")); }
   updatePay();
+};
+// Message options: tap a ready message, or write your own below.
+[...$("messageOptions").children].forEach((b)=>{
+  b.onclick=()=>{
+    [...$("messageOptions").children].forEach(x=>x.classList.remove("picked"));
+    b.classList.add("picked");
+    $("message").value=b.dataset.message;
+    $("message").focus();
+  };
+});
+$("message").oninput=()=>{
+  [...$("messageOptions").children].forEach(x=>
+    x.classList.toggle("picked", !!x.dataset.message && x.dataset.message===$("message").value));
 };
 function updatePay(){ $("payBtn").textContent="Pay "+money(amountCents)+" securely"; }
 updatePay();
