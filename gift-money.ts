@@ -1942,12 +1942,31 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
     if (group.status !== "open")
       return fail(req, `Nothing to close — status is ${group.status}.`);
     await audit("gift-group-staff-close", `gift:${group.public_code}`, { by: staff.name });
-    await completeGroup(gid, staff.name);
+    // Mike Dec 20 2026: Close Now appeared to do nothing. Never let a
+    // close fail silently: any throw is logged, the group is marked
+    // needs_staff (unless it already completed), and staff get a
+    // clear message instead of a generic error.
+    try {
+      await completeGroup(gid, staff.name);
+    } catch (e) {
+      console.error("gift-money staff-group-close failed", group.public_code,
+        String(e).slice(0, 300));
+      const { data: cur } = await db.from("gift_groups").select("status")
+        .eq("id", gid).maybeSingle();
+      if (cur && cur.status !== "completed" && cur.status !== "expired")
+        await db.from("gift_groups").update({ status: "needs_staff",
+          error: "Close Now did not finish — check before depositing by hand.",
+          updated_at: new Date().toISOString() }).eq("id", gid);
+      return fail(req, "Close did not finish. The group is marked Needs staff — " +
+        "check the final gift on this page before depositing by hand.", 500);
+    }
     const { data: after } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
     return json(req, { ok: true, message: after?.status === "completed"
       ? "Closed — collected money is in the account, text queued."
       : after?.status === "expired" ? "Closed — nothing collected, no deposit."
-      : "Closed, but deposit needs help. See the error." });
+      : after?.status === "completing"
+        ? "Closing — deposit is still adding. Load group gifts again in a minute."
+        : "Closed, but deposit needs help. See the error." });
   }
   const cid = clean(b.contributionId, 60);
   const { data: contrib } = await db.from("gift_group_contributions").select("*")

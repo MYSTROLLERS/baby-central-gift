@@ -376,9 +376,31 @@ function renderGroups(groups){
     if(g.status==="open"&&!g.archived){
       const actions=document.createElement("div");actions.className="actions";
       const b=document.createElement("button");b.className="warn";
-      b.textContent="Close Now — Deposit Collected "+g.collected;
-      b.onclick=()=>{if(confirm("Close this group gift now and deposit "+g.collected+" into "+g.recipientName+"'s account? Unpaid chips will not count."))
-        groupAct("staff-group-close",{groupId:g.id});};
+      const closeLabel="Close Now — Deposit Collected "+g.collected;
+      b.textContent=closeLabel;
+      // Mike Dec 20 2026: clicking Close Now did nothing. The old
+      // handler relied on the browser confirm() popup, which Chrome
+      // can suppress ("prevent additional dialogs") so the click
+      // silently did nothing, and any result message showed at the
+      // top of the page, off-screen. Two-tap in-page confirm instead:
+      // first tap arms the button, second tap closes. Busy state and
+      // the result are shown right here / scrolled into view.
+      let armed=false,armTimer=null;
+      b.onclick=async()=>{
+        if(b.disabled)return;
+        if(!armed){
+          armed=true;
+          b.textContent="Tap again to close and deposit "+g.collected+" into "+g.recipientName+"'s account — unpaid chips will not count";
+          show("ok","");show("msg","");
+          clearTimeout(armTimer);
+          armTimer=setTimeout(()=>{armed=false;b.textContent=closeLabel;},15000);
+          return;
+        }
+        clearTimeout(armTimer);armed=false;
+        b.disabled=true;b.textContent="Closing… depositing "+g.collected;
+        const ok=await groupAct("staff-group-close",{groupId:g.id});
+        if(!ok){b.disabled=false;b.textContent=closeLabel;}
+      };
       actions.appendChild(b);card.appendChild(actions);
     }
     list.appendChild(card);
@@ -386,8 +408,12 @@ function renderGroups(groups){
 }
 async function groupAct(action,body){
   show("msg","");show("ok","");
-  try{const d=await api(action,body);show("ok",d.message||"Done.");loadGroups();search();}
-  catch(e){show("msg",e.message);}
+  try{const d=await api(action,body);show("ok",d.message||"Done.");
+    $("ok").scrollIntoView({behavior:"smooth",block:"center"});
+    loadGroups();search();return true;}
+  catch(e){show("msg",e.message);
+    $("msg").scrollIntoView({behavior:"smooth",block:"center"});
+    return false;}
 }
 async function act(action,orderId,extra){
   show("msg","");show("ok","");
