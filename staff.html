@@ -279,6 +279,22 @@ function renderGroups(groups){
     head.querySelector("b").textContent=g.title+" — "+g.collected+" of "+g.goal;
     if(g.error)head.querySelector("p").textContent=g.error;
     card.appendChild(head);
+    const groupLink="https://gift.mystrollers.com/group.html?g="+encodeURIComponent(g.code);
+    const linkActions=document.createElement("div");linkActions.className="actions";
+    const copyBtn=document.createElement("button");copyBtn.className="alt";
+    copyBtn.textContent="Copy group link";
+    copyBtn.onclick=async()=>{
+      try{ await navigator.clipboard.writeText(groupLink); }
+      catch(e){ const t=document.createElement("textarea"); t.value=groupLink;
+        document.body.appendChild(t); t.focus(); t.select(); document.execCommand("copy"); t.remove(); }
+      copyBtn.textContent="Copied!"; show("ok","Group link copied: "+groupLink);
+      setTimeout(()=>{copyBtn.textContent="Copy group link";},2500);
+    };
+    linkActions.appendChild(copyBtn);card.appendChild(linkActions);
+    const linkText=document.createElement("p");
+    linkText.innerHTML="<small></small>";
+    linkText.querySelector("small").textContent=groupLink;
+    card.appendChild(linkText);
     (g.contributions||[]).forEach(c=>{
       const row=document.createElement("div");
       row.style.cssText="border-top:1px solid #eee;padding:10px 0";
