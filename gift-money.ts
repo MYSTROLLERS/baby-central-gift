@@ -578,6 +578,67 @@ async function searchCustomer(req: Request, b: any, ip: string) {
   return json(req, { ok: true, customers });
 }
 
+
+// ---------- customer balance lookup (TEST page, Mike Dec 20 2026) ----------
+// Hidden balance-test.html only; live gift page has no entry yet.
+// Exact 10-digit cell AND last name must both match one customer.
+// Read-only: never creates a credit account. Lightspeed deposit
+// balance is negative, so available gift money is -balance (floor $0).
+async function readCreditBalanceCents(customerId: string): Promise<number> {
+  const cust = await ls(`Customer/${customerId}.json?load_relations=["CreditAccount"]`,
+    {}, "balance-customer-read");
+  const c = cust.Customer;
+  if (!c || !notArchived(c)) throw new LsError("balance-customer-read", 404, "customer not found/archived");
+  let id = clean(c.creditAccountID, 20);
+  if (!id || id === "0") {
+    const list = await ls(`CreditAccount.json?customerID=${encodeURIComponent(customerId)}&limit=10`,
+      {}, "balance-credit-list").catch(() => null);
+    const found = asArray(list?.CreditAccount).find((a: any) =>
+      notArchived(a) && !isTrue(a.giftCard) && String(a.customerID) === customerId);
+    if (found) id = String(found.creditAccountID);
+  }
+  if (!id || id === "0") return 0;
+  const acct = await ls(`CreditAccount/${id}.json`, {}, "balance-credit-read");
+  const a = acct.CreditAccount;
+  if (!a || isTrue(a.giftCard)) throw new LsError("balance-credit-read", 0, "not a customer credit account");
+  return Math.max(0, Math.round(-(Number(a.balance) || 0) * 100));
+}
+async function balanceLookup(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-balance:${ip}`, 10))
+    return fail(req, "Too many balance checks. Please wait a little, or call Baby Central at 718-372-2229.", 429);
+  const cell = digits(b.cell);
+  const lastName = normalizeName(b.lastName);
+  if (cell.length !== 10 || lastName.length < 2)
+    return fail(req, "Enter your 10-digit cell number and your last name.");
+  await audit("gift-balance-lookup", `gift-balance:${ip}`, { kind: "attempt" });
+  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
+  const exact = (rows: any[]) => rows.filter((c) =>
+    customerPhones(c).some((p: any) => phoneDigits(p.number) === cell) &&
+    searchableName(c).split(" ").includes(lastName));
+  const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
+    .map((f) => `${base}${f}=${likePattern(`%${cell.slice(-4)}%`)}`);
+  let fetched = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 2);
+  let matches = exact(fetched.customers);
+  if (!matches.length && (fetched.failures || fetched.truncated)) {
+    const scan = await fetchCustomerPages(
+      [`Customer.json?load_relations=["Contact"]&archived=false&limit=100`],
+      20, (rows) => exact(rows).length >= 2);
+    matches = exact(scan.customers);
+    fetched = { customers: scan.customers, pages: fetched.pages + scan.pages,
+      failures: scan.failures, truncated: scan.truncated };
+  }
+  if (!matches.length && (fetched.failures || fetched.truncated))
+    return fail(req, "Balance check is not working right now. Please try again in a minute, or call Baby Central at 718-372-2229.", 502);
+  if (matches.length !== 1)
+    return fail(req, "We could not match that cell number and last name. Please check both, or call Baby Central at 718-372-2229.", 404);
+  const customer = matches[0];
+  const balanceCents = await readCreditBalanceCents(String(customer.customerID));
+  const masked = maskedCustomer(customer);
+  return json(req, { ok: true, displayName: masked.displayName,
+    phoneLast4: masked.phoneLast4, balanceCents, balance: money(balanceCents),
+    asOf: new Date().toISOString() });
+}
+
 // Carry a picked friend from the gift page into group gifting
 // without searching again. The opaque selection token travels in the
 // URL fragment (#sel=...), never the query string. Preview only
@@ -2737,10 +2798,12 @@ Deno.serve(async (req: Request) => {
         minAmount: money(MIN_CENTS), maxAmount: money(MAX_CENTS),
         dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
         allGiftEmailsConfigured: !!RESEND_API_KEY,
+        balanceLookupConfigured: true,
       });
       case "daily-summary": return await dailySummary(req, b);
       case "sample-emails": return await sampleEmails(req, b);
       case "search-customer": return await searchCustomer(req, b, ip);
+      case "balance-lookup": return await balanceLookup(req, b, ip);
       case "selection-preview": return await selectionPreview(req, b, ip);
       case "create-checkout": return await createCheckout(req, b, ip);
       case "create-manual": return await createManual(req, b, ip);

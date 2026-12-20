@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Baby Central — Check Gift Balance (Test)</title>
+<style>
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff7fa;color:#222}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+header{text-align:center;padding:18px 16px 4px}header img{max-width:230px;width:62%;height:auto}
+h1{font-size:28px;margin:8px 0 4px}.sub{color:#555;margin:0 0 6px;font-size:16px;line-height:1.4}
+.test{display:inline-block;background:#fff3cd;border:2px solid #e6c65c;color:#6b5200;border-radius:999px;padding:7px 16px;font-weight:800;letter-spacing:.04em}
+main{max-width:560px;margin:0 auto;padding:12px 16px 44px}
+.card{background:#fff;border:1px solid #f0d7e2;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.step{font-size:13px;font-weight:700;letter-spacing:.08em;color:#c2437f;text-transform:uppercase;margin:0 0 8px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;border-radius:12px;background:#fff}
+input:focus{outline:2px solid #8ec9e8;border-color:#8ec9e8}
+button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:700;padding:15px 18px;width:100%}
+.primary{background:#2e9e62;color:#fff}.primary:disabled{background:#b9d8c6}
+.secondary{background:#eef6fb;color:#14507a;margin-top:10px}
+.hint{color:#666;font-size:14px;margin:6px 0 0;line-height:1.4}
+.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0;display:none}
+.result{display:none;text-align:center;background:#eefaf2;border:2px solid #a8dfc5;border-radius:18px;padding:22px 16px;margin:14px 0}
+.result .who{font-size:18px;font-weight:700;margin:0}
+.result .amount{font-size:52px;font-weight:900;color:#14532d;margin:8px 0 2px}
+.result .note{color:#555;margin:4px 0 0}
+.field-error{border-color:#d92d20!important;outline:3px solid #f3b8b8!important;background:#fff5f5!important}
+footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
+a{color:#14507a}
+</style>
+</head>
+<body>
+<div class="stripes"></div>
+<header>
+  <img src="logo.png" alt="Baby Central">
+  <h1>Check Gift Balance</h1>
+  <p><span class="test">TEST PAGE</span></p>
+  <p class="sub">See how much gift money is on your<br>Baby Central account.</p>
+</header>
+<main>
+  <div id="msg" class="err" role="alert"></div>
+  <section class="card">
+    <p class="step">Your information</p>
+    <label for="cell">Your cell number</label>
+    <input id="cell" type="tel" inputmode="tel" autocomplete="tel" enterkeyhint="next" placeholder="917-555-1234">
+    <label for="lastName">Your last name</label>
+    <input id="lastName" type="text" autocomplete="family-name" enterkeyhint="search" placeholder="Cohen">
+    <p class="hint">Both must match the account. This keeps your balance private.</p>
+    <p style="margin:16px 0 0"><button class="primary" id="checkBtn" type="button">Check my balance</button></p>
+  </section>
+  <section class="result" id="result" aria-live="polite">
+    <p class="who" id="who"></p>
+    <p class="amount" id="amount"></p>
+    <p class="note">gift money available in store</p>
+    <p class="note" id="asOf"></p>
+    <button class="secondary" id="againBtn" type="button">Check another balance</button>
+  </section>
+  <p class="hint" style="text-align:center">Need help? Call or text Baby Central at <a href="tel:7183722229">718-372-2229</a>.</p>
+</main>
+<footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
+<script src="config.js"></script>
+<script>
+"use strict";
+const CFG=window.GIFT_CONFIG||{};
+const $=(id)=>document.getElementById(id);
+const DEMO=new URLSearchParams(location.search).has("demo");
+const digits=(v)=>String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+function showErr(text,field){
+  document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
+  const m=$("msg");m.textContent=text||"";m.style.display=text?"block":"none";
+  if(text&&field){const el=$(field);el.classList.add("field-error");
+    el.scrollIntoView({behavior:"smooth",block:"center"});
+    setTimeout(()=>el.focus({preventScroll:true}),250);}
+}
+document.addEventListener("input",()=>showErr(""));
+function showResult(data){
+  $("who").textContent=data.displayName+(data.phoneLast4?" · cell ending "+data.phoneLast4:"");
+  $("amount").textContent=data.balance;
+  $("asOf").textContent=data.asOf?"Checked "+new Date(data.asOf).toLocaleString([],{dateStyle:"medium",timeStyle:"short"}):"";
+  $("result").style.display="block";
+  $("result").scrollIntoView({behavior:"smooth",block:"center"});
+}
+async function check(){
+  const cell=digits($("cell").value),lastName=$("lastName").value.trim();
+  if(cell.length!==10)return showErr("Enter your 10-digit cell number.","cell");
+  if(lastName.length<2)return showErr("Enter your last name.","lastName");
+  showErr("");$("result").style.display="none";
+  const btn=$("checkBtn");btn.disabled=true;btn.textContent="Checking…";
+  try{
+    if(DEMO){
+      await new Promise(r=>setTimeout(r,500));
+      showResult({displayName:"Sarah C.",phoneLast4:cell.slice(-4),balance:"$125",asOf:new Date().toISOString()});
+      return;
+    }
+    const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"balance-lookup",cell,lastName})});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok||!data.ok)throw new Error(data.error||"Balance check is not working right now. Please call Baby Central at 718-372-2229.");
+    showResult(data);
+  }catch(e){showErr(e.message||"Balance check is not working right now.");}
+  finally{btn.disabled=false;btn.textContent="Check my balance";}
+}
+$("checkBtn").addEventListener("click",check);
+$("againBtn").addEventListener("click",()=>{$("result").style.display="none";$("cell").value="";$("lastName").value="";$("cell").focus();window.scrollTo({top:0,behavior:"smooth"});});
+$("cell").addEventListener("keydown",e=>{if(e.key==="Enter")$("lastName").focus();});
+$("lastName").addEventListener("keydown",e=>{if(e.key==="Enter")check();});
+if(DEMO)showErr("Demo mode — sample balance only, no real account is checked.");
+</script>
+</body>
+</html>
