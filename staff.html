@@ -94,6 +94,13 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 const CFG=window.GIFT_CONFIG||{}; const $=(id)=>document.getElementById(id);
 const DEMO=new URLSearchParams(location.search).has("demo");
 let staffToken="",expiresAt=0,lockTimer=null;
+// Session survives refresh: token+expiry kept in localStorage until the
+// 6-hour absolute expiry, logout, or the backend rejects the token.
+const SESSION_KEY="bc_gift_staff_session_v1";
+function saveSession(d){if(DEMO)return;try{localStorage.setItem(SESSION_KEY,JSON.stringify({
+  staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,
+  role:d.role,needsSetup:!!d.needsSetup}));}catch(e){}}
+function clearSavedSession(){try{localStorage.removeItem(SESSION_KEY);}catch(e){}}
 function show(id,t){const e=$(id);e.textContent=t||"";e.style.display=t?"block":"none";}
 async function api(action,body){
   if(DEMO) return demoApi(action,body);
@@ -148,7 +155,7 @@ function demoApi(action,body){
   return Promise.resolve({ok:true,message:"Done (demo).",textStatus:"manual_pending"});
 }
 function lockNow(msg){
-  staffToken="";clearInterval(lockTimer);
+  staffToken="";expiresAt=0;clearInterval(lockTimer);clearSavedSession();
   $("pinCard").classList.remove("hidden");
   $("sessionCard").classList.add("hidden");
   $("userCard").classList.add("hidden");
@@ -170,22 +177,33 @@ $("unlockBtn").onclick=async()=>{
     const u=$("username").value.trim(),pw=$("password").value;
     const d=u?await api("staff-login",{username:u,password:pw})
              :await api("staff-unlock",{pin:pw.trim()});
-    staffToken=d.staffToken;expiresAt=new Date(d.expiresAt).getTime();
-    $("password").value="";
-    $("pinCard").classList.add("hidden");
-    $("sessionCard").classList.remove("hidden");
-    $("searchCard").classList.remove("hidden");
-    $("groupCard").classList.remove("hidden");
-    $("who").textContent="Logged in: "+d.employeeName;
-    if(d.role==="admin")$("userCard").classList.remove("hidden");
-    if(d.needsSetup){$("newAdmin").checked=true;
-      $("userCardTitle").textContent="Create your admin login now";
-      show("ok","Hello "+d.employeeName+". Create your username below — PIN will stop working after that.");}
-    else show("ok","Hello "+d.employeeName+".");
-    tickLock();clearInterval(lockTimer);lockTimer=setInterval(tickLock,30000);
-    search();loadGroups();
+    $("password").value="";saveSession(d);enterSession(d);
   }catch(e){show("msg",e.message);}
 };
+function enterSession(d){
+  staffToken=d.staffToken;expiresAt=new Date(d.expiresAt).getTime();
+  $("pinCard").classList.add("hidden");
+  $("sessionCard").classList.remove("hidden");
+  $("searchCard").classList.remove("hidden");
+  $("groupCard").classList.remove("hidden");
+  $("who").textContent="Logged in: "+d.employeeName;
+  if(d.role==="admin")$("userCard").classList.remove("hidden");
+  if(d.needsSetup){$("newAdmin").checked=true;
+    $("userCardTitle").textContent="Create your admin login now";
+    show("ok","Hello "+d.employeeName+". Create your username below — PIN will stop working after that.");}
+  else show("ok","Hello "+d.employeeName+".");
+  tickLock();clearInterval(lockTimer);lockTimer=setInterval(tickLock,30000);
+  search();loadGroups();
+}
+function restoreSession(){
+  if(DEMO)return;
+  let d=null;try{d=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");}catch(e){}
+  if(!d||!d.staffToken||!(new Date(d.expiresAt).getTime()>Date.now())){
+    clearSavedSession();return;}
+  // search()/loadGroups() validate the token with the backend;
+  // a rejected token locks the page and clears the saved session.
+  enterSession(d);
+}
 $("logoutBtn").onclick=async()=>{try{await api("staff-logout",{});}catch(e){}lockNow("Logged out.");};
 $("createUserBtn").onclick=async()=>{
   show("msg","");show("ok","");
@@ -314,7 +332,7 @@ function render(orders){
 async function loadGroups(){
   try{const d=await api("staff-groups",{showArchived:$("showArchivedGroups").checked});
     renderGroups(d.groups||[]);}
-  catch(e){show("msg",e.message);}
+  catch(e){if(/expired|Log in/.test(e.message))lockNow(e.message);else show("msg",e.message);}
 }
 $("groupsBtn").onclick=loadGroups;
 $("showArchivedGroups").onchange=loadGroups;
@@ -447,6 +465,7 @@ async function act(action,orderId,extra){
     $("msg").scrollIntoView({behavior:"smooth",block:"center"});
     return false;}
 }
+restoreSession();
 </script>
 </body>
 </html>
