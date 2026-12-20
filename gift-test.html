@@ -85,7 +85,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 </head>
 <body>
 <div class="stripes"></div>
-<div class="testbar">TEST SITE — DEMO ONLY — NO REAL PAYMENT</div>
+<div class="testbar">TEST SITE — SEARCH + GROUP REAL — SINGLE GIFT DEMO</div>
 <header>
   <img src="logo.png" alt="Baby Central">
   <h1>Send Gift Certificate</h1>
@@ -188,12 +188,13 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
   </section>
 </main>
 <footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
+<script src="config.js"></script>
 <script src="qrcode.min.js"></script>
 <script>
 "use strict";
 const CFG = window.GIFT_CONFIG || {};
 const $ = (id) => document.getElementById(id);
-const DEMO = true; // TEST COPY: demo only, never calls the live backend
+const DEMO = true; // TEST COPY: single gift demo; search + group real
 let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null, giftMode = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function clearFieldErrors(){ document.querySelectorAll(".field-error").forEach(el=>{
@@ -248,7 +249,7 @@ window.addEventListener("popstate",(e)=>{
   }
 });
 async function api(action, body){
-  if (DEMO) return demoApi(action, body);
+  if (DEMO && action!=="search-customer") return demoApi(action, body);
   const r = await fetch(CFG.apiBase, {method:"POST",
     headers:{"Content-Type":"application/json"}, body:JSON.stringify({action,...body})});
   const d = await r.json().catch(()=>({}));
@@ -332,6 +333,7 @@ function showNotFound(body){
 }
 function renderResults(list){
   picked=null; giftMode=null; $("singleChoice").classList.remove("picked");
+  $("groupChoice").href="group.html";
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("recipientCellWrap").classList.add("hidden");
@@ -359,6 +361,7 @@ function renderResults(list){
       giftMode=null; $("singleChoice").classList.remove("picked");
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
+      $("groupChoice").href="group.html#sel="+encodeURIComponent(c.selectionToken);
       $("choiceStep").classList.remove("hidden");
       updatePay();
       $("choiceStep").scrollIntoView({behavior:"smooth"});
