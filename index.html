@@ -83,14 +83,14 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     <p class="step">Step 1 — Find your friend — who the gift is going to</p>
     <div id="cellSearch">
       <label for="cell">Your friend's cell number</label>
-      <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="917-555-1234">
+      <input id="cell" type="tel" inputmode="tel" autocomplete="off" enterkeyhint="search" placeholder="917-555-1234">
       <p class="hint">Best way. We match the exact cell number on their account.</p>
       <p style="margin:14px 0 0"><button class="secondary" id="searchCellBtn">Search by cell number</button></p>
       <button class="linkbtn" id="showName" type="button">Don't know the cell? Search by name instead</button>
     </div>
     <div id="nameSearch" class="hidden">
       <label for="custName">Customer's first and last name</label>
-      <input id="custName" type="text" autocomplete="off" placeholder="Sarah Cohen">
+      <input id="custName" type="text" autocomplete="off" enterkeyhint="search" placeholder="Sarah Cohen">
       <p style="margin:14px 0 0"><button class="secondary" id="searchNameBtn">Search by name</button></p>
       <button class="linkbtn" id="showCell" type="button">Search by cell number instead</button>
     </div>
@@ -242,6 +242,9 @@ $("searchNameBtn").onclick=()=>{
     return showErr("Please enter the customer's first and last name.");
   search({name}, $("searchNameBtn"));
 };
+// Pressing Enter in a search box searches, same as tapping the button.
+$("cell").addEventListener("keydown",(e)=>{ if(e.key==="Enter"){ e.preventDefault(); $("searchCellBtn").click(); } });
+$("custName").addEventListener("keydown",(e)=>{ if(e.key==="Enter"){ e.preventDefault(); $("searchNameBtn").click(); } });
 $("showName").onclick=()=>{ $("cellSearch").classList.add("hidden"); $("nameSearch").classList.remove("hidden"); };
 $("showCell").onclick=()=>{ $("nameSearch").classList.add("hidden"); $("cellSearch").classList.remove("hidden"); };
 // Amounts
