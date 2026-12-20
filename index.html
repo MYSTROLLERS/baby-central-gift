@@ -155,6 +155,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     <p>Write this gift code in the payment note:</p>
     <div class="codebox" id="manualCode"></div>
     <button class="primary" id="iPaidBtn">I Paid — Send to Store</button>
+    <button class="linkbtn" id="manualBackBtn" type="button">← Back</button>
     <p class="hint">The money is added after staff sees your payment. Please do not tap I Paid until you really paid.</p>
   </section>
 </main>
@@ -170,6 +171,43 @@ let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function showErr(t){ const m=$("msg"); m.textContent=t||""; m.style.display=t?"block":"none";
   if(t) m.scrollIntoView({behavior:"smooth",block:"center"}); }
+// Browser Back stays inside the gift flow. The steps are one page, so
+// without our own history entries Back leaves the page entirely and lands
+// on whatever came before it (for staff testing, the staff PIN page).
+// Screens: "form" (steps 1-3), "manual" (Venmo/Zelle QR), "done".
+function giftScreen(name, mode){
+  try { history[mode==="push" ? "pushState" : "replaceState"](
+    {giftScreen:name, guard:name==="form" && mode==="push"},
+    "", location.href); } catch(e) {}
+}
+function showFormScreen(){
+  $("done").style.display="none";
+  $("manualPay").classList.add("hidden");
+  $("step1").classList.remove("hidden");
+  $("step2").classList.toggle("hidden", !picked);
+  $("step3").classList.toggle("hidden", !picked);
+  const btn=$("payBtn"); btn.disabled=false; updatePay();
+}
+giftScreen("form","replace");
+giftScreen("form","push"); // guard entry: Back from the form stays here
+window.addEventListener("popstate",(e)=>{
+  const screen=e.state && e.state.giftScreen;
+  if (screen==="manual" && manualOrder) {
+    $("done").style.display="none";
+    ["step1","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
+    $("manualPay").classList.remove("hidden");
+  } else if (screen==="done") {
+    ["step1","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
+    $("done").style.display="block";
+  } else {
+    showFormScreen();
+    // Landing on the guard entry (Back from QR/thank-you) needs no new
+    // entry, so Forward still works. Landing on the first entry (Back
+    // from the form itself) re-arms the guard so Back stays on this page.
+    if (!e.state || !e.state.guard) giftScreen("form","push");
+    $("step1").scrollIntoView({behavior:"smooth"});
+  }
+});
 async function api(action, body){
   if (DEMO) return demoApi(action, body);
   const r = await fetch(CFG.apiBase, {method:"POST",
@@ -346,13 +384,16 @@ function showManualPay(d){
   $("manualCode").textContent=d.code;
   ["step1","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
   $("manualPay").classList.remove("hidden");
+  giftScreen("manual","push"); // Back from here returns to the form
   $("manualPay").scrollIntoView({behavior:"smooth"});
 }
+$("manualBackBtn").onclick=()=>history.back();
 $("iPaidBtn").onclick=async()=>{
   if(!manualOrder) return;
   const btn=$("iPaidBtn"); btn.disabled=true; btn.textContent="Sending to store…";
   try{
     await api("manual-claim",{code:manualOrder.code,buyerPhone:$("buyerPhone").value.trim()});
+    giftScreen("done","replace"); // Back skips the QR screen, goes to form
     $("manualPay").classList.add("hidden");
     const el=$("done"); el.style.display="block"; el.innerHTML="";
     const h=document.createElement("div"); h.className="big"; h.textContent="Thank you!";
@@ -364,6 +405,8 @@ $("iPaidBtn").onclick=async()=>{
   }catch(e){ showErr(e.message); btn.disabled=false; btn.textContent="I Paid — Send to Store"; }
 };
 function showDone(d){
+  if (!history.state || history.state.giftScreen!=="done")
+    giftScreen("done","replace");
   const el=$("done"); el.style.display="block";
   el.innerHTML="";
   const h=document.createElement("div"); h.className="big"; h.textContent="Thank you!";
