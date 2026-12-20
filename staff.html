@@ -204,6 +204,14 @@ function render(orders){
     const actions=document.createElement("div"); actions.className="actions";
     const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
       if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);return b;};
+    if(o.recipientPhone) mk("Copy recipient phone","alt",async(ev)=>{
+      const btn=ev.currentTarget;
+      try{ await navigator.clipboard.writeText(o.recipientPhone); }
+      catch(e){ const t=document.createElement("textarea"); t.value=o.recipientPhone;
+        document.body.appendChild(t); t.focus(); t.select(); document.execCommand("copy"); t.remove(); }
+      btn.textContent="Copied!"; show("ok","Phone copied: "+o.recipientPhone);
+      setTimeout(()=>{btn.textContent="Copy recipient phone";},2500);
+    });
     if(ta) mk("Copy entire message","",async(ev)=>{
       const btn=ev.currentTarget;
       try{ await navigator.clipboard.writeText(o.textPreview); }
