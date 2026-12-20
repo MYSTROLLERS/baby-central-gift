@@ -110,7 +110,7 @@ function demoApi(action,body){
   if(action==="staff-search"){const orders=[
     {id:"1",code:"GM-ABC123",status:"fulfilled",recipientName:"Sarah Cohen",recipientPhone:"9175551234",
      buyerName:"Sara Levi",buyerPhone:"7185559876",buyerEmail:"sara@example.com",hasBuyerEmail:true,fromName:"Aunt Sara",message:"Mazel tov!",
-     amount:"$100",archived:false,noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
+     amount:"$100",archived:true,noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
      createdAt:new Date().toISOString(),
      textPreview:"Hey Sarah, please confirm you received this message. This is Baby Central. You received a $100 gift certificate to your account from Aunt Sara. Message: \"Mazel tov!\""},
     {id:"3",code:"GM-VEN123",status:"manual_pending",paymentMethod:"venmo",paymentAmount:"$102",fee:"$2",
@@ -142,7 +142,8 @@ function demoApi(action,body){
     if(body&&body.showArchived)gs.push({id:"g2",code:"GG-OLD12345",status:"completed",archived:true,
       title:"Old Baby Gift",recipientName:"Rachel Gold",recipientPhone:"9175555555",
       organizerName:"Dovid",organizerPhone:"7185551111",goal:"$250",collected:"$250",
-      deadlineAt:new Date().toISOString(),error:"",contributions:[]});
+      deadlineAt:new Date().toISOString(),error:"",contributions:[
+      {id:"c9",code:"GC-OLD999",status:"paid",name:"Rachel",phone:"7185551111",message:"",amount:"$250",paymentMethod:"zelle",paymentAmount:"$250",fee:"$0"}]});
     return Promise.resolve({ok:true,groups:gs});}
   return Promise.resolve({ok:true,message:"Done (demo).",textStatus:"manual_pending"});
 }
@@ -261,8 +262,14 @@ function render(orders){
       if(o.textStatus!=="sent"&&o.textStatus!=="manual_sent")
         mk("Mark text sent","",()=>act("staff-mark-text-sent",o.id));
     }
-    if(o.hasBuyerEmail&&["paid","fulfilling","fulfilled","needs_staff"].includes(o.status)&&o.paymentMethod!=="group")
-      mk("Resend receipt","alt",()=>act("staff-resend-receipt",o.id));
+    // Show on every paid gift, archived included (Mike Dec 20: archived
+    // Done gift showed no button). No email on file: ask staff for one.
+    if(["paid","fulfilling","fulfilled","needs_staff"].includes(o.status)&&o.paymentMethod!=="group")
+      mk("Resend receipt","alt",()=>{
+        if(o.hasBuyerEmail||o.buyerEmail) return act("staff-resend-receipt",o.id);
+        const em=prompt("No buyer email was entered for this gift.\nEnter the customer's email to send the receipt:");
+        if(em&&em.trim()) act("staff-resend-receipt",o.id,{buyerEmail:em.trim()});
+      });
     if(o.status==="manual_pending"&&!o.archived){
       mk("✓ Payment Seen — Add Money","",()=>{
         if(confirm("Did you SEE the "+o.paymentAmount+" "+o.paymentMethod+" payment for "+o.code+"? Tap OK only if yes. Money will be added now."))
@@ -341,10 +348,14 @@ function renderGroups(groups){
       row.querySelectorAll("b")[1].textContent=c.name;
       if(c.message)row.querySelector("small").append(document.createTextNode(c.message));
       if(c.error)row.querySelector("p").textContent=c.error;
-      if(c.status==="paid"&&c.hasEmail){
+      if(c.status==="paid"){
         const ra=document.createElement("div");ra.className="actions";
         const rb=document.createElement("button");rb.className="alt";rb.textContent="Resend receipt";
-        rb.onclick=()=>groupAct("staff-group-resend-receipt",{contributionId:c.id});
+        rb.onclick=()=>{
+          if(c.hasEmail||c.email) return groupAct("staff-group-resend-receipt",{contributionId:c.id});
+          const em=prompt("No contributor email was entered for this chip-in.\nEnter the customer's email to send the receipt:");
+          if(em&&em.trim()) groupAct("staff-group-resend-receipt",{contributionId:c.id,contributorEmail:em.trim()});
+        };
         ra.appendChild(rb);row.appendChild(ra);
       }
       if(c.status==="manual_pending"&&!g.archived){
@@ -378,9 +389,9 @@ async function groupAct(action,body){
   try{const d=await api(action,body);show("ok",d.message||"Done.");loadGroups();search();}
   catch(e){show("msg",e.message);}
 }
-async function act(action,orderId){
+async function act(action,orderId,extra){
   show("msg","");show("ok","");
-  try{const d=await api(action,{orderId});show("ok",d.message||"Done.");search();}
+  try{const d=await api(action,{orderId,...(extra||{})});show("ok",d.message||"Done.");search();}
   catch(e){show("msg",e.message);}
 }
 </script>

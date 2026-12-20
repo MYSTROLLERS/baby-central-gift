@@ -1869,11 +1869,20 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
   if (action === "staff-group-resend-receipt") {
     if (contrib.status !== "paid")
       return fail(req, "Receipt can be sent only after the chip-in payment is confirmed.");
-    if (!contrib.contributor_email)
-      return fail(req, "No contributor email was entered for this chip-in.");
-    const sent = await emailGroupBuyerReceipt(contrib, undefined, true);
+    const enteredEmail = clean(b.contributorEmail, 200);
+    if (enteredEmail && !isEmail(enteredEmail))
+      return fail(req, "Please check that email address.");
+    const receiptEmail = enteredEmail || contrib.contributor_email;
+    if (!receiptEmail)
+      return fail(req, "No contributor email was entered for this chip-in. Enter the customer's email to send the receipt.");
+    if (enteredEmail && enteredEmail !== contrib.contributor_email)
+      await db.from("gift_group_contributions").update({
+        contributor_email: enteredEmail, updated_at: new Date().toISOString(),
+      }).eq("id", cid);
+    const sent = await emailGroupBuyerReceipt(
+      { ...contrib, contributor_email: receiptEmail }, undefined, true);
     await audit("gift-receipt-resend-staff", `gift:${contrib.public_code}`, { by: staff.name, sent });
-    return sent ? json(req, { ok: true, message: "Receipt resent to " + contrib.contributor_email + "." })
+    return sent ? json(req, { ok: true, message: "Receipt resent to " + receiptEmail + "." })
       : fail(req, "Receipt did not send. Staff were emailed about it.", 502);
   }
   if (action === "staff-group-confirm") {
@@ -2265,11 +2274,23 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
       return fail(req, "Group contributors get their own receipts — resend from the chip-in below.");
     if (!order.paid_at || !["paid", "fulfilling", "fulfilled", "needs_staff"].includes(order.status))
       return fail(req, "Receipt can be sent only after payment is confirmed.");
-    if (!order.buyer_email)
-      return fail(req, "No buyer email was entered for this gift.");
-    const sent = await emailSingleBuyerReceipt(order, order.status === "fulfilled", true);
+    // Archived paid gifts keep the button (Mike Dec 20). Staff may
+    // enter the customer's email when none was entered at checkout;
+    // it is saved on the gift for next time.
+    const enteredEmail = clean(b.buyerEmail, 200);
+    if (enteredEmail && !isEmail(enteredEmail))
+      return fail(req, "Please check that email address.");
+    const receiptEmail = enteredEmail || order.buyer_email;
+    if (!receiptEmail)
+      return fail(req, "No buyer email was entered for this gift. Enter the customer's email to send the receipt.");
+    if (enteredEmail && enteredEmail !== order.buyer_email)
+      await db.from("gift_money_orders").update({
+        buyer_email: enteredEmail, updated_at: new Date().toISOString(),
+      }).eq("id", id);
+    const sent = await emailSingleBuyerReceipt(
+      { ...order, buyer_email: receiptEmail }, order.status === "fulfilled", true);
     await audit("gift-receipt-resend-staff", `gift:${order.public_code}`, { by: staff.name, sent });
-    return sent ? json(req, { ok: true, message: "Receipt resent to " + order.buyer_email + "." })
+    return sent ? json(req, { ok: true, message: "Receipt resent to " + receiptEmail + "." })
       : fail(req, "Receipt did not send. Staff were emailed about it.", 502);
   }
   if (action === "staff-resend-text") {
