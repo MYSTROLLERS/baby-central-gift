@@ -249,7 +249,7 @@ window.addEventListener("popstate",(e)=>{
   }
 });
 async function api(action, body){
-  if (DEMO && action!=="search-customer") return demoApi(action, body);
+  if (DEMO && action!=="search-customer" && action!=="selection-preview") return demoApi(action, body);
   const r = await fetch(CFG.apiBase, {method:"POST",
     headers:{"Content-Type":"application/json"}, body:JSON.stringify({action,...body})});
   const d = await r.json().catch(()=>({}));
@@ -564,6 +564,40 @@ function showDone(d){
   ["step1","choiceStep","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
   el.scrollIntoView({behavior:"smooth"});
 }
+// Friend carried back from group gifting (#sel=token fragment):
+// "Give by myself instead" on group.html. Pre-pick, single steps open.
+(async()=>{
+  const sel=new URLSearchParams(location.hash.replace(/^#\/?/,"")).get("sel")||"";
+  if(!sel) return;
+  history.replaceState(null,"",location.pathname+location.search);
+  try{
+    const d=await api("selection-preview",{selectionToken:sel});
+    picked={displayName:d.customer.displayName,phoneLast4:d.customer.phoneLast4,
+      hasCell:d.customer.hasCell,selectionToken:sel};
+    const wrap=$("results"); wrap.innerHTML="";
+    const btn=document.createElement("button"); btn.type="button";
+    btn.className="result picked";
+    btn.append(document.createTextNode(picked.displayName));
+    const sm=document.createElement("small");
+    sm.textContent=picked.phoneLast4?("cell ending "+picked.phoneLast4):"no cell on file";
+    btn.appendChild(sm); wrap.appendChild(btn);
+    $("recipientCellWrap").classList.toggle("hidden",!!picked.hasCell);
+    $("confirmText").textContent="This is the right customer: "+picked.displayName+
+      (picked.phoneLast4?(" (cell ending "+picked.phoneLast4+")"):"")+".";
+    $("choiceFor").textContent="For "+picked.displayName+" — choose one:";
+    $("groupChoice").href="group.html#sel="+encodeURIComponent(sel);
+    $("choiceStep").classList.remove("hidden");
+    giftMode="single";
+    $("singleChoice").classList.add("picked");
+    $("singleChoice").classList.remove("hidden");
+    $("groupChoice").classList.remove("picked");
+    $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
+    updatePay();
+    const el=$("done"); el.style.display="block";
+    el.textContent="Friend carried over — no need to search again. You are giving by yourself.";
+    $("step2").scrollIntoView({behavior:"smooth"});
+  }catch(e){ showErr(e.message,"cell"); }
+})();
 // Return from Stripe: ?paid=GM-XXXXXX — poll until fulfilled.
 (async()=>{
   const q=new URLSearchParams(location.search);

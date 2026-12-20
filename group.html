@@ -47,6 +47,8 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 
 <section class="card hidden" id="viewStart">
 <p class="step">Start a group gift</p>
+<p style="margin:0 0 6px"><button class="secondary" id="giveMyselfBtn" type="button">← Give by myself instead</button></p>
+<p class="hint center" style="margin:0 0 8px">Made a mistake? Go back and send one gift certificate from you only.</p>
 <div id="carriedFriend" class="hidden">
 <label>Group gift for</label>
 <div class="result picked" id="carriedFriendName"></div>
@@ -240,6 +242,9 @@ $("searchNameBtn").onclick=()=>{
   search({name:$("friendName").value.trim()},"friendName");};
 $("friendCell").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchCellBtn").click();});
 $("friendName").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchNameBtn").click();});
+$("giveMyselfBtn").onclick=()=>{
+  location.href="gift-test.html"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");
+};
 $("changeFriend").onclick=()=>{selectionToken="";pickedName="";
   $("carriedFriend").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
