@@ -684,7 +684,7 @@ async function manualClaim(req: Request, b: any, ip: string) {
   if (await rateLimited(`gift-manual-claim:${ip}`, 20)) return fail(req, GENERIC, 429);
   const code = clean(b.code, 20).toUpperCase();
   const buyerPhone = digits(b.buyerPhone);
-  if (!/^GM-[A-Z0-9]{6}$/.test(code) || buyerPhone.length !== 10) return fail(req, GENERIC, 400);
+  if (!/^GM-[A-Z0-9]{4,6}$/.test(code) || buyerPhone.length !== 10) return fail(req, GENERIC, 400);
   const { data: order } = await db.from("gift_money_orders").select("*")
     .eq("public_code", code).maybeSingle();
   if (!order || order.buyer_phone !== buyerPhone || !MANUAL_METHODS.includes(order.payment_method))
@@ -745,7 +745,7 @@ async function createCheckout(req: Request, b: any, ip: string) {
 async function giftStatus(req: Request, b: any, ip: string) {
   if (await rateLimited(`gift-status:${ip}`, 60)) return fail(req, GENERIC, 429);
   const code = clean(b.code, 20).toUpperCase();
-  if (!/^GM-[A-Z0-9]{6}$/.test(code)) return fail(req, GENERIC, 400);
+  if (!/^GM-[A-Z0-9]{4,6}$/.test(code)) return fail(req, GENERIC, 400);
   const { data } = await db.from("gift_money_orders")
     .select("public_code,status,amount_cents,payment_method,payment_amount_cents,from_name,recipient_name,text_status,created_at")
     .eq("public_code", code).maybeSingle();
