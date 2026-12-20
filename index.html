@@ -148,6 +148,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
   <section class="card hidden manualpay" id="manualPay">
     <p class="step" id="manualTitle">Pay with Venmo</p>
     <p class="big" id="manualAmount"></p>
+    <div id="manualQrBox" style="display:flex;justify-content:center"></div>
     <img id="manualQr" src="venmo-qr.png" alt="Payment QR code">
     <p class="handle" id="manualHandle"></p>
     <p id="manualAction"></p>
@@ -159,6 +160,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 </main>
 <footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
 <script src="config.js"></script>
+<script src="qrcode.min.js"></script>
 <script>
 "use strict";
 const CFG = window.GIFT_CONFIG || {};
@@ -325,11 +327,19 @@ function showManualPay(d){
   $("manualAmount").textContent="Send "+d.paymentAmount;
   $("manualQr").src=d.paymentMethod==="venmo"?"venmo-qr.png":"zelle-qr.png";
   $("manualQr").alt=(d.paymentMethod==="venmo"?"Venmo":"Zelle")+" QR code";
+  const amt=parseFloat(String(d.paymentAmount).replace(/[^0-9.]/g,""))||0;
+  const amtStr=amt.toFixed(2);
+  const venmoUrl="https://venmo.com/u/babycentral?txn=pay&amount="+amtStr+"&note="+encodeURIComponent(d.code);
+  const zelleData=btoa(JSON.stringify({name:"BABY CENTRAL LLC",token:"info@babycentralny.com",action:"payment",amount:amtStr,memo:d.code}));
+  const qrPayload=d.paymentMethod==="venmo"?venmoUrl:"https://enroll.zellepay.com/qr-codes?data="+zelleData;
+  const box=$("manualQrBox"); box.innerHTML="";
+  if(window.QRCode){ new QRCode(box,{text:qrPayload,width:260,height:260,correctLevel:QRCode.CorrectLevel.M});
+    $("manualQr").style.display="none"; } else { $("manualQr").style.display=""; }
   $("manualHandle").innerHTML=d.paymentMethod==="venmo"
     ? "@babycentral<br><strong>Includes 3% fee. Gift amount: "+d.amount+"</strong>"
     : "info@babycentralny.com<br><strong>No fee</strong>";
   $("manualAction").innerHTML=d.paymentMethod==="venmo"
-    ? '<a href="https://venmo.com/u/babycentral" target="_blank" rel="noopener">Open Venmo</a>'
+    ? '<a href="'+venmoUrl+'" target="_blank" rel="noopener">Open Venmo — amount filled in</a>'
     : '<button type="button" class="secondary" id="copyZelle2">Copy Zelle email</button>';
   const copy=$("copyZelle2");
   if(copy) copy.onclick=async()=>{ try{await navigator.clipboard.writeText("info@babycentralny.com");copy.textContent="Copied!";}catch(e){copy.textContent="info@babycentralny.com";} };
