@@ -964,7 +964,44 @@ async function ensureCreditAccount(customerId: string): Promise<{ id: string; ba
   if (!a || isTrue(a.giftCard)) throw new LsError("credit-account-read", 0, "not a customer credit account");
   return { id, balance: Number(a.balance) || 0 };
 }
+// Mike, Dec 20 2026: the Lightspeed customer note for a GROUP gift
+// must say how much EACH person gave, e.g. "Group gift from Mike
+// Abadi $20, David Fleming $20, Harry A $10". Only paid/confirmed
+// chips count; unpaid/pending/cancelled/refunded chips are left out.
+// Same person chipping in twice is combined into one total.
+const groupNoteFromName = (rows: any[]): string => {
+  const totals = new Map<string, { name: string; cents: number }>();
+  for (const r of rows.filter((x: any) => x.status === "paid")) {
+    const name = clean(r.contributor_name, 60);
+    if (!name) continue;
+    const cur = totals.get(name.toLowerCase()) ?? { name, cents: 0 };
+    cur.cents += Number(r.amount_cents) || 0;
+    totals.set(name.toLowerCase(), cur);
+  }
+  if (!totals.size) return "";
+  return clean(`Group gift from ${[...totals.values()]
+    .map((t) => `${t.name} ${money(t.cents)}`).join(", ")}`, 2000);
+};
 async function appendCustomerNote(order: any): Promise<boolean> {
+  if ((order.payment_method ?? "") === "group") {
+    try {
+      const { data: group, error } = await db.from("gift_groups").select("id")
+        .eq("final_order_id", order.id).maybeSingle();
+      if (error) logDbError("group-note-amounts", error);
+      else if (group?.id) {
+        const fromName = groupNoteFromName(await groupRows(group.id));
+        // Local copy only: the customer note gets per-person amounts.
+        // The recipient text and staff email keep the names-only
+        // from_name stored on the order — wording unchanged there.
+        if (fromName) order = { ...order, from_name: fromName };
+      }
+    } catch (e) {
+      // Never lose the note over the breakdown: fall through and
+      // write the names-only note exactly as before.
+      console.error("gift-money group note amounts failed", order.public_code,
+        String(e).slice(0, 200));
+    }
+  }
   const date = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York" });
   const line = `[${date}] Gift certificate ${money(order.amount_cents)} from ${order.from_name}` +
     (order.message ? ` — "${clean(order.message, 240)}"` : "") +
