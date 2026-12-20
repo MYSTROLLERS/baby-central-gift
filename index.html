@@ -57,6 +57,12 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .msgopts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .msgopts button{width:auto;background:#fff;border:2px solid #e3e3e3;color:#222;font-size:15px;padding:10px 14px;border-radius:999px}
 .msgopts button.picked{border-color:#c2437f;background:#fdeef4}
+.payopts{display:grid;gap:10px;margin:10px 0}
+.payopts button{text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222}
+.payopts button small{display:block;font-weight:400;color:#666;margin-top:3px}
+.payopts button.picked{border-color:#c2437f;background:#fdeef4}
+.manualpay{text-align:center}.manualpay img{width:100%;max-width:260px;height:auto}
+.codebox{font-size:24px;font-weight:800;letter-spacing:.06em;background:#fff7fa;border:2px dashed #c2437f;border-radius:14px;padding:14px;margin:12px 0}
 </style>
 </head>
 <body>
@@ -65,35 +71,13 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
   <img src="logo.png" alt="Baby Central">
   <h1>Send Gift Certificate</h1>
   <p class="open-sign"><span class="dot"></span>OPEN 24 HOURS</p>
-  <p class="sub">Add money to a customer's Baby Central account.<br>Send a gift certificate any time. No email needed.<br><strong>If you want to make payment with Zelle or Venmo, please call/text the store at <span style="white-space:nowrap">718-372-2229</span></strong></p>
+  <p class="sub">Add money to a customer's Baby Central account.<br>Send a gift certificate any time. No email needed.<br><strong>Pay by card, Venmo, or Zelle below.</strong></p>
 </header>
 <main>
   <div id="msg" class="err" role="alert"></div>
   <div id="done" class="ok"></div>
 
 
-  <section class="card" id="venmoZelle">
-    <button type="button" class="qrtoggle" id="venmoZelleToggle" aria-expanded="false" aria-controls="venmoZellePanel">
-      <span>Pay with Venmo or Zelle</span><span class="chev" aria-hidden="true">▾</span>
-    </button>
-    <div class="qrpanel hidden" id="venmoZellePanel">
-    <div class="qrgrid">
-      <div class="qrbox">
-        <p class="name">Venmo</p>
-        <img src="venmo-qr.png" alt="Venmo QR code for @babycentral">
-        <p class="handle">@babycentral<br><strong>Please add 3% fee</strong><br>Example: $100 gift = $103</p>
-        <a href="https://venmo.com/u/babycentral" target="_blank" rel="noopener">Open Venmo</a>
-      </div>
-      <div class="qrbox">
-        <p class="name">Zelle</p>
-        <img src="zelle-qr.png" alt="Zelle QR code for info@babycentralny.com">
-        <p class="handle">info@babycentralny.com<br><strong>No fee</strong></p>
-        <button type="button" id="copyZelle">Copy Zelle email</button>
-      </div>
-    </div>
-    <p class="manualnote">After you pay with Venmo or Zelle, please call/text the store at <span style="white-space:nowrap">718-372-2229</span> so staff can add the money to your friend's account.</p>
-    </div>
-  </section>
 
   <section class="card" id="step1">
     <p class="step">Step 1 — Find your friend — who the gift is going to</p>
@@ -149,12 +133,28 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     <input id="buyerPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="917-555-1234">
     <label for="buyerEmail">Your email for the receipt (optional)</label>
     <input id="buyerEmail" type="email" autocomplete="email">
+    <label>How do you want to pay?</label>
+    <div class="payopts" id="payOptions">
+      <button type="button" data-method="card" class="picked">Card, Apple Pay, or Google Pay<small>Secure payment on the next screen</small></button>
+      <button type="button" data-method="venmo">Venmo<small id="venmoHint">Add 3% fee</small></button>
+      <button type="button" data-method="zelle">Zelle<small>No fee</small></button>
+    </div>
     <label class="check"><input type="checkbox" id="confirm">
       <span id="confirmText">This is the right customer.</span></label>
     <button class="primary" id="payBtn">Pay securely</button>
-    <p class="hint">Card, Apple Pay, or Google Pay on the next screen. If you want to make payment with Zelle or Venmo, please call/text the store at <span style="white-space:nowrap">718-372-2229</span>
-    We never take card numbers by phone. This gift certificate has no expiration date
+    <p class="hint" id="payHint">We never take card numbers by phone. This gift certificate has no expiration date
     and is for use at Baby Central in store.</p>
+  </section>
+  <section class="card hidden manualpay" id="manualPay">
+    <p class="step" id="manualTitle">Pay with Venmo</p>
+    <p class="big" id="manualAmount"></p>
+    <img id="manualQr" src="venmo-qr.png" alt="Payment QR code">
+    <p class="handle" id="manualHandle"></p>
+    <p id="manualAction"></p>
+    <p>Write this gift code in the payment note:</p>
+    <div class="codebox" id="manualCode"></div>
+    <button class="primary" id="iPaidBtn">I Paid — Send to Store</button>
+    <p class="hint">The money is added after staff sees your payment. Please do not tap I Paid until you really paid.</p>
   </section>
 </main>
 <footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
@@ -164,7 +164,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 const CFG = window.GIFT_CONFIG || {};
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has("demo");
-let picked = null, amountCents = 10000;
+let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function showErr(t){ const m=$("msg"); m.textContent=t||""; m.style.display=t?"block":"none";
   if(t) m.scrollIntoView({behavior:"smooth",block:"center"}); }
@@ -181,6 +181,10 @@ function demoApi(action, body){
     {displayName:"Sarah C.",city:"Brooklyn",state:"NY",phoneLast4:"1234",hasCell:true,selectionToken:"demo-1"},
     {displayName:"Sarah C.",city:"Brooklyn",state:"NY",phoneLast4:"9876",hasCell:true,selectionToken:"demo-2"}]});
   if (action==="create-checkout") return Promise.resolve({ok:true,code:"GM-DEMO1",checkoutUrl:"#demo-paid"});
+  if (action==="create-manual") return Promise.resolve({ok:true,code:"GM-DEMO2",status:"pending_payment",
+    paymentMethod:body.paymentMethod,amount:money(body.amountCents),
+    paymentAmount:money(body.paymentMethod==="venmo"?Math.round(body.amountCents*1.03):body.amountCents)});
+  if (action==="manual-claim") return Promise.resolve({ok:true,code:body.code,status:"manual_pending"});
   if (action==="gift-status") return Promise.resolve({ok:true,code:body.code,status:"fulfilled",
     amount:"$100",fromName:"Aunt Sara",recipientFirstName:"Sarah",textSent:true});
   return Promise.resolve({ok:true});
@@ -227,16 +231,6 @@ function renderResults(list){
   });
 }
 
-$("venmoZelleToggle").onclick=()=>{
-  const panel=$("venmoZellePanel"), open=panel.classList.toggle("hidden")===false;
-  $("venmoZelleToggle").setAttribute("aria-expanded",String(open));
-  $("venmoZelleToggle").querySelector(".chev").textContent=open?"▴":"▾";
-};
-$("copyZelle").onclick=async()=>{
-  try{ await navigator.clipboard.writeText("info@babycentralny.com");
-    $("copyZelle").textContent="Copied!";
-  }catch(e){ $("copyZelle").textContent="info@babycentralny.com"; }
-};
 $("searchCellBtn").onclick=()=>{
   const cell=$("cell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
   if (cell.length!==10) return showErr("Please enter the customer's full 10-digit cell number.");
@@ -280,26 +274,81 @@ $("message").oninput=()=>{
   [...$("messageOptions").children].forEach(x=>
     x.classList.toggle("picked", !!x.dataset.message && x.dataset.message===$("message").value));
 };
-function updatePay(){ $("payBtn").textContent="Pay "+money(amountCents)+" securely"; }
+[...$("payOptions").children].forEach((b)=>{
+  b.onclick=()=>{ payMethod=b.dataset.method;
+    [...$("payOptions").children].forEach(x=>x.classList.toggle("picked",x===b));
+    updatePay(); };
+});
+function updatePay(){
+  const venmoCents=Math.round(amountCents*1.03);
+  $("venmoHint").textContent="Add 3% fee — "+money(amountCents)+" gift = "+money(venmoCents);
+  $("payBtn").textContent = payMethod==="venmo" ? "Continue with Venmo — "+money(venmoCents)
+    : payMethod==="zelle" ? "Continue with Zelle — "+money(amountCents)
+    : "Pay "+money(amountCents)+" securely";
+  $("payHint").textContent = payMethod==="card"
+    ? "We never take card numbers by phone. This gift certificate has no expiration date and is for use at Baby Central in store."
+    : "Next screen shows the QR code. Pay there, then tap I Paid — Send to Store. Staff adds the money after seeing your payment.";
+}
 updatePay();
 $("payBtn").onclick=async()=>{
   showErr("");
   if (!picked) return showErr("Please find and tap the customer first.");
-  const btn=$("payBtn"); btn.disabled=true; btn.textContent="Opening secure payment…";
-  try {
-    const d=await api("create-checkout",{
+  const btn=$("payBtn"); btn.disabled=true;
+  btn.textContent=payMethod==="card"?"Opening secure payment…":"One moment…";
+  const payload={
+
       selectionToken:picked.selectionToken, amountCents,
       fromName:$("fromName").value.trim(), message:$("message").value.trim(),
       buyerName:$("buyerName").value.trim(), buyerPhone:$("buyerPhone").value.trim(),
       buyerEmail:$("buyerEmail").value.trim(),
       recipientCell:$("recipientCell").value.trim(),
       confirmRecipient:$("confirm").checked
-    });
+    };
+  try {
+    if (payMethod!=="card") {
+      const d=await api("create-manual",{...payload,paymentMethod:payMethod});
+      showManualPay(d); return;
+    }
+    const d=await api("create-checkout",payload);
     if (DEMO) { showDone({code:d.code,amount:money(amountCents),
       fromName:$("fromName").value.trim()||"you",
       recipientFirstName:picked.displayName.split(" ")[0],textSent:true,status:"fulfilled"}); return; }
     location.href=d.checkoutUrl;
   } catch(e){ showErr(e.message); btn.disabled=false; updatePay(); }
+};
+function showManualPay(d){
+  manualOrder=d;
+  $("manualTitle").textContent="Pay with "+(d.paymentMethod==="venmo"?"Venmo":"Zelle");
+  $("manualAmount").textContent="Send "+d.paymentAmount;
+  $("manualQr").src=d.paymentMethod==="venmo"?"venmo-qr.png":"zelle-qr.png";
+  $("manualQr").alt=(d.paymentMethod==="venmo"?"Venmo":"Zelle")+" QR code";
+  $("manualHandle").innerHTML=d.paymentMethod==="venmo"
+    ? "@babycentral<br><strong>Includes 3% fee. Gift amount: "+d.amount+"</strong>"
+    : "info@babycentralny.com<br><strong>No fee</strong>";
+  $("manualAction").innerHTML=d.paymentMethod==="venmo"
+    ? '<a href="https://venmo.com/u/babycentral" target="_blank" rel="noopener">Open Venmo</a>'
+    : '<button type="button" class="secondary" id="copyZelle2">Copy Zelle email</button>';
+  const copy=$("copyZelle2");
+  if(copy) copy.onclick=async()=>{ try{await navigator.clipboard.writeText("info@babycentralny.com");copy.textContent="Copied!";}catch(e){copy.textContent="info@babycentralny.com";} };
+  $("manualCode").textContent=d.code;
+  ["step1","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
+  $("manualPay").classList.remove("hidden");
+  $("manualPay").scrollIntoView({behavior:"smooth"});
+}
+$("iPaidBtn").onclick=async()=>{
+  if(!manualOrder) return;
+  const btn=$("iPaidBtn"); btn.disabled=true; btn.textContent="Sending to store…";
+  try{
+    await api("manual-claim",{code:manualOrder.code,buyerPhone:$("buyerPhone").value.trim()});
+    $("manualPay").classList.add("hidden");
+    const el=$("done"); el.style.display="block"; el.innerHTML="";
+    const h=document.createElement("div"); h.className="big"; h.textContent="Thank you!";
+    const p=document.createElement("p");
+    p.textContent="We sent gift "+manualOrder.code+" to the store. Staff will check your "+
+      (manualOrder.paymentMethod==="venmo"?"Venmo":"Zelle")+
+      " payment, then add "+manualOrder.amount+" to your friend's Baby Central account and text them.";
+    el.append(h,p); el.scrollIntoView({behavior:"smooth"});
+  }catch(e){ showErr(e.message); btn.disabled=false; btn.textContent="I Paid — Send to Store"; }
 };
 function showDone(d){
   const el=$("done"); el.style.display="block";
@@ -312,7 +361,7 @@ function showDone(d){
     : "Your payment went through. We are adding "+d.amount+" to "+
       d.recipientFirstName+"'s account now — gift "+d.code+".";
   el.append(h,p);
-  ["step1","step2","step3"].forEach(id=>$(id).classList.add("hidden"));
+  ["step1","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
   el.scrollIntoView({behavior:"smooth"});
 }
 // Return from Stripe: ?paid=GM-XXXXXX — poll until fulfilled.

@@ -46,6 +46,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
         <option value="fulfilled">Done</option>
         <option value="needs_staff">Needs staff</option>
         <option value="paid">Paid, adding</option>
+        <option value="manual_pending">PENDING — check Venmo/Zelle</option>
         <option value="pending_payment">Not paid yet</option>
         <option value="refund_flagged">Refund / dispute</option>
       </select></div>
@@ -80,6 +81,10 @@ function demoApi(action){
      amount:"$100",archived:false,noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
      createdAt:new Date().toISOString(),
      textPreview:"Hi Sarah, good news from Baby Central! Aunt Sara added $100 to your Baby Central account. Message: \"Mazel tov!\" Use it in store anytime — just give your name at the counter. Questions? Call 718-372-2229."},
+    {id:"3",code:"GM-VEN123",status:"manual_pending",paymentMethod:"venmo",paymentAmount:"$103",fee:"$3",
+     recipientName:"Sarah Cohen",recipientPhone:"9175551234",buyerName:"Sara Levi",buyerPhone:"7185559876",
+     fromName:"Aunt Sara",message:"Mabrook on your baby",amount:"$100",archived:false,
+     noteStatus:"pending",textStatus:"pending",error:"",createdAt:new Date().toISOString(),textPreview:""},
     {id:"2",code:"GM-XYZ789",status:"needs_staff",recipientName:"Rachel Gold",recipientPhone:"9175555555",
      buyerName:"Dovid Gold",buyerPhone:"7185551111",fromName:"Dovid",message:"",
      amount:"$250",archived:false,noteStatus:"pending",textStatus:"pending",
@@ -107,6 +112,7 @@ $("searchBtn").onclick=search;
 $("showArchived").onchange=search;
 function badge(status){
   const map={fulfilled:["Done","good"],needs_staff:["Needs staff","bad"],
+    manual_pending:["PENDING — CHECK PAYMENT","wait"],
     refund_flagged:["Refund / dispute","bad"],paid:["Paid, adding","wait"],
     pending_payment:["Not paid yet","wait"],expired:["Expired",""],cancelled:["Cancelled",""]};
   const [t,c]=map[status]||[status,""];
@@ -120,6 +126,8 @@ function render(orders){
     const when=o.createdAt?new Date(o.createdAt).toLocaleString():"";
     card.innerHTML="<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+(o.archived?' <span class="badge">Archived</span>':"")+"</div>"+
       "<small>"+o.code+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
+      "<br>Paid by: "+(o.paymentMethod==="venmo"?"Venmo — check "+o.paymentAmount+" (incl. "+o.fee+" fee)"
+        :o.paymentMethod==="zelle"?"Zelle — check "+o.paymentAmount:"Card / Stripe")+
       "<br>Recipient cell "+o.recipientPhone+" · note: "+o.noteStatus+" · text: "+o.textStatus+
       (o.message?"<br>Message: ":"")+"</small>"+
       (o.error?'<p style="color:#8a1f1f"></p>':"");
@@ -138,6 +146,13 @@ function render(orders){
       mk("Resend text","alt",()=>act("staff-resend-text",o.id));
       if(o.textStatus!=="sent"&&o.textStatus!=="manual_sent")
         mk("Mark text sent","",()=>act("staff-mark-text-sent",o.id));
+    }
+    if(o.status==="manual_pending"&&!o.archived){
+      mk("✓ Payment Seen — Add Money","",()=>{
+        if(confirm("Did you SEE the "+o.paymentAmount+" "+o.paymentMethod+" payment for "+o.code+"? Tap OK only if yes. Money will be added now."))
+          act("staff-confirm-manual",o.id);
+      });
+      mk("Not Seen Yet","alt",()=>act("staff-manual-not-seen",o.id));
     }
     if(["paid","needs_staff"].includes(o.status)&&!o.archived)
       mk("Retry adding money","warn",()=>act("staff-retry",o.id));
