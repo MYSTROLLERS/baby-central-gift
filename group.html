@@ -37,6 +37,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .presets{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.presets button{width:auto;padding:10px 14px;background:#fff;border:2px solid #e3e3e3;color:#222;font-size:15px}
 .presets button.picked{border-color:#c2437f;background:#fdeef4}
 .qrbox{text-align:center;margin:14px 0}.qrbox img{max-width:260px;width:80%}
+.linkbtn{background:none;color:#14507a;text-decoration:underline;font-size:15px;padding:10px}
 </style></head><body>
 <div class="stripes"></div>
 <header><img src="logo.png" alt="Baby Central"><h1>Group Gifting</h1>
@@ -46,12 +47,18 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 
 <section class="card hidden" id="viewStart">
 <p class="step">Start a group gift</p>
+<div id="cellSearch">
 <label for="friendCell">Who is it for? Find your friend by cell number</label>
 <input id="friendCell" type="tel" inputmode="tel" enterkeyhint="search" placeholder="917-555-1234">
 <p style="margin:12px 0 0"><button class="secondary" id="searchCellBtn">Search by cell number</button></p>
-<label for="friendName">Or search by first and last name</label>
+<button class="linkbtn" id="showName" type="button">Don't know the cell? Search by name instead</button>
+</div>
+<div id="nameSearch" class="hidden">
+<label for="friendName">Customer's first and last name</label>
 <input id="friendName" enterkeyhint="search" placeholder="Sarah Cohen">
 <p style="margin:12px 0 0"><button class="secondary" id="searchNameBtn">Search by name</button></p>
+<button class="linkbtn" id="showCell" type="button">Search by cell number instead</button>
+</div>
 <div id="friendResult"></div>
 <div id="notFound" class="hidden">
 <p class="hint" style="font-weight:700;color:#8a1f1f">Customer not found. Please call or text Baby Central at 718-372-2229 and we will add them to our system.</p>
@@ -222,6 +229,8 @@ $("searchNameBtn").onclick=()=>{
   search({name:$("friendName").value.trim()},"friendName");};
 $("friendCell").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchCellBtn").click();});
 $("friendName").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchNameBtn").click();});
+$("showName").onclick=()=>{$("cellSearch").classList.add("hidden");$("nameSearch").classList.remove("hidden");$("friendName").focus();};
+$("showCell").onclick=()=>{$("nameSearch").classList.add("hidden");$("cellSearch").classList.remove("hidden");$("friendCell").focus();};
 $("nfTextBtn").onclick=()=>{
   const name=$("nfName").value.trim(),cell=$("nfCell").value.replace(/\D/g,"");
   if(name.split(/\s+/).length<2)return err("Please enter your friend's first and last name.","nfName");
