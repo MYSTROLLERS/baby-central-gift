@@ -496,6 +496,51 @@ $("payBtn").onclick=async()=>{
     :/search.*customer|tap the customer/i.test(e.message)?"results":null;
     showErr(e.message,f); btn.disabled=false; updatePay(); }
 };
+// "Send another gift" on the thank-you screen (Mike, Dec 20 2026):
+// back to Step 1 fresh — clear friend, amount, buyer, message, payment.
+function sendAnotherGift(){
+  picked=null; giftMode=null; manualOrder=null; payMethod="card";
+  amountCents=10000;
+  ["cell","custName","recipientCell","custom","fromName","message",
+   "buyerName","buyerPhone","buyerEmail"].forEach(id=>{ $(id).value=""; });
+  $("confirm").checked=false;
+  $("results").innerHTML="";
+  $("recipientCellWrap").classList.add("hidden");
+  $("cellSearch").classList.remove("hidden");
+  $("nameSearch").classList.add("hidden");
+  $("singleChoice").classList.remove("picked","hidden");
+  $("groupChoice").classList.remove("picked");
+  $("groupChoice").href="group.html";
+  $("choiceFor").textContent="";
+  $("confirmText").textContent="This is the right customer.";
+  [...$("amounts").children].forEach(b=>
+    b.classList.toggle("picked", b.textContent==="$100"));
+  $("customBox").classList.remove("picked");
+  [...$("messageOptions").children].forEach(b=>b.classList.remove("picked"));
+  [...$("payOptions").children].forEach(b=>
+    b.classList.toggle("picked", b.dataset.method==="card"));
+  const ip=$("iPaidBtn"); ip.disabled=false; ip.textContent="I Paid — Send to Store";
+  const pb=$("payBtn"); pb.disabled=false;
+  clearFieldErrors(); showErr("");
+  const done=$("done"); done.innerHTML=""; done.style.display="none";
+  $("manualPay").classList.add("hidden");
+  $("choiceStep").classList.add("hidden");
+  $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
+  $("step1").classList.remove("hidden");
+  // Drop ?paid= so a refresh does not re-poll the finished gift.
+  try{ history.replaceState({giftScreen:"form",guard:true},"",
+    location.pathname+(DEMO?"?demo":"")); }catch(e){}
+  updatePay();
+  window.scrollTo({top:0,behavior:"smooth"});
+  $("cell").focus({preventScroll:true});
+}
+function appendAnotherGiftButton(el){
+  const b=document.createElement("button"); b.type="button";
+  b.className="primary"; b.id="anotherGiftBtn";
+  b.style.marginTop="14px"; b.textContent="Send another gift";
+  b.onclick=sendAnotherGift;
+  el.appendChild(b);
+}
 function showManualPay(d){
   manualOrder=d;
   $("manualTitle").textContent="Pay with "+(d.paymentMethod==="venmo"?"Venmo":"Zelle");
@@ -542,7 +587,8 @@ $("iPaidBtn").onclick=async()=>{
     p.textContent="We sent gift "+manualOrder.code+" to the store. Staff will check your "+
       (manualOrder.paymentMethod==="venmo"?"Venmo":"Zelle")+
       " payment, then add "+manualOrder.amount+" to your friend's Baby Central account and text them.";
-    el.append(h,p); el.scrollIntoView({behavior:"smooth"});
+    el.append(h,p); appendAnotherGiftButton(el);
+    el.scrollIntoView({behavior:"smooth"});
   }catch(e){ showErr(e.message); btn.disabled=false; btn.textContent="I Paid — Send to Store"; }
 };
 function showDone(d){
@@ -557,7 +603,7 @@ function showDone(d){
       "'s Baby Central account."+(d.textSent?" We texted them.":"")
     : "Your payment went through. We are adding "+d.amount+" to "+
       d.recipientFirstName+"'s account now — gift "+d.code+".";
-  el.append(h,p);
+  el.append(h,p); appendAnotherGiftButton(el);
   ["step1","choiceStep","step2","step3","manualPay"].forEach(id=>$(id).classList.add("hidden"));
   el.scrollIntoView({behavior:"smooth"});
 }

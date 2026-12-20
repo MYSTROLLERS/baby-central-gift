@@ -106,11 +106,13 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <div class="sharebox" id="shareBox"></div>
 <button class="primary" id="copyLinkBtn">Copy Share Link</button>
 <p style="margin:12px 0 0"><button class="pink" id="goChipBtn">Chip In</button></p>
+<p style="margin:12px 0 0" class="hidden" id="paidAnotherWrap"><button class="green" id="paidAnotherGiftBtn" type="button">Send another gift</button></p>
 <div id="archivedNote" class="hidden" style="background:#fdecec;border:1px solid #f3b8b8;border-radius:14px;padding:16px;margin:16px 0;text-align:center;font-weight:700">This group gift is closed and cannot take chip-ins.<br>Please call Baby Central at 718-372-2229.</div>
 <div id="anotherGroup" class="hidden" style="background:#eefaf2;border:1px solid #a8dfc5;border-radius:14px;padding:16px;margin:16px 0;text-align:center">
 <h3 style="margin:0 0 6px">🎉 Goal reached!</h3>
 <p style="margin:0 0 14px;font-weight:700">Do you want to create another group gift?</p>
 <button class="primary" id="createAnotherBtn" type="button">Create Another Group Gift</button>
+<p style="margin:12px 0 0"><button class="green" id="goalAnotherGiftBtn" type="button">Send another gift</button></p>
 <button class="linkbtn" id="anotherNoBtn" type="button">Not now</button>
 </div>
 <p class="hint center">Upon verification, your friend gets one text with the gift amount, everyone's names &amp; messages.</p>
@@ -157,6 +159,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <h2 class="center" id="doneTitle">🎉 Thank you!</h2>
 <p class="center" id="doneText"></p>
 <p><button class="primary" id="doneGroupBtn">See Group Gift</button></p>
+<p><button class="green" id="doneAnotherGiftBtn" type="button">Send another gift</button></p>
 </section>
 </main>
 <footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
@@ -334,6 +337,9 @@ $("createAnotherBtn").onclick=()=>{
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
+// "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
+["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
+  $(id).onclick=()=>{ location.href="index.html"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
@@ -411,7 +417,7 @@ async function loadCarriedFriend(){
 }
 loadCarriedFriend().then(carried=>{
   if(carried)return;
-  if(params.get("paid")){ok("Thank you! Your chip in was received.");loadGroup();}
+  if(params.get("paid")){ok("Thank you! Your chip in was received.");$("paidAnotherWrap").classList.remove("hidden");loadGroup();}
   else if(params.get("cancelled")){err("Payment cancelled. No money was taken.");loadGroup();}
   else if(groupCode)loadGroup();
   else show("Start");
