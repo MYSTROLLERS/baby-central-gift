@@ -277,8 +277,31 @@ function render(orders){
       });
       mk("Not Seen Yet","alt",()=>act("staff-manual-not-seen",o.id));
     }
-    if(["paid","needs_staff"].includes(o.status)&&!o.archived)
-      mk("Retry adding money","warn",()=>act("staff-retry",o.id));
+    if(["paid","needs_staff"].includes(o.status)&&!o.archived){
+      // Mike Dec 20 2026: tapping Retry adding money, "Nothing
+      // happens." The handler fired, but act() showed the result in
+      // the message box at the very top of the page (off-screen
+      // from this card) with no busy state, so a slow/failed retry
+      // looked dead. Same fix as Close Now: two-tap in-page
+      // confirm, visible progress on the button, result scrolled
+      // into view.
+      const retryLabel="Retry adding money";
+      const rb=mk(retryLabel,"warn",async()=>{
+        if(rb.disabled)return;
+        if(!rb.dataset.armed){
+          rb.dataset.armed="1";
+          rb.textContent="Tap again to add "+o.amount+" to "+o.recipientName+"'s account";
+          show("ok","");show("msg","");
+          clearTimeout(rb._armTimer);
+          rb._armTimer=setTimeout(()=>{delete rb.dataset.armed;rb.textContent=retryLabel;},15000);
+          return;
+        }
+        clearTimeout(rb._armTimer);delete rb.dataset.armed;
+        rb.disabled=true;rb.textContent="Adding money… please wait";
+        const ok=await act("staff-retry",o.id);
+        if(!ok){rb.disabled=false;rb.textContent=retryLabel;}
+      });
+    }
     if(o.archived) mk("Unarchive","alt",()=>act("staff-unarchive",o.id));
     else mk("Archive","grey",()=>{
       if(confirm("Archive this gift? It will be hidden unless Show archived is on. Money and notes do not change."))
@@ -417,8 +440,12 @@ async function groupAct(action,body){
 }
 async function act(action,orderId,extra){
   show("msg","");show("ok","");
-  try{const d=await api(action,{orderId,...(extra||{})});show("ok",d.message||"Done.");search();}
-  catch(e){show("msg",e.message);}
+  try{const d=await api(action,{orderId,...(extra||{})});show("ok",d.message||"Done.");
+    $("ok").scrollIntoView({behavior:"smooth",block:"center"});
+    search();return true;}
+  catch(e){show("msg",e.message);
+    $("msg").scrollIntoView({behavior:"smooth",block:"center"});
+    return false;}
 }
 </script>
 </body>
