@@ -945,7 +945,9 @@ async function paymentTypes(method = "stripe") {
   cachedPaymentTypes.set(method, out);
   return out;
 }
-async function ensureCreditAccount(customerId: string): Promise<{ id: string; balance: number }> {
+async function ensureCreditAccount(customerId: string,
+  hint: { phone?: string; name?: string } = {},
+): Promise<{ id: string; balance: number; customerId: string }> {
   const cust = await ls(`Customer/${customerId}.json?load_relations=["CreditAccount"]`, {}, "customer-read");
   const c = cust.Customer;
   if (!c || !notArchived(c)) throw new LsError("customer-read", 404, "customer not found/archived");
@@ -957,25 +959,78 @@ async function ensureCreditAccount(customerId: string): Promise<{ id: string; ba
       notArchived(a) && !isTrue(a.giftCard) && String(a.customerID) === customerId);
     if (found) id = String(found.creditAccountID);
   }
+  // Mike, Dec 20 2026: recipient has TWO Lightspeed customer
+  // records; the gift picked the one without a credit account,
+  // the other record has it. Before creating anything, look for
+  // another record with the SAME exact cell AND exact name that
+  // already has a non-gift-card credit account, and deposit
+  // there — no new account, balance stays in one place. More
+  // than one such account = ambiguous, needs staff, no deposit.
+  let effectiveCustomerId = customerId;
   if (!id || id === "0") {
-    // Dec 20 2026 real $50 gift GM-PBBH failed twice here.
-    // 1) {name,customerID} -> 400 "Code is mandatory."
-    // 2) + giftCard:false (JSON boolean) -> still code-mandatory,
-    //    fallback code created a GIFT CARD, guard rejected it:
-    //    "created account came back as a gift card".
-    // Root cause: Lightspeed V3 is stringly-typed — every field in
-    // docs responses is a string ("giftCard":"false", "archived":
-    // "false", ids as strings), and changelog 2016.12 says giftCard
-    // status CAN be set on new CreditAccounts. A JSON boolean false
-    // is empty/falsy server-side and gets ignored, so the create
-    // defaults to gift card. Send the STRING "false".
-    // Orphans: attempt 2 may have left an unlinked $0 gift-card
-    // account named "Customer Credit Account" with our deterministic
-    // code for this customer. Find it (giftCard=true list), try to
-    // convert it via PUT giftCard:"false"; if it stays a gift card,
-    // archive it so retries never pile up duplicates. Only accounts
-    // matching our name+code suffix+$0 balance are touched — a real
-    // customer gift card is never archived.
+    const cell = digits(hint.phone ?? "");
+    const wantName = clean(hint.name ?? fullName(c), 120).toLowerCase().replace(/\s+/g, " ");
+    if (cell.length === 10 && wantName) {
+      const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
+      const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
+        .map((f) => `${base}${f}=${likePattern(`%${cell.slice(-4)}%`)}`);
+      const fetched = await fetchCustomerPages(urls, 5, () => false).catch(() => null);
+      const others = (fetched?.customers ?? []).filter((o: any) =>
+        String(o.customerID) !== customerId && notArchived(o) &&
+        fullName(o).toLowerCase().replace(/\s+/g, " ") === wantName &&
+        customerPhones(o).some((ph: any) => phoneDigits(ph.number) === cell));
+      const withAccount: { customerId: string; accountId: string }[] = [];
+      for (const o of others) {
+        const oid = String(o.customerID);
+        let aid = clean(o.creditAccountID, 20);
+        if (!aid || aid === "0") {
+          const list = await ls(
+            `CreditAccount.json?customerID=${encodeURIComponent(oid)}&limit=10`,
+            {}, "credit-account-list").catch(() => null);
+          const found = asArray(list?.CreditAccount).find((a: any) =>
+            notArchived(a) && !isTrue(a.giftCard) && String(a.customerID) === oid);
+          if (found) aid = String(found.creditAccountID);
+        }
+        if (aid && aid !== "0") {
+          const acct = await ls(`CreditAccount/${aid}.json`, {},
+            "credit-account-read").catch(() => null);
+          if (acct?.CreditAccount && notArchived(acct.CreditAccount) &&
+              !isTrue(acct.CreditAccount.giftCard))
+            withAccount.push({ customerId: oid, accountId: aid });
+        }
+      }
+      const distinct = [...new Map(withAccount.map((x) => [x.accountId, x])).values()];
+      if (distinct.length > 1)
+        throw new LsError("credit-account-duplicate", 0,
+          "customer has two records with credit accounts — merge them in Lightspeed, then Retry");
+      if (distinct.length === 1) {
+        id = distinct[0].accountId;
+        effectiveCustomerId = distinct[0].customerId;
+        console.error("gift-money duplicate customer record: depositing to existing credit account on the other record");
+      }
+    }
+  }
+  if (!id || id === "0") {
+    // Dec 20 2026 real $50 gift GM-PBBH failed THREE times here:
+    // POST CreditAccount {name,customerID} -> 400 "Code is
+    // mandatory"; + giftCard:false boolean -> same; + giftCard:
+    // "false" string -> same, fallback code created a GIFT CARD.
+    // Root cause (official tutorial developers.lightspeedhq.com/
+    // retail/tutorials/creditacounts/): POST CreditAccount is the
+    // GIFT CARD create (its only attributes are name/code/
+    // customerID; sample with code returns giftCard:"true").
+    // A CUSTOMER credit account is created by PUTting the Customer
+    // with a nested CreditAccount {name, creditLimit} — "By
+    // default, customers have no credit account. To create one,
+    // the credit limit must be specified (use 0 for unlimited)."
+    // creditLimit 0 matches every existing deposit account sample
+    // in the docs (creditLimit:"0", code:"", giftCard:"false").
+    // Orphans: the failed attempts may have left an unlinked $0
+    // gift-card account named "Customer Credit Account" with our
+    // deterministic code for this customer. Archive it (convert
+    // PUTs proved giftCard is not editable) so retries never pile
+    // up duplicates. Only accounts matching our name+code suffix+
+    // $0 balance are touched — a real gift card is never archived.
     const orphanList = await ls(
       `CreditAccount.json?giftCard=true&customerID=${encodeURIComponent(customerId)}&limit=10`,
       {}, "credit-account-orphan-list").catch(() => null);
@@ -986,62 +1041,48 @@ async function ensureCreditAccount(customerId: string): Promise<{ id: string; ba
       (Number(a.balance) || 0) === 0 &&
       String(a.code ?? "").endsWith(customerId.slice(-4)));
     if (orphan) {
-      const oid = String(orphan.creditAccountID);
-      const converted = await ls(`CreditAccount/${oid}.json`, {
-        method: "PUT",
-        body: JSON.stringify({ giftCard: "false", code: "" }),
-      }, "credit-account-convert").catch(() => null);
-      if (converted?.CreditAccount && !isTrue(converted.CreditAccount.giftCard)) {
-        id = oid;
-      } else {
-        await ls(`CreditAccount/${oid}.json`, { method: "DELETE" },
-          "credit-account-archive-orphan").catch((e) =>
-          console.error("gift-money orphan archive failed",
-            e instanceof LsError ? e.lsMessage : ""));
-      }
+      await ls(`CreditAccount/${String(orphan.creditAccountID)}.json`,
+        { method: "DELETE" }, "credit-account-archive-orphan").catch((e) =>
+        console.error("gift-money orphan archive failed",
+          e instanceof LsError ? e.lsMessage : ""));
     }
   }
   if (!id || id === "0") {
-    const createCredit = (extra: Record<string, unknown>) => ls("CreditAccount.json", {
-      method: "POST",
-      body: JSON.stringify({
-        name: "Customer Credit Account", customerID: customerId,
-        giftCard: "false", ...extra,
-      }),
+    // Official tutorial create: PUT the Customer with a nested
+    // CreditAccount. Name = customer's full name (tutorial: "The
+    // name is usually the full name of the customer"), creditLimit
+    // must be specified. No code, no giftCard field anywhere.
+    const put = await ls(`Customer/${customerId}.json`, {
+      method: "PUT",
+      body: JSON.stringify({ CreditAccount: {
+        name: fullName(c) || "Customer Credit Account", creditLimit: 0,
+      } }),
     }, "credit-account-create");
-    let created;
-    try {
-      created = await createCredit({});
-    } catch (e) {
-      if (!(e instanceof LsError) || !/code is mandatory/i.test(e.lsMessage)) throw e;
-      created = await createCredit({ code: `BABYCENTRAL-${customerId}` });
-    }
-    if (isTrue(created.CreditAccount?.giftCard)) {
-      // Last resort: convert the just-created account, else archive
-      // it (no orphan left behind) and fail honestly.
-      const cid = String(created.CreditAccount.creditAccountID);
-      const converted = await ls(`CreditAccount/${cid}.json`, {
-        method: "PUT",
-        body: JSON.stringify({ giftCard: "false", code: "" }),
-      }, "credit-account-convert").catch(() => null);
-      if (!converted?.CreditAccount || isTrue(converted.CreditAccount.giftCard)) {
-        await ls(`CreditAccount/${cid}.json`, { method: "DELETE" },
-          "credit-account-archive-orphan").catch(() => null);
-        throw new LsError("credit-account-create", 0,
-          "created account came back as a gift card — not linking it");
+    id = clean(put?.Customer?.creditAccountID, 20);
+    if (!id || id === "0") {
+      // PUT response may not echo the link; re-read the customer,
+      // then fall back to the non-gift-card list for this customer.
+      const again = await ls(
+        `Customer/${customerId}.json?load_relations=["CreditAccount"]`,
+        {}, "customer-read").catch(() => null);
+      id = clean(again?.Customer?.creditAccountID, 20);
+      if (!id || id === "0") {
+        const list = await ls(
+          `CreditAccount.json?customerID=${encodeURIComponent(customerId)}&limit=10`,
+          {}, "credit-account-list").catch(() => null);
+        const found = asArray(list?.CreditAccount).find((a: any) =>
+          notArchived(a) && !isTrue(a.giftCard) && String(a.customerID) === customerId);
+        if (found) id = String(found.creditAccountID);
       }
     }
-    id = String(created.CreditAccount.creditAccountID);
-    // Link it on the customer if Lightspeed did not.
-    await ls(`Customer/${customerId}.json`, {
-      method: "PUT", body: JSON.stringify({ creditAccountID: id }),
-    }, "customer-link-credit").catch((e) =>
-      console.error("gift-money customer-link-credit failed", e instanceof LsError ? e.lsMessage : ""));
+    if (!id || id === "0")
+      throw new LsError("credit-account-create", 0,
+        "Lightspeed did not create a customer credit account — add a deposit to this customer once in Lightspeed, then Retry");
   }
   const acct = await ls(`CreditAccount/${id}.json`, {}, "credit-account-read");
   const a = acct.CreditAccount;
   if (!a || isTrue(a.giftCard)) throw new LsError("credit-account-read", 0, "not a customer credit account");
-  return { id, balance: Number(a.balance) || 0 };
+  return { id, balance: Number(a.balance) || 0, customerId: effectiveCustomerId };
 }
 // Mike, Dec 20 2026: the Lightspeed customer note for a GROUP gift
 // must say how much EACH person gave, e.g. "Group gift from Mike
@@ -1499,7 +1540,8 @@ async function fulfilOrder(orderId: string): Promise<void> {
   const order = claimed;
   const amount = order.amount_cents / 100;
   try {
-    const credit = await ensureCreditAccount(order.recipient_customer_id);
+    const credit = await ensureCreditAccount(order.recipient_customer_id,
+      { phone: order.recipient_phone, name: order.recipient_name });
     const types = await paymentTypes(order.payment_method ?? "stripe");
     let saleId = clean(order.ls_sale_id, 20);
     let balanceBefore = order.ls_balance_before != null ? Number(order.ls_balance_before) : credit.balance;
@@ -1556,7 +1598,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
       const sale = await ls("Sale.json", {
         method: "POST",
         body: JSON.stringify({
-          customerID: order.recipient_customer_id, shopID: await shopId(),
+          customerID: credit.customerId, shopID: await shopId(),
           employeeID: await employeeId(), registerID: await registerId(),
           SalePayments: { SalePayment: [{
             amount: -amount, paymentTypeID: types.credit,
@@ -1597,7 +1639,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
     if (moved !== order.amount_cents)
       throw new LsError("balance-verify", 0,
         `balance moved ${moved} cents, expected ${order.amount_cents} (before ${balanceBefore}, after ${balanceAfter})`);
-    const noteOk = await appendCustomerNote(order);
+    const noteOk = await appendCustomerNote({ ...order, recipient_customer_id: credit.customerId });
     const text = await sendRecipientText(order);
     await db.from("gift_money_orders").update({
       status: "fulfilled", ls_credit_account_id: credit.id, ls_sale_id: saleId,
