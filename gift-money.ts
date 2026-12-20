@@ -2272,6 +2272,115 @@ async function dailySummary(req: Request, b: any) {
   return json(req, { ok: true, sent: true, summary });
 }
 
+// ---------- sample emails to orders1 (Mike Dec 20 2026) ----------
+// One SAMPLE copy of every gift email type, fake data only, sent only
+// to the staff notify list (orders1). Gated by the same cron secret.
+// Proposed (not yet live) types are labeled PROPOSED in subject/body.
+async function sampleEmails(req: Request) {
+  const given = req.headers.get("x-gift-cron-secret") ?? "";
+  if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
+    return fail(req, GENERIC, 403);
+  if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return fail(req, GENERIC, 500);
+  const table = (rows: [string, string][]) => `<table>` +
+    rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") + `</table>`;
+  const staffRows = (headline: string, method: string, pay: string): [string, string][] => [
+    ["Gift", "GM-SAMPLE"], ["Amount", "$100"], ["Paid by", method],
+    ["Payment to check", pay], ["From (giver)", "Sample Giver"],
+    ["Buyer", "Sample Buyer 718-555-0100"], ["Recipient", "Sample Recipient"],
+    ["Recipient cell", "718-555-0101"], ["Message", "Mazal Tov on your baby"],
+    ["Status", headline], ["Customer note", "done"], ["Recipient text", "manual_pending"],
+    ["Lightspeed sale", "123456"],
+  ];
+  const groupBody = (headline: string) =>
+    `<h2>${escHtml(headline)}</h2><p><b>Sample group gift</b> · goal $500 · collected $350 · ` +
+    `organizer Sample Organizer 718-555-0102<br>Recipient Sample Recipient 718-555-0101</p>` +
+    `<p>Sample One $100 Card paid<br>Sample Two $150 Venmo paid<br>Sample Three $100 Zelle manual_pending</p>` +
+    `<p>Staff page: https://gift.mystrollers.com/staff.html</p>`;
+  const receipt = (method: string, fee: string, total: string, code: string, status: string) => ({
+    subject: `Baby Central gift certificate receipt — $100 (${code})`,
+    html: `<h2>Thank you, Sample!</h2><p>Your Baby Central gift certificate payment is confirmed.</p>` +
+      `<p>${escHtml(status)}</p>` + table([
+        ["Gift amount", "$100"], ...(fee ? [["Venmo fees", fee] as [string, string]] : []),
+        ["Total paid", total], ["Paid by", method], ["For", "Sample R."],
+        ["From", "Sample Giver"], ["Message", "Mazal Tov on your baby"],
+        ["Gift code", code], ["Payment confirmed", "December 20, 2026, 1:00 AM EST"],
+      ]) + `<p>Questions? Call Baby Central at 718-372-2229.<br>Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223</p>`,
+  });
+  const added = "The $100 gift certificate has been added to Sample R.'s Baby Central account.";
+  const samples: { subject: string; html: string }[] = [
+    ...[
+      ["PENDING — CHECK VENMO before adding money", "Venmo", "$102 (includes $2 fee)"],
+      ["PENDING — CHECK ZELLE before adding money", "Zelle", "$100"],
+      ["Gift certificate added", "Card", "$100"],
+      ["Gift certificate NEEDS STAFF", "Zelle", "$100"],
+      ["Gift certificate refund/dispute — check before removing", "Card", "$100"],
+    ].map(([h, m, p]) => ({
+      subject: `Gift certificate $100 from Sample Giver to Sample Recipient — ${h}`,
+      html: `<h2>${escHtml(h)}</h2>` + table(staffRows(h, m, p)) +
+        `<p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
+    })),
+    receipt("Card", "", "$100", "GM-SAMPLE", added),
+    receipt("Venmo", "$2", "$102", "GM-SAMPLE", added),
+    receipt("Zelle", "", "$100", "GM-SAMPLE", added),
+    receipt("Venmo", "$2", "$102", "GC-SAMPLE",
+      "Your $100 chip-in is counted toward the group gift for Sample R."),
+    ...[
+      "Group gift started (hidden link)",
+      "PENDING — CHECK VENMO chip-in GC-SAMPLE before counting it",
+      "Group gift complete — money added, text queued",
+      "Group gift ended — nothing collected, no deposit",
+      "Group gift NEEDS STAFF — final order failed",
+      "Group gift NEEDS STAFF — deposit did not finish",
+      "Group chip refund/dispute — check before removing",
+    ].map((h) => ({
+      subject: `Group gift GG-SAMPLE for Sample Recipient — ${h}`, html: groupBody(h),
+    })),
+    {
+      subject: "Gift certificates collected today: $350 — Sunday, December 20, 2026",
+      html: `<h2>Gift certificates collected today: $350</h2><p>Sunday, December 20, 2026 — total as of 6:30 PM.</p>` +
+        table([["Total collected today", "$350"], ["Gift certificate amount", "$348"],
+          ["Venmo fees collected", "$2"], ["Gifts collected", "4"], ["Single gifts", "2 — $198"],
+          ["Group chip-ins", "2 — $150"], ["Card", "2 — $200 collected"],
+          ["Venmo", "1 — $102 collected"], ["Zelle", "1 — $48 collected"],
+          ["Venmo/Zelle waiting to be checked (not counted)", "1 — $50"]]) +
+        `<p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
+    },
+    // Proposed, not live yet — samples so Mike can approve wording.
+    ...[
+      ["PROPOSED organizer: group created", "Your group gift for Sample R. is ready. Share this link: https://gift.mystrollers.com/group.html?g=GG-SAMPLE"],
+      ["PROPOSED organizer: someone chipped in", "Sample One chipped in $100. Collected so far: $350 of $500."],
+      ["PROPOSED organizer: group finished", "Your group gift finished. $350 was added to Sample R.'s Baby Central account."],
+      ["PROPOSED buyer: I Paid received", "We received your Venmo payment claim for $102. We will confirm it, then add the $100 gift certificate."],
+      ["PROPOSED buyer: payment not seen", "We could not find your payment yet. Please check the amount and gift code GM-SAMPLE, or call Baby Central at 718-372-2229."],
+      ["PROPOSED buyer: refund/dispute", "Your $100 gift certificate payment was refunded/disputed. Please call Baby Central at 718-372-2229 if you have questions."],
+      ["PROPOSED staff: amount mismatch", "Card payment amount does not match gift GM-SAMPLE. Check before adding money."],
+      ["PROPOSED daily unfinished reminder", "Still waiting: 2 Venmo/Zelle to check, 1 gift needs staff, 3 recipient texts to send."],
+    ].map(([h, body]) => ({
+      subject: `${h} — SAMPLE ONLY, not live yet`,
+      html: `<h2>${escHtml(h)}</h2><p><b>Sample only — this email is not live yet.</b></p><p>${escHtml(body)}</p>`,
+    })),
+  ];
+  let sent = 0; const failed: string[] = [];
+  for (const [i, s] of samples.entries()) {
+    try {
+      const r = await fetchTimeout("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+          subject: `[SAMPLE ${i + 1}/${samples.length}] ${s.subject}`,
+          html: `<p><b>SAMPLE — fake data, no real gift.</b></p>` + s.html,
+          text: `SAMPLE — fake data, no real gift.\n${s.subject}`,
+        }),
+      });
+      if (!r.ok) throw new Error(`resend ${r.status}`);
+      sent++;
+    } catch (e) { failed.push(s.subject); }
+  }
+  await audit("gift-sample-emails", `gift-sample-emails:${Date.now()}`, { sent, failed: failed.length });
+  return json(req, { ok: failed.length === 0, sent, total: samples.length, failed });
+}
+
 // ---------- main ----------
 Deno.serve(async (req: Request) => {
   const ip = clientIp(req);
@@ -2298,6 +2407,7 @@ Deno.serve(async (req: Request) => {
         dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
       });
       case "daily-summary": return await dailySummary(req, b);
+      case "sample-emails": return await sampleEmails(req);
       case "search-customer": return await searchCustomer(req, b, ip);
       case "selection-preview": return await selectionPreview(req, b, ip);
       case "create-checkout": return await createCheckout(req, b, ip);
