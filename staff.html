@@ -109,7 +109,7 @@ function demoApi(action,body){
   if(action==="staff-logout") return Promise.resolve({ok:true});
   if(action==="staff-search"){const orders=[
     {id:"1",code:"GM-ABC123",status:"fulfilled",recipientName:"Sarah Cohen",recipientPhone:"9175551234",
-     buyerName:"Sara Levi",buyerPhone:"7185559876",fromName:"Aunt Sara",message:"Mazel tov!",
+     buyerName:"Sara Levi",buyerPhone:"7185559876",buyerEmail:"sara@example.com",hasBuyerEmail:true,fromName:"Aunt Sara",message:"Mazel tov!",
      amount:"$100",archived:false,noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
      createdAt:new Date().toISOString(),
      textPreview:"Hey Sarah, please confirm you received this message. This is Baby Central. You received a $100 gift certificate to your account from Aunt Sara. Message: \"Mazel tov!\""},
@@ -137,7 +137,7 @@ function demoApi(action,body){
      organizerPhone:"7185559876",goal:"$500",collected:"$350",
      deadlineAt:new Date(Date.now()+14*86400e3).toISOString(),error:"",
      contributions:[
-      {id:"c1",code:"GC-AAA111",status:"paid",name:"Rachel",phone:"7185551111",message:"Mazal Tov!",amount:"$100",paymentMethod:"stripe",paymentAmount:"$100",fee:"$0"},
+      {id:"c1",code:"GC-AAA111",status:"paid",name:"Rachel",phone:"7185551111",email:"rachel@example.com",hasEmail:true,message:"Mazal Tov!",amount:"$100",paymentMethod:"stripe",paymentAmount:"$100",fee:"$0"},
       {id:"c2",code:"GC-BBB222",status:"manual_pending",name:"Miriam",phone:"7185552222",message:"",amount:"$50",paymentMethod:"venmo",paymentAmount:"$51.05",fee:"$1.05"}]}];
     if(body&&body.showArchived)gs.push({id:"g2",code:"GG-OLD12345",status:"completed",archived:true,
       title:"Old Baby Gift",recipientName:"Rachel Gold",recipientPhone:"9175555555",
@@ -261,6 +261,8 @@ function render(orders){
       if(o.textStatus!=="sent"&&o.textStatus!=="manual_sent")
         mk("Mark text sent","",()=>act("staff-mark-text-sent",o.id));
     }
+    if(o.hasBuyerEmail&&["paid","fulfilling","fulfilled","needs_staff"].includes(o.status)&&o.paymentMethod!=="group")
+      mk("Resend receipt","alt",()=>act("staff-resend-receipt",o.id));
     if(o.status==="manual_pending"&&!o.archived){
       mk("✓ Payment Seen — Add Money","",()=>{
         if(confirm("Did you SEE the "+o.paymentAmount+" "+o.paymentMethod+" payment for "+o.code+"? Tap OK only if yes. Money will be added now."))
@@ -339,6 +341,12 @@ function renderGroups(groups){
       row.querySelectorAll("b")[1].textContent=c.name;
       if(c.message)row.querySelector("small").append(document.createTextNode(c.message));
       if(c.error)row.querySelector("p").textContent=c.error;
+      if(c.status==="paid"&&c.hasEmail){
+        const ra=document.createElement("div");ra.className="actions";
+        const rb=document.createElement("button");rb.className="alt";rb.textContent="Resend receipt";
+        rb.onclick=()=>groupAct("staff-group-resend-receipt",{contributionId:c.id});
+        ra.appendChild(rb);row.appendChild(ra);
+      }
       if(c.status==="manual_pending"&&!g.archived){
         const actions=document.createElement("div");actions.className="actions";
         const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;

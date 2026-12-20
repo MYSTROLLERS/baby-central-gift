@@ -19,12 +19,12 @@
 //   manual-claim | gift-status |
 //   staff-login | staff-logout | staff-create-user |
 //   staff-unlock (PIN bootstrap only, until first user exists) |
-//   staff-search | staff-resend-text |
+//   staff-search | staff-resend-text | staff-resend-receipt |
 //   staff-retry | staff-confirm-manual | staff-manual-not-seen |
 //   staff-mark-text-sent | staff-archive |
 //   staff-unarchive | staff-groups |
 //   staff-group-confirm | staff-group-not-seen |
-//   staff-group-cancel | staff-group-close |
+//   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
 //   daily-summary (cron secret header, 6:30 PM NY collected total)
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
@@ -733,6 +733,10 @@ async function manualClaim(req: Request, b: any, ip: string) {
   await audit("gift-manual-claimed", `gift:${code}`, { method: claimed.payment_method });
   await emailStaff(claimed,
     `PENDING — CHECK ${methodLabel(claimed.payment_method).toUpperCase()} before adding money`);
+  await emailManualAck({ to: claimed.buyer_email, name: claimed.buyer_name,
+    code, method: claimed.payment_method, giftCents: claimed.amount_cents,
+    paymentCents: claimed.payment_amount_cents ?? claimed.amount_cents,
+    recipientName: claimed.recipient_name, group: false });
   return json(req, { ok: true, code, status: "manual_pending",
     paymentMethod: claimed.payment_method, amount: money(claimed.amount_cents),
     paymentAmount: money(claimed.payment_amount_cents ?? claimed.amount_cents) });
@@ -983,6 +987,180 @@ async function emailStaff(order: any, headline: string) {
   }
 }
 
+
+// ---------- all gift emails (Mike approved samples Dec 20 2026) ----------
+// Organizer, I-Paid acknowledgement, not-seen/cancelled, refund,
+// group-completion and email-failure alerts. Every send is audit-
+// marked once per event; failures alert staff (orders1) once and
+// never block money movement. Recipient email is never collected.
+const emailSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function sendResend(payload: Record<string, unknown>): Promise<boolean> {
+  if (!RESEND_API_KEY) return false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) await emailSleep(Math.min(8000, 1000 * 2 ** (attempt - 1)));
+    try {
+      const r = await fetchTimeout("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (r.ok) return true;
+      if (r.status !== 429 && r.status < 500) return false;
+      const retryAfter = Number(r.headers.get("retry-after"));
+      if (retryAfter > 0) await emailSleep(Math.min(10000, retryAfter * 1000));
+    } catch { /* retry below */ }
+  }
+  return false;
+}
+async function emailFailureAlert(marker: string, what: string) {
+  const key = `gift-email-failed:${marker}`;
+  const { data: prior } = await db.from("kiosk_audit").select("id")
+    .eq("event", "gift-email-failed").eq("rate_key", key).limit(1);
+  if (prior?.length) return;
+  await audit("gift-email-failed", key, { what });
+  if (!GIFT_NOTIFY_EMAILS.length) return;
+  await sendResend({ from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+    subject: `Gift email did not send — ${what}`,
+    text: `A gift email did not send: ${what}. Check the staff page. ` +
+      `For a buyer receipt, use Resend receipt on the gift/chip-in. ` +
+      `Staff page: https://gift.mystrollers.com/staff.html`,
+    html: `<h2>Gift email did not send</h2><p>${escHtml(what)}</p>` +
+      `<p>Check the staff page. For a buyer receipt, use <b>Resend receipt</b> ` +
+      `on the gift/chip-in.</p><p>Staff page: https://gift.mystrollers.com/staff.html</p>` });
+}
+async function emailOnce(opts: {
+  marker: string; to: unknown; subject: string; heading: string;
+  lines: string[]; rows?: [string, string][]; force?: boolean;
+}): Promise<boolean> {
+  const to = clean(opts.to, 200);
+  if (!to || !isEmail(to)) return false;
+  const key = `gift-email:${opts.marker}`;
+  if (!opts.force) {
+    const { data: prior } = await db.from("kiosk_audit").select("id")
+      .eq("event", "gift-customer-email").eq("rate_key", key).limit(1);
+    if (prior?.length) return true;
+  }
+  const rows = opts.rows ?? [];
+  const ok = await sendResend({ from: GIFT_EMAIL_FROM, to: [to],
+    ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+    subject: opts.subject,
+    text: [opts.heading, "", ...opts.lines, "",
+      ...rows.map(([k, v]) => `${k}: ${v}`), "",
+      "Questions? Call Baby Central at 718-372-2229.",
+      "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223"].join("\n"),
+    html: `<h2>${escHtml(opts.heading)}</h2>` +
+      opts.lines.map((l) => `<p>${escHtml(l)}</p>`).join("") +
+      (rows.length ? `<table>${rows.map(([k, v]) =>
+        `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("")}</table>` : "") +
+      `<p>Questions? Call Baby Central at 718-372-2229.<br>` +
+      `Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223</p>` });
+  if (ok) await audit("gift-customer-email", key, { subject: opts.subject });
+  else await emailFailureAlert(opts.marker, opts.subject);
+  return ok;
+}
+const groupLink = (group: any) =>
+  `https://gift.mystrollers.com/group.html?g=${group.public_code}`;
+async function emailOrganizerCreated(group: any) {
+  await emailOnce({ marker: `organizer-created:${group.public_code}`,
+    to: group.organizer_email,
+    subject: `Your group gift for ${recipientDisplay(group.recipient_name)} is ready (${group.public_code})`,
+    heading: `Your group gift for ${recipientDisplay(group.recipient_name)} is ready.`,
+    lines: [`Share this link: ${groupLink(group)}`,
+      "Friends can chip in by card, Venmo, or Zelle. We will email you when someone chips in and when the group gift finishes."],
+    rows: [["Group gift", clean(group.title, 100) || "Group Gift"],
+      ["Goal", money(group.goal_cents)],
+      ["Finish date", receiptDate(group.deadline_at)],
+      ["Group code", group.public_code]] });
+}
+async function emailOrganizerProgress(group: any, contrib: any) {
+  const rows = await groupRows(group.id);
+  const collected = groupCollected(rows);
+  await emailOnce({ marker: `organizer-chip:${contrib.public_code}`,
+    to: group.organizer_email,
+    subject: `Someone chipped in — ${money(collected)} of ${money(group.goal_cents)} collected (${group.public_code})`,
+    heading: "Someone chipped in!",
+    lines: [`${clean(contrib.contributor_name, 80)} chipped in ${money(contrib.amount_cents)}.`,
+      `Collected so far: ${money(collected)} of ${money(group.goal_cents)}.`,
+      `Share link: ${groupLink(group)}`],
+    rows: [["For", recipientDisplay(group.recipient_name)],
+      ["Group code", group.public_code]] });
+}
+async function emailOrganizerFinished(group: any, outcome: string, collected: number, closedBy = "") {
+  const done = outcome === "completed";
+  const empty = outcome === "expired";
+  await emailOnce({ marker: `organizer-finished:${group.public_code}:${outcome}`,
+    to: group.organizer_email,
+    subject: done ? `Your group gift finished — ${money(collected)} added (${group.public_code})`
+      : empty ? `Your group gift ended — nothing collected (${group.public_code})`
+      : `Your group gift needs our help (${group.public_code})`,
+    heading: done ? "Your group gift finished."
+      : empty ? "Your group gift ended." : "Your group gift needs our help.",
+    lines: [done
+      ? `${money(collected)} was added to ${recipientDisplay(group.recipient_name)}'s Baby Central account.`
+      : empty ? "Nothing was collected, so no money was added."
+      : `We collected ${money(collected)} and are finishing adding it. We will take care of it — call us if you have questions.`,
+      ...(closedBy && closedBy !== "goal" && closedBy !== "deadline"
+        ? ["The group gift was closed by the store."] : [])],
+    rows: [["Goal", money(group.goal_cents)], ["Collected", money(collected)],
+      ["Group code", group.public_code]] });
+  if (done) {
+    const rows = await groupRows(group.id);
+    for (const c of rows.filter((r: any) => r.status === "paid")) {
+      await emailOnce({ marker: `contributor-complete:${group.public_code}:${c.public_code}`,
+        to: c.contributor_email,
+        subject: `Group gift complete — ${money(collected)} added for ${recipientDisplay(group.recipient_name)}`,
+        heading: "The group gift is complete!",
+        lines: [`Thank you for chipping in ${money(c.amount_cents)}.`,
+          `The group collected ${money(collected)}, and it was added to ${recipientDisplay(group.recipient_name)}'s Baby Central account.`],
+        rows: [["Your chip-in", money(c.amount_cents)], ["Chip code", c.public_code],
+          ["Group code", group.public_code]] });
+    }
+  }
+}
+async function emailManualAck(x: { to: unknown; name: unknown; code: string;
+  method: string; giftCents: number; paymentCents: number;
+  recipientName: unknown; group: boolean }) {
+  const method = methodLabel(x.method);
+  await emailOnce({ marker: `manual-ack:${x.code}`, to: x.to,
+    subject: `We received your ${method} payment claim — ${money(x.paymentCents)} (${x.code})`,
+    heading: "We received your payment claim.",
+    lines: [`We received your ${method} payment claim for ${money(x.paymentCents)}.`,
+      x.group
+        ? `We will confirm it, then count your ${money(x.giftCents)} chip-in toward the group gift for ${recipientDisplay(x.recipientName)}.`
+        : `We will confirm it, then add the ${money(x.giftCents)} gift certificate to ${recipientDisplay(x.recipientName)}'s Baby Central account.`,
+      "You will get a receipt email after we confirm the payment."],
+    rows: [[x.group ? "Chip code" : "Gift code", x.code],
+      ["Payment to confirm", money(x.paymentCents)]] });
+}
+async function emailPaymentNotSeen(x: { to: unknown; code: string; method: string;
+  paymentCents: number; checkedAt: unknown; group: boolean; cancelled?: boolean }) {
+  const method = methodLabel(x.method);
+  const stamp = clean(x.checkedAt, 40) || new Date().toISOString();
+  await emailOnce({ marker: `${x.cancelled ? "chip-cancelled" : "payment-not-seen"}:${x.code}:${stamp}`,
+    to: x.to,
+    subject: x.cancelled ? `Your group chip-in was cancelled (${x.code})`
+      : `We could not find your ${method} payment yet (${x.code})`,
+    heading: x.cancelled ? "Your chip-in was cancelled."
+      : "We could not find your payment yet.",
+    lines: [x.cancelled
+      ? "We cancelled this chip-in because the payment did not come through. If you did pay, please call Baby Central at 718-372-2229."
+      : `Please check the amount (${money(x.paymentCents)}) and the code ${x.code} in your ${method} payment, or call Baby Central at 718-372-2229.`,
+      ...(x.cancelled ? [] : ["Your gift is still waiting — no money has been added yet."])],
+    rows: [[x.group ? "Chip code" : "Gift code", x.code],
+      ["Payment amount", money(x.paymentCents)]] });
+}
+async function emailRefundNotice(x: { to: unknown; code: string; amountCents: number;
+  kind: string; group: boolean }) {
+  const disputed = x.kind.includes("dispute");
+  await emailOnce({ marker: `refund-notice:${x.code}:${disputed ? "dispute" : "refund"}`,
+    to: x.to,
+    subject: `Your ${money(x.amountCents)} ${x.group ? "group chip-in" : "gift certificate"} payment was ${disputed ? "disputed" : "refunded"} (${x.code})`,
+    heading: disputed ? "Your payment was disputed." : "Your payment was refunded.",
+    lines: [`Your ${money(x.amountCents)} ${x.group ? "group chip-in" : "gift certificate"} payment was ${disputed ? "disputed" : "refunded"}.`,
+      "Please call Baby Central at 718-372-2229 if you have questions."],
+    rows: [[x.group ? "Chip code" : "Gift code", x.code], ["Amount", money(x.amountCents)]] });
+}
+
 // ---------- buyer receipt email (paid/confirmed only) ----------
 // Mike Dec 20 2026: a Zelle buyer confirmed by staff got no receipt.
 // The buyer/contributor email was collected but only staff were emailed.
@@ -1010,14 +1188,14 @@ async function emailBuyerReceipt(receipt: {
   to: unknown; buyerName: unknown; code: string; kind: string;
   giftCents: number; paymentCents: number; feeCents: number;
   method: string; recipientName: unknown; fromName?: unknown;
-  message?: unknown; paidAt?: unknown; statusLine: string;
+  message?: unknown; paidAt?: unknown; statusLine: string; force?: boolean;
 }): Promise<boolean> {
   const to = clean(receipt.to, 200);
   if (!RESEND_API_KEY || !to || !isEmail(to)) return false;
   const marker = `gift-receipt:${receipt.code}`;
   const { data: prior } = await db.from("kiosk_audit").select("id")
     .eq("event", "gift-buyer-receipt").eq("rate_key", marker).limit(1);
-  if (prior?.length) return true;
+  if (prior?.length && !receipt.force) return true;
   const method = methodLabel(receipt.method);
   const rows: [string, string][] = [
     ["Gift amount", money(receipt.giftCents)],
@@ -1045,10 +1223,7 @@ async function emailBuyerReceipt(receipt: {
     "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223",
   ].join("\n");
   try {
-    const r = await fetchTimeout("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const sentOk = await sendResend({
         from: GIFT_EMAIL_FROM, to: [to],
         ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
         subject, text,
@@ -1058,24 +1233,27 @@ async function emailBuyerReceipt(receipt: {
           rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
           `</table><p>Questions? Call Baby Central at 718-372-2229.<br>` +
           `Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223</p>`,
-      }),
     });
-    if (!r.ok) throw new Error(`resend ${r.status}`);
-    await audit("gift-buyer-receipt", marker, {
+    if (!sentOk) throw new Error("resend failed");
+    if (!prior?.length) await audit("gift-buyer-receipt", marker, {
       kind: receipt.kind, method: receipt.method,
       giftCents: receipt.giftCents, paymentCents: receipt.paymentCents,
     });
+    if (receipt.force) await audit("gift-buyer-receipt-resend",
+      `gift-receipt-resend:${receipt.code}:${Date.now()}`, { kind: receipt.kind });
     return true;
   } catch (e) {
     console.error("gift-money buyer receipt failed", receipt.code, String(e).slice(0, 200));
+    await emailFailureAlert(`receipt:${receipt.code}`,
+      `Buyer receipt ${receipt.code} to ${to}`);
     return false;
   }
 }
-async function emailSingleBuyerReceipt(order: any, fulfilled: boolean) {
+async function emailSingleBuyerReceipt(order: any, fulfilled: boolean, force = false): Promise<boolean> {
   // The group completion order's buyer_email is the organizer, who did
   // not pay the collected total. Contributors get their own receipts.
-  if ((order.payment_method ?? "stripe") === "group") return;
-  await emailBuyerReceipt({
+  if ((order.payment_method ?? "stripe") === "group") return false;
+  return await emailBuyerReceipt({ force,
     to: order.buyer_email, buyerName: order.buyer_name, code: order.public_code,
     kind: "single", giftCents: order.amount_cents,
     paymentCents: order.payment_amount_cents ?? order.amount_cents,
@@ -1087,11 +1265,11 @@ async function emailSingleBuyerReceipt(order: any, fulfilled: boolean) {
       : `We are adding the ${money(order.amount_cents)} gift certificate to ${recipientDisplay(order.recipient_name)}'s Baby Central account.`,
   });
 }
-async function emailGroupBuyerReceipt(contrib: any, group?: any) {
+async function emailGroupBuyerReceipt(contrib: any, group?: any, force = false): Promise<boolean> {
   const g = group ?? (await db.from("gift_groups").select("*")
     .eq("id", contrib.group_id).maybeSingle()).data;
-  if (!g) return;
-  await emailBuyerReceipt({
+  if (!g) return false;
+  return await emailBuyerReceipt({ force,
     to: contrib.contributor_email, buyerName: contrib.contributor_name,
     code: contrib.public_code, kind: "group-chip",
     giftCents: contrib.amount_cents,
@@ -1321,6 +1499,7 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
         completed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
         .eq("id", groupId).eq("status", "open");
       await emailGroup(group, "Group gift ended — nothing collected, no deposit");
+      await emailOrganizerFinished(group, "expired", collected, closedBy);
     }
     return;
   }
@@ -1349,6 +1528,7 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
       error: "Could not create final gift order — check before depositing by hand.",
       updated_at: new Date().toISOString() }).eq("id", groupId);
     await emailGroup(group, "Group gift NEEDS STAFF — final order failed");
+    await emailOrganizerFinished(group, "needs_staff", collected, closedBy);
     return;
   }
   await db.from("gift_groups").update({ final_order_id: order.id,
@@ -1367,6 +1547,8 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
   await emailGroup(group, after?.status === "fulfilled"
     ? "Group gift complete — money added, text queued"
     : "Group gift NEEDS STAFF — deposit did not finish");
+  await emailOrganizerFinished(group,
+    after?.status === "fulfilled" ? "completed" : "needs_staff", collected, closedBy);
 }
 
 async function maybeCompleteGroup(groupId: string) {
@@ -1462,6 +1644,7 @@ async function groupCreate(req: Request, b: any, ip: string) {
   await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
   await audit("gift-group-created", `gift:${code}`, { goalCents });
   await emailGroup(group, "Group gift started (hidden link)");
+  await emailOrganizerCreated(group);
   return json(req, { ok: true, code, sharePath: `group.html?g=${code}`,
     ...groupPublicView(group, []) });
 }
@@ -1589,6 +1772,11 @@ async function groupManualClaim(req: Request, b: any, ip: string) {
   const { data: group } = await db.from("gift_groups").select("*").eq("id", contrib.group_id).maybeSingle();
   if (group) await emailGroup(group,
     `PENDING — CHECK ${methodLabel(claimed.payment_method).toUpperCase()} chip-in ${code} before counting it`, code);
+  if (group) await emailManualAck({ to: claimed.contributor_email,
+    name: claimed.contributor_name, code, method: claimed.payment_method,
+    giftCents: claimed.amount_cents,
+    paymentCents: claimed.payment_amount_cents ?? claimed.amount_cents,
+    recipientName: group.recipient_name, group: true });
   return json(req, { ok: true, code, status: "manual_pending",
     paymentMethod: claimed.payment_method, amount: money(claimed.amount_cents),
     paymentAmount: money(claimed.payment_amount_cents ?? claimed.amount_cents) });
@@ -1619,6 +1807,7 @@ async function staffGroups(req: Request, b: any, ip: string) {
       archivedBy: g.archived_by ?? null,
       contributions: rows.map((r: any) => ({
         id: r.id, code: r.public_code, status: r.status, name: r.contributor_name,
+        email: r.contributor_email ?? null, hasEmail: !!r.contributor_email,
         phone: r.contributor_phone, message: r.message,
         amount: money(r.amount_cents), paymentMethod: r.payment_method,
         paymentAmount: money(r.payment_amount_cents ?? r.amount_cents),
@@ -1677,6 +1866,16 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
   const { data: contrib } = await db.from("gift_group_contributions").select("*")
     .eq("id", cid).maybeSingle();
   if (!contrib) return fail(req, "Chip-in not found.", 404);
+  if (action === "staff-group-resend-receipt") {
+    if (contrib.status !== "paid")
+      return fail(req, "Receipt can be sent only after the chip-in payment is confirmed.");
+    if (!contrib.contributor_email)
+      return fail(req, "No contributor email was entered for this chip-in.");
+    const sent = await emailGroupBuyerReceipt(contrib, undefined, true);
+    await audit("gift-receipt-resend-staff", `gift:${contrib.public_code}`, { by: staff.name, sent });
+    return sent ? json(req, { ok: true, message: "Receipt resent to " + contrib.contributor_email + "." })
+      : fail(req, "Receipt did not send. Staff were emailed about it.", 502);
+  }
   if (action === "staff-group-confirm") {
     const { data: cgroup } = await db.from("gift_groups").select("*")
       .eq("id", contrib.group_id).maybeSingle();
@@ -1693,6 +1892,7 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
     await audit("gift-group-chip-confirmed", `gift:${contrib.public_code}`,
       { by: staff.name, method: contrib.payment_method });
     await emailGroupBuyerReceipt(claimed, cgroup);
+    if (cgroup) await emailOrganizerProgress(cgroup, claimed);
     await maybeCompleteGroup(contrib.group_id);
     const { data: group } = await db.from("gift_groups").select("*")
       .eq("id", contrib.group_id).maybeSingle();
@@ -1709,17 +1909,26 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
     }).eq("id", cid).in("status", ["pending_payment", "manual_pending"]);
     if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
     await audit("gift-group-chip-cancelled", `gift:${contrib.public_code}`, { by: staff.name });
+    await emailPaymentNotSeen({ to: contrib.contributor_email, code: contrib.public_code,
+      method: contrib.payment_method,
+      paymentCents: contrib.payment_amount_cents ?? contrib.amount_cents,
+      checkedAt: new Date().toISOString(), group: true, cancelled: true });
     return json(req, { ok: true, message: "Chip-in cancelled. That amount is open for someone else." });
   }
   if (action === "staff-group-not-seen") {
     if (contrib.status !== "manual_pending")
       return fail(req, `Nothing pending — status is ${contrib.status}.`);
+    const checkedAt = new Date().toISOString();
     const { error } = await db.from("gift_group_contributions").update({
-      manual_last_checked_at: new Date().toISOString(), manual_last_checked_by: staff.name,
+      manual_last_checked_at: checkedAt, manual_last_checked_by: staff.name,
       error: `${methodLabel(contrib.payment_method)} payment not seen yet — checked by ${staff.name}. Do not count it until it shows.`,
       updated_at: new Date().toISOString(),
     }).eq("id", cid).eq("status", "manual_pending");
     if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
+    await emailPaymentNotSeen({ to: contrib.contributor_email, code: contrib.public_code,
+      method: contrib.payment_method,
+      paymentCents: contrib.payment_amount_cents ?? contrib.amount_cents,
+      checkedAt, group: true });
     return json(req, { ok: true, message: "Marked not seen yet. It stays pending — not counted." });
   }
   return fail(req, GENERIC, 400);
@@ -1763,6 +1972,12 @@ async function stripeWebhook(req: Request) {
           error: `Stripe amount ${obj.amount_total} != chip ${contrib.amount_cents} — do not count, check with staff.`,
           updated_at: new Date().toISOString(),
         }).eq("id", contrib.id);
+        const { data: mgrp } = await db.from("gift_groups").select("*")
+          .eq("id", contrib.group_id).maybeSingle();
+        if (mgrp) await emailGroup(mgrp,
+          "NEEDS STAFF — card amount mismatch on chip-in, do not count it", contrib.public_code);
+        await emailRefundNotice({ to: contrib.contributor_email, code: contrib.public_code,
+          amountCents: contrib.amount_cents, kind: "refund", group: true });
       } else {
         const { data: paidContrib } = await db.from("gift_group_contributions").update({
           status: "paid", paid_at: new Date().toISOString(),
@@ -1771,7 +1986,12 @@ async function stripeWebhook(req: Request) {
           contributor_email: contrib.contributor_email || clean(obj.customer_details?.email, 200) || null,
           updated_at: new Date().toISOString(),
         }).eq("id", contrib.id).eq("status", "pending_payment").select("*").maybeSingle();
-        if (paidContrib) await emailGroupBuyerReceipt(paidContrib);
+        if (paidContrib) {
+          await emailGroupBuyerReceipt(paidContrib);
+          const { data: pgrp } = await db.from("gift_groups").select("*")
+            .eq("id", contrib.group_id).maybeSingle();
+          if (pgrp) await emailOrganizerProgress(pgrp, paidContrib);
+        }
         await maybeCompleteGroup(contrib.group_id);
       }
     }
@@ -1784,6 +2004,9 @@ async function stripeWebhook(req: Request) {
           error: `Stripe amount ${obj.amount_total} != order ${order.amount_cents}`,
           updated_at: new Date().toISOString(),
         }).eq("id", order.id);
+        await emailStaff({ ...order, status: "needs_staff",
+          error: `Card payment amount ${money(Number(obj.amount_total) || 0)} does not match gift ${money(order.amount_cents)}. Check before adding money.` },
+          "NEEDS STAFF — card amount mismatch");
       } else {
         await db.from("gift_money_orders").update({
           status: "paid", paid_at: new Date().toISOString(),
@@ -1819,6 +2042,8 @@ async function stripeWebhook(req: Request) {
         const { data: grp } = await db.from("gift_groups").select("*")
           .eq("id", chip.group_id).maybeSingle();
         if (grp) await emailGroup(grp, "Group chip refund/dispute — check before removing", chip.public_code);
+        await emailRefundNotice({ to: chip.contributor_email, code: chip.public_code,
+          amountCents: chip.amount_cents, kind: event.type, group: true });
       }
     }
     if (pi) await db.from("gift_money_orders").update({
@@ -1830,7 +2055,11 @@ async function stripeWebhook(req: Request) {
     if (pi) {
       const { data: flagged } = await db.from("gift_money_orders").select("*")
         .eq("stripe_payment_intent", pi).maybeSingle();
-      if (flagged) await emailStaff(flagged, "Gift certificate refund/dispute — check before removing");
+      if (flagged) {
+        await emailStaff(flagged, "Gift certificate refund/dispute — check before removing");
+        await emailRefundNotice({ to: flagged.buyer_email, code: flagged.public_code,
+          amountCents: flagged.amount_cents, kind: event.type, group: false });
+      }
     }
   }
   return new Response("ok", { status: 200 });
@@ -1981,6 +2210,7 @@ const staffOrderView = (o: any) => ({
   id: o.id, code: o.public_code, status: o.status,
   recipientName: o.recipient_name, recipientPhone: o.recipient_phone,
   buyerName: o.buyer_name, buyerPhone: o.buyer_phone,
+  buyerEmail: o.buyer_email ?? null, hasBuyerEmail: !!o.buyer_email,
   fromName: o.from_name, message: o.message, amount: money(o.amount_cents),
   amountCents: o.amount_cents, noteStatus: o.note_status,
   paymentMethod: o.payment_method ?? "stripe",
@@ -2030,6 +2260,18 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
   const id = clean(b.orderId, 60);
   const { data: order } = await db.from("gift_money_orders").select("*").eq("id", id).maybeSingle();
   if (!order) return fail(req, "Gift not found.", 404);
+  if (action === "staff-resend-receipt") {
+    if ((order.payment_method ?? "stripe") === "group")
+      return fail(req, "Group contributors get their own receipts — resend from the chip-in below.");
+    if (!order.paid_at || !["paid", "fulfilling", "fulfilled", "needs_staff"].includes(order.status))
+      return fail(req, "Receipt can be sent only after payment is confirmed.");
+    if (!order.buyer_email)
+      return fail(req, "No buyer email was entered for this gift.");
+    const sent = await emailSingleBuyerReceipt(order, order.status === "fulfilled", true);
+    await audit("gift-receipt-resend-staff", `gift:${order.public_code}`, { by: staff.name, sent });
+    return sent ? json(req, { ok: true, message: "Receipt resent to " + order.buyer_email + "." })
+      : fail(req, "Receipt did not send. Staff were emailed about it.", 502);
+  }
   if (action === "staff-resend-text") {
     if (order.status !== "fulfilled")
       return fail(req, "Money is not in the account yet. Fix that first, then text.");
@@ -2103,6 +2345,10 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     if (error || !after) { logDbError(action, error); return fail(req, GENERIC, 500); }
     await audit("gift-manual-not-seen", `gift:${order.public_code}`,
       { by: staff.name, method: order.payment_method });
+    await emailPaymentNotSeen({ to: after.buyer_email, code: after.public_code,
+      method: after.payment_method,
+      paymentCents: after.payment_amount_cents ?? after.amount_cents,
+      checkedAt: after.manual_last_checked_at, group: false });
     return json(req, { ok: true, order: staffOrderView(after),
       message: "Marked not seen yet. It stays pending — no money added." });
   }
@@ -2217,6 +2463,39 @@ async function dailySummary(req: Request, b: any) {
     ...(ordersRes.data ?? []).filter((r: any) => r.payment_method !== "group" && r.status === "refund_flagged" && paidToday(r)),
     ...(contribsRes.data ?? []).filter((r: any) => r.status === "refund_flagged" && paidToday(r)),
   ];
+  // Daily unfinished reminder: OLD items too, not just today's.
+  const [oldOrdersRes, oldChipsRes, oldGroupsRes] = await Promise.all([
+    db.from("gift_money_orders")
+      .select("public_code,amount_cents,payment_method,status,text_status,note_status,manual_claimed_at,created_at,archived_at")
+      .or("status.eq.manual_pending,status.eq.needs_staff,text_status.eq.manual_pending,text_status.eq.failed,note_status.eq.failed")
+      .is("archived_at", null).order("created_at", { ascending: true }).limit(200),
+    db.from("gift_group_contributions")
+      .select("public_code,amount_cents,payment_method,status,manual_claimed_at,created_at")
+      .eq("status", "manual_pending").order("created_at", { ascending: true }).limit(200),
+    db.from("gift_groups").select("public_code,status,created_at,archived_at")
+      .eq("status", "needs_staff").is("archived_at", null).limit(50),
+  ]);
+  logDbError("daily-unfinished-orders", oldOrdersRes.error);
+  logDbError("daily-unfinished-chips", oldChipsRes.error);
+  logDbError("daily-unfinished-groups", oldGroupsRes.error);
+  const oldOrders = oldOrdersRes.data ?? [], oldChips = oldChipsRes.data ?? [];
+  const unfinished = {
+    pendingPayments: [
+      ...oldOrders.filter((r: any) => r.status === "manual_pending")
+        .map((r: any) => `${r.public_code} ${money(r.amount_cents)} ${methodLabel(r.payment_method)}`),
+      ...oldChips.map((r: any) => `${r.public_code} ${money(r.amount_cents)} ${methodLabel(r.payment_method)} chip-in`),
+    ],
+    needsStaff: [
+      ...oldOrders.filter((r: any) => r.status === "needs_staff")
+        .map((r: any) => `${r.public_code} ${money(r.amount_cents)}`),
+      ...(oldGroupsRes.data ?? []).map((r: any) => `${r.public_code} group gift`),
+    ],
+    textsWaiting: oldOrders.filter((r: any) =>
+      ["manual_pending", "failed", "pending"].includes(r.text_status) && r.status === "fulfilled")
+      .map((r: any) => `${r.public_code} ${money(r.amount_cents)}`),
+    notesFailed: oldOrders.filter((r: any) => r.note_status === "failed")
+      .map((r: any) => `${r.public_code} ${money(r.amount_cents)}`),
+  };
   const totalCollectedCents = byMethod.reduce((s, m) => s + m.collectedCents, 0);
   const totalGiftCents = sum(collected, "amount_cents");
   const totalFeesCents = sum(collected, "fee_cents");
@@ -2228,6 +2507,10 @@ async function dailySummary(req: Request, b: any) {
     byMethod,
     pendingCount: pending.length, pendingGiftCents: sum(pending, "amount_cents"),
     refundFlaggedCount: refundFlagged.length, refundFlaggedGiftCents: sum(refundFlagged, "amount_cents"),
+    unfinished: { pendingPayments: unfinished.pendingPayments.length,
+      needsStaff: unfinished.needsStaff.length,
+      textsWaiting: unfinished.textsWaiting.length,
+      notesFailed: unfinished.notesFailed.length },
   };
   if (dryRun) return json(req, { ok: true, dryRun: true, summary });
   if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return fail(req, GENERIC, 500);
@@ -2247,6 +2530,14 @@ async function dailySummary(req: Request, b: any) {
       `${pending.length} — ${money(summary.pendingGiftCents)}`],
     ...(refundFlagged.length ? [["Refund/dispute flagged today (not counted)",
       `${refundFlagged.length} — ${money(summary.refundFlaggedGiftCents)}`] as [string, string]] : []),
+    ["Still waiting — Venmo/Zelle to check (all days)", unfinished.pendingPayments.length
+      ? `${unfinished.pendingPayments.length}: ${unfinished.pendingPayments.slice(0, 20).join(", ")}` : "0"],
+    ["Still waiting — needs staff", unfinished.needsStaff.length
+      ? `${unfinished.needsStaff.length}: ${unfinished.needsStaff.slice(0, 20).join(", ")}` : "0"],
+    ["Still waiting — recipient texts to send", unfinished.textsWaiting.length
+      ? `${unfinished.textsWaiting.length}: ${unfinished.textsWaiting.slice(0, 20).join(", ")}` : "0"],
+    ...(unfinished.notesFailed.length ? [["Customer notes failed",
+      `${unfinished.notesFailed.length}: ${unfinished.notesFailed.slice(0, 20).join(", ")}`] as [string, string]] : []),
   ];
   const esc = (v: unknown) => clean(v, 300).replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const r = await fetchTimeout("https://api.resend.com/emails", {
@@ -2275,7 +2566,7 @@ async function dailySummary(req: Request, b: any) {
 // ---------- sample emails to orders1 (Mike Dec 20 2026) ----------
 // One SAMPLE copy of every gift email type, fake data only, sent only
 // to the staff notify list (orders1). Gated by the same cron secret.
-// Proposed (not yet live) types are labeled PROPOSED in subject/body.
+// All types below are live (Mike approved the samples Dec 20 2026).
 // Resend throttles bursts (429), so sends are paced and retried with
 // backoff; optional 1-based inclusive {start, end} range resends only
 // a subset (e.g. the ones that failed) without duplicating the rest.
@@ -2349,19 +2640,19 @@ async function sampleEmails(req: Request, b: any = {}) {
           ["Venmo/Zelle waiting to be checked (not counted)", "1 — $50"]]) +
         `<p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
     },
-    // Proposed, not live yet — samples so Mike can approve wording.
+    // Organizer / buyer / staff-alert types (live).
     ...[
-      ["PROPOSED organizer: group created", "Your group gift for Sample R. is ready. Share this link: https://gift.mystrollers.com/group.html?g=GG-SAMPLE"],
-      ["PROPOSED organizer: someone chipped in", "Sample One chipped in $100. Collected so far: $350 of $500."],
-      ["PROPOSED organizer: group finished", "Your group gift finished. $350 was added to Sample R.'s Baby Central account."],
-      ["PROPOSED buyer: I Paid received", "We received your Venmo payment claim for $102. We will confirm it, then add the $100 gift certificate."],
-      ["PROPOSED buyer: payment not seen", "We could not find your payment yet. Please check the amount and gift code GM-SAMPLE, or call Baby Central at 718-372-2229."],
-      ["PROPOSED buyer: refund/dispute", "Your $100 gift certificate payment was refunded/disputed. Please call Baby Central at 718-372-2229 if you have questions."],
-      ["PROPOSED staff: amount mismatch", "Card payment amount does not match gift GM-SAMPLE. Check before adding money."],
-      ["PROPOSED daily unfinished reminder", "Still waiting: 2 Venmo/Zelle to check, 1 gift needs staff, 3 recipient texts to send."],
+      ["Organizer: group created", "Your group gift for Sample R. is ready. Share this link: https://gift.mystrollers.com/group.html?g=GG-SAMPLE"],
+      ["Organizer: someone chipped in", "Sample One chipped in $100. Collected so far: $350 of $500."],
+      ["Organizer: group finished", "Your group gift finished. $350 was added to Sample R.'s Baby Central account."],
+      ["Buyer: I Paid received", "We received your Venmo payment claim for $102. We will confirm it, then add the $100 gift certificate."],
+      ["Buyer: payment not seen", "We could not find your payment yet. Please check the amount and gift code GM-SAMPLE, or call Baby Central at 718-372-2229."],
+      ["Buyer: refund/dispute", "Your $100 gift certificate payment was refunded/disputed. Please call Baby Central at 718-372-2229 if you have questions."],
+      ["Staff: amount mismatch", "Card payment amount does not match gift GM-SAMPLE. Check before adding money."],
+      ["Daily unfinished reminder (in 6:30 PM email)", "Still waiting: 2 Venmo/Zelle to check, 1 gift needs staff, 3 recipient texts to send."],
     ].map(([h, body]) => ({
-      subject: `${h} — SAMPLE ONLY, not live yet`,
-      html: `<h2>${escHtml(h)}</h2><p><b>Sample only — this email is not live yet.</b></p><p>${escHtml(body)}</p>`,
+      subject: h,
+      html: `<h2>${escHtml(h)}</h2><p>${escHtml(body)}</p>`,
     })),
   ];
   const start = Math.min(samples.length, Math.max(1, Math.floor(Number(b.start ?? b.from)) || 1));
@@ -2424,6 +2715,7 @@ Deno.serve(async (req: Request) => {
           (TEXT_PROVIDER === "twilio" && !!TWILIO_ACCOUNT_SID && !!TWILIO_FROM),
         minAmount: money(MIN_CENTS), maxAmount: money(MAX_CENTS),
         dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
+        allGiftEmailsConfigured: !!RESEND_API_KEY,
       });
       case "daily-summary": return await dailySummary(req, b);
       case "sample-emails": return await sampleEmails(req, b);
@@ -2441,6 +2733,7 @@ Deno.serve(async (req: Request) => {
       case "staff-group-confirm":
       case "staff-group-not-seen":
       case "staff-group-cancel":
+      case "staff-group-resend-receipt":
       case "staff-group-archive":
       case "staff-group-unarchive":
       case "staff-group-close": return await staffGroupAction(req, b, ip, b.action);
@@ -2449,6 +2742,7 @@ Deno.serve(async (req: Request) => {
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
       case "staff-search": return await staffSearch(req, b, ip);
+      case "staff-resend-receipt":
       case "staff-resend-text":
       case "staff-mark-text-sent":
       case "staff-archive":
