@@ -17,7 +17,9 @@
 // Actions (POST JSON {action,...}):
 //   health | search-customer | create-checkout | create-manual |
 //   manual-claim | gift-status |
-//   staff-unlock | staff-search | staff-resend-text |
+//   staff-login | staff-logout | staff-create-user |
+//   staff-unlock (PIN bootstrap only, until first user exists) |
+//   staff-search | staff-resend-text |
 //   staff-retry | staff-confirm-manual | staff-manual-not-seen |
 //   staff-mark-text-sent | staff-archive |
 //   staff-unarchive
@@ -1166,8 +1168,78 @@ async function stripeWebhook(req: Request) {
   return new Response("ok", { status: 200 });
 }
 
-// ---------- staff (same per-worker PINs as kiosk) ----------
-async function verifyStaff(b: any): Promise<{ name: string } | null> {
+// ---------- staff username/password (Mike Dec 19 2026) ----------
+// Per-worker username + password, PBKDF2-SHA256 (210k rounds, random
+// salt), 5 wrong tries = locked 15 minutes, session token stored
+// hashed, absolute expiry 6 hours after login (no sliding renewal).
+// PIN unlock is a one-time bootstrap ONLY while no staff user exists:
+// Mike logs in with PIN once, creates the first admin username, and
+// from then on PIN is refused.
+const STAFF_SESSION_MS = 6 * 3600_000;
+const STAFF_MAX_FAILS = 5, STAFF_LOCK_MS = 15 * 60_000;
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (t: string) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+async function passwordHash(password: string, saltB64?: string) {
+  const salt = saltB64 ? unb64(saltB64) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password),
+    "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: 210000 }, key, 256);
+  return { salt: b64(salt), hash: b64(new Uint8Array(bits)) };
+}
+const validUsername = (u: string) => /^[a-z0-9._-]{3,30}$/.test(u);
+async function staffUserCount(): Promise<number> {
+  const { count, error } = await db.from("gift_staff_users")
+    .select("id", { count: "exact", head: true });
+  logDbError("staff-user-count", error);
+  return count ?? 0;
+}
+async function makeStaffSession(name: string, username: string, role: string) {
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const token = b64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const expiresAt = new Date(Date.now() + STAFF_SESSION_MS).toISOString();
+  const { error } = await db.from("gift_staff_sessions").insert({
+    token_hash: await sha256(token), username, display_name: name, role,
+    expires_at: expiresAt });
+  if (error) { logDbError("staff-session-save", error); return null; }
+  return { staffToken: token, employeeName: name, username, role, expiresAt };
+}
+async function staffLogin(req: Request, b: any, ip: string) {
+  const username = clean(b.username, 30).toLowerCase();
+  const password = String(b.password ?? "");
+  if (!validUsername(username) || !password || password.length > 200)
+    return fail(req, "Wrong username or password.", 403);
+  if (await rateLimited(`gift-staff-login:${ip}`, 20))
+    return fail(req, "Too many tries. Please wait.", 429);
+  const { data: user } = await db.from("gift_staff_users").select("*")
+    .eq("username", username).eq("active", true).maybeSingle();
+  // Hash even for unknown users so timing does not reveal usernames.
+  const check = await passwordHash(password, user?.password_salt);
+  const locked = user?.locked_until && new Date(user.locked_until).getTime() > Date.now();
+  if (!user || locked || !timingSafeEq(check.hash, user.password_hash)) {
+    if (user && !locked) {
+      const fails = (user.failed_attempts ?? 0) + 1;
+      await db.from("gift_staff_users").update({
+        failed_attempts: fails >= STAFF_MAX_FAILS ? 0 : fails,
+        locked_until: fails >= STAFF_MAX_FAILS
+          ? new Date(Date.now() + STAFF_LOCK_MS).toISOString() : null,
+        updated_at: new Date().toISOString(),
+      }).eq("id", user.id);
+    }
+    await audit("gift-staff-login-wrong", `gift-staff-login:${ip}`, { username });
+    return fail(req, locked
+      ? "Locked. Too many wrong tries — wait 15 minutes."
+      : "Wrong username or password.", 403);
+  }
+  await db.from("gift_staff_users").update({ failed_attempts: 0,
+    locked_until: null, last_login_at: new Date().toISOString(),
+    updated_at: new Date().toISOString() }).eq("id", user.id);
+  const session = await makeStaffSession(user.display_name, user.username, user.role);
+  if (!session) return fail(req, GENERIC, 500);
+  await audit("gift-staff-login", `gift-staff:${ip}`, { by: user.display_name });
+  return json(req, { ok: true, ...session });
+}
+async function verifyStaffPin(b: any): Promise<{ name: string } | null> {
   const pin = clean(b.pin, 20);
   if (!/^\d{4,10}$/.test(pin)) return null;
   const { data: rows } = await db.from("kiosk_staff_pins").select("*").eq("active", true);
@@ -1179,30 +1251,63 @@ async function verifyStaff(b: any): Promise<{ name: string } | null> {
   return null;
 }
 async function staffUnlock(req: Request, b: any, ip: string) {
+  // Bootstrap only: once a username exists, PIN no longer opens staff.
+  if (await staffUserCount() > 0)
+    return fail(req, "Use your username and password.", 403);
   if (await rateLimited(`gift-staff-pin:${ip}`, 10))
     return fail(req, "Too many PIN tries. Please wait.", 429);
-  const staff = await verifyStaff(b);
+  const staff = await verifyStaffPin(b);
   if (!staff) {
     await audit("gift-staff-pin-wrong", `gift-staff-pin:${ip}`, {});
     return fail(req, "Wrong PIN.", 403);
   }
-  const token = crypto.randomUUID();
-  const { error } = await db.from("kiosk_oauth_tokens").upsert({
-    provider: `gift-staff:${token}`,
-    access_token: JSON.stringify({ name: staff.name }),
-    expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
-    updated_at: new Date().toISOString(),
-  });
-  if (error) { logDbError("staff-token-save", error); return fail(req, GENERIC, 500); }
-  return json(req, { ok: true, staffToken: token, employeeName: staff.name });
+  const session = await makeStaffSession(staff.name, "bootstrap", "admin");
+  if (!session) return fail(req, GENERIC, 500);
+  return json(req, { ok: true, ...session, needsSetup: true });
 }
-async function staffAuth(b: any): Promise<{ name: string } | null> {
+async function staffAuth(b: any): Promise<{ name: string; username: string; role: string } | null> {
   const t = clean(b.staffToken, 80);
   if (!t) return null;
-  const { data } = await db.from("kiosk_oauth_tokens").select("*")
-    .eq("provider", `gift-staff:${t}`).maybeSingle();
-  if (!data || new Date(data.expires_at).getTime() < Date.now()) return null;
-  try { return JSON.parse(data.access_token || "{}"); } catch { return null; }
+  const { data } = await db.from("gift_staff_sessions").select("*")
+    .eq("token_hash", await sha256(t)).maybeSingle();
+  if (!data) return null;
+  if (new Date(data.expires_at).getTime() < Date.now()) {
+    await db.from("gift_staff_sessions").delete().eq("id", data.id);
+    return null;
+  }
+  return { name: data.display_name, username: data.username, role: data.role };
+}
+async function staffLogout(req: Request, b: any) {
+  const t = clean(b.staffToken, 80);
+  if (t) await db.from("gift_staff_sessions").delete()
+    .eq("token_hash", await sha256(t));
+  return json(req, { ok: true });
+}
+async function staffCreateUser(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff || staff.role !== "admin")
+    return fail(req, "Only an admin can add staff logins.", 403);
+  const username = clean(b.newUsername, 30).toLowerCase();
+  const name = clean(b.newName, 60);
+  const password = String(b.newPassword ?? "");
+  const role = b.newRole === "admin" ? "admin" : "staff";
+  if (!validUsername(username))
+    return fail(req, "Username: 3-30 letters, numbers, dot, dash or underscore.", 400);
+  if (!name) return fail(req, "Enter the worker's name.", 400);
+  if (password.length < 8 || password.length > 200)
+    return fail(req, "Password must be at least 8 characters.", 400);
+  const { salt, hash } = await passwordHash(password);
+  const { error } = await db.from("gift_staff_users").upsert({
+    username, display_name: name, password_salt: salt, password_hash: hash,
+    role, active: true, failed_attempts: 0, locked_until: null,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: "username" });
+  if (error) { logDbError("staff-create-user", error); return fail(req, GENERIC, 500); }
+  // Password reset kills that worker's live sessions.
+  await db.from("gift_staff_sessions").delete().eq("username", username);
+  await audit("gift-staff-user-saved", `gift-staff:${ip}`,
+    { by: staff.name, username, role });
+  return json(req, { ok: true, message: `Login saved for ${name} (${username}).` });
 }
 const staffOrderView = (o: any) => ({
   id: o.id, code: o.public_code, status: o.status,
@@ -1226,7 +1331,7 @@ const staffOrderView = (o: any) => ({
 });
 async function staffSearch(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
-  if (!staff) return fail(req, "Staff sign-in expired. Enter your PIN again.", 403);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
   if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
   const q = clean(b.query, 80);
   const qDigits = digits(q);
@@ -1249,7 +1354,7 @@ async function staffSearch(req: Request, b: any, ip: string) {
 }
 async function staffOrderAction(req: Request, b: any, ip: string, action: string) {
   const staff = await staffAuth(b);
-  if (!staff) return fail(req, "Staff sign-in expired. Enter your PIN again.", 403);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
   const id = clean(b.orderId, 60);
   const { data: order } = await db.from("gift_money_orders").select("*").eq("id", id).maybeSingle();
   if (!order) return fail(req, "Gift not found.", 404);
@@ -1370,6 +1475,9 @@ Deno.serve(async (req: Request) => {
       case "create-manual": return await createManual(req, b, ip);
       case "manual-claim": return await manualClaim(req, b, ip);
       case "gift-status": return await giftStatus(req, b, ip);
+      case "staff-login": return await staffLogin(req, b, ip);
+      case "staff-logout": return await staffLogout(req, b);
+      case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
       case "staff-search": return await staffSearch(req, b, ip);
       case "staff-resend-text":

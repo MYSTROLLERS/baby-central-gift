@@ -31,9 +31,31 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
   <div id="msg" class="err"></div><div id="ok" class="ok"></div>
 
   <section class="card" id="pinCard">
-    <label for="pin">Your staff PIN (same as Lightspeed)</label>
-    <input id="pin" type="password" inputmode="numeric" autocomplete="off">
-    <p><button id="unlockBtn" style="width:100%">Unlock</button></p>
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" autocapitalize="none">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <p><button id="unlockBtn" style="width:100%">Log in</button></p>
+    <p><small>First time only: leave username blank, put your staff PIN
+    in the password box, and tap Log in to create the first login.</small></p>
+  </section>
+
+  <section class="card hidden" id="sessionCard">
+    <div class="row" style="align-items:center">
+      <div><b id="who"></b><br><small id="lockIn"></small></div>
+      <button id="logoutBtn" class="grey">Log out now</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="userCard">
+    <b id="userCardTitle">Add staff login</b>
+    <label for="newName">Worker name</label><input id="newName">
+    <label for="newUsername">Username</label>
+    <input id="newUsername" autocapitalize="none" autocomplete="off">
+    <label for="newPassword">Password (at least 8 characters)</label>
+    <input id="newPassword" type="password" autocomplete="new-password">
+    <label class="check"><input type="checkbox" id="newAdmin"> Admin (can add logins)</label>
+    <p><button id="createUserBtn" style="width:100%">Save login</button></p>
   </section>
 
   <section class="card hidden" id="searchCard">
@@ -63,7 +85,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 "use strict";
 const CFG=window.GIFT_CONFIG||{}; const $=(id)=>document.getElementById(id);
 const DEMO=new URLSearchParams(location.search).has("demo");
-let staffToken="";
+let staffToken="",expiresAt=0,lockTimer=null;
 function show(id,t){const e=$(id);e.textContent=t||"";e.style.display=t?"block":"none";}
 async function api(action,body){
   if(DEMO) return demoApi(action,body);
@@ -74,7 +96,9 @@ async function api(action,body){
   return d;
 }
 function demoApi(action){
-  if(action==="staff-unlock") return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike"});
+  if(action==="staff-login"||action==="staff-unlock") return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike",role:"admin",expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
+  if(action==="staff-create-user") return Promise.resolve({ok:true,message:"Login saved (demo)."});
+  if(action==="staff-logout") return Promise.resolve({ok:true});
   if(action==="staff-search") return Promise.resolve({ok:true,orders:[
     {id:"1",code:"GM-ABC123",status:"fulfilled",recipientName:"Sarah Cohen",recipientPhone:"9175551234",
      buyerName:"Sara Levi",buyerPhone:"7185559876",fromName:"Aunt Sara",message:"Mazel tov!",
@@ -91,15 +115,51 @@ function demoApi(action){
      error:"balance-verify 0 balance moved 0 cents",createdAt:new Date().toISOString(),textPreview:""}]});
   return Promise.resolve({ok:true,message:"Done (demo).",textStatus:"manual_pending"});
 }
-$("pin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("unlockBtn").click();}});
+function lockNow(msg){
+  staffToken="";clearInterval(lockTimer);
+  $("pinCard").classList.remove("hidden");
+  $("sessionCard").classList.add("hidden");
+  $("userCard").classList.add("hidden");
+  $("searchCard").classList.add("hidden");$("list").innerHTML="";
+  if(msg)show("msg",msg);
+}
+function tickLock(){
+  const left=expiresAt-Date.now();
+  if(left<=0){lockNow("Locked after 6 hours. Log in again.");return;}
+  const h=Math.floor(left/3600e3),m=Math.floor(left%3600e3/60e3);
+  $("lockIn").textContent="Auto-lock in "+h+"h "+String(m).padStart(2,"0")+"m";
+}
+["username","password"].forEach(id=>$(id).addEventListener("keydown",
+  e=>{if(e.key==="Enter"){e.preventDefault();$("unlockBtn").click();}}));
 $("unlockBtn").onclick=async()=>{
-  show("msg",""); 
+  show("msg","");
   try{
-    const d=await api("staff-unlock",{pin:$("pin").value.trim()});
-    staffToken=d.staffToken;
-    $("pinCard").classList.add("hidden"); $("searchCard").classList.remove("hidden");
-    show("ok","Hello "+d.employeeName+".");
+    const u=$("username").value.trim(),pw=$("password").value;
+    const d=u?await api("staff-login",{username:u,password:pw})
+             :await api("staff-unlock",{pin:pw.trim()});
+    staffToken=d.staffToken;expiresAt=new Date(d.expiresAt).getTime();
+    $("password").value="";
+    $("pinCard").classList.add("hidden");
+    $("sessionCard").classList.remove("hidden");
+    $("searchCard").classList.remove("hidden");
+    $("who").textContent="Logged in: "+d.employeeName;
+    if(d.role==="admin")$("userCard").classList.remove("hidden");
+    if(d.needsSetup){$("newAdmin").checked=true;
+      $("userCardTitle").textContent="Create your admin login now";
+      show("ok","Hello "+d.employeeName+". Create your username below — PIN will stop working after that.");}
+    else show("ok","Hello "+d.employeeName+".");
+    tickLock();clearInterval(lockTimer);lockTimer=setInterval(tickLock,30000);
     search();
+  }catch(e){show("msg",e.message);}
+};
+$("logoutBtn").onclick=async()=>{try{await api("staff-logout",{});}catch(e){}lockNow("Logged out.");};
+$("createUserBtn").onclick=async()=>{
+  show("msg","");show("ok","");
+  try{
+    const d=await api("staff-create-user",{newName:$("newName").value.trim(),
+      newUsername:$("newUsername").value.trim(),newPassword:$("newPassword").value,
+      newRole:$("newAdmin").checked?"admin":"staff"});
+    $("newPassword").value="";show("ok",d.message||"Login saved.");
   }catch(e){show("msg",e.message);}
 };
 async function search(){
@@ -107,7 +167,7 @@ async function search(){
   try{
     const d=await api("staff-search",{query:$("q").value.trim(),status:$("status").value,showArchived:$("showArchived").checked});
     render(d.orders||[]);
-  }catch(e){show("msg",e.message);}
+  }catch(e){if(/expired|Log in/.test(e.message))lockNow(e.message);else show("msg",e.message);}
 }
 $("searchBtn").onclick=search;
 $("showArchived").onchange=search;
