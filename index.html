@@ -329,7 +329,7 @@ function showManualPay(d){
   $("manualQr").alt=(d.paymentMethod==="venmo"?"Venmo":"Zelle")+" QR code";
   const amt=parseFloat(String(d.paymentAmount).replace(/[^0-9.]/g,""))||0;
   const amtStr=amt.toFixed(2);
-  const venmoUrl="https://venmo.com/u/babycentral?txn=pay&amount="+amtStr+"&note="+encodeURIComponent(d.code);
+  const venmoUrl="https://venmo.com/babycentral?txn=pay&amount="+amtStr+"&note="+encodeURIComponent(d.code);
   const zelleData=btoa(JSON.stringify({name:"BABY CENTRAL LLC",token:"info@babycentralny.com",action:"payment",amount:amtStr,memo:d.code}));
   const qrPayload=d.paymentMethod==="venmo"?venmoUrl:"https://enroll.zellepay.com/qr-codes?data="+zelleData;
   const box=$("manualQrBox"); box.innerHTML="";
