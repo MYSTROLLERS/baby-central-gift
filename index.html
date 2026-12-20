@@ -66,6 +66,13 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .payopts button.picked{border-color:#c2437f;background:#fdeef4}
 .manualpay{text-align:center}.manualpay img{width:100%;max-width:260px;height:auto}
 .codebox{font-size:24px;font-weight:800;letter-spacing:.06em;background:#fff7fa;border:2px dashed #c2437f;border-radius:14px;padding:14px;margin:12px 0}
+.notfound{background:#fdecec;border:2px solid #f3b8b8;border-radius:16px;padding:16px;margin:14px 0;text-align:center}
+.notfound .big{color:#8a1f1f;margin:0 0 6px}
+.notfound p{margin:0 0 14px}
+.notfound .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.notfound a{display:block;text-decoration:none;font-weight:800;font-size:17px;border-radius:14px;padding:15px 8px}
+.notfound .callbtn{background:#2e9e62;color:#fff}
+.notfound .textbtn{background:#14507a;color:#fff}
 </style>
 </head>
 <body>
@@ -247,11 +254,31 @@ async function search(body, btn){
   showErr(""); btn.disabled=true; btn.textContent="Searching…";
   try {
     const d = await api("search-customer", body);
-    renderResults(d.customers || []);
-    if (!(d.customers||[]).length)
-      showErr("No account found. Please call the store at 718-372-2229 to add your friend to our system.", body.cell?"cell":"custName");
+    if ((d.customers||[]).length) renderResults(d.customers);
+    else showNotFound(body);
   } catch(e){ showErr(e.message, body.cell?"cell":"custName"); }
   btn.disabled=false; btn.textContent = body.cell ? "Search by cell number" : "Search by name";
+}
+function showNotFound(body){
+  renderResults([]);
+  const who = body.name ? body.name : ("cell " + body.cell);
+  const textBody = "Hi Baby Central, please add " + who +
+    " to your system so I can send them a gift certificate.";
+  const card=document.createElement("div"); card.className="notfound"; card.id="notFound";
+  const h=document.createElement("p"); h.className="big"; h.textContent="Customer not found";
+  const p=document.createElement("p");
+  p.textContent="Please call or text Baby Central at 718-372-2229 and we will add them to our system.";
+  const actions=document.createElement("div"); actions.className="actions";
+  const call=document.createElement("a"); call.className="callbtn";
+  call.href="tel:+17183722229"; call.textContent="Call Baby Central";
+  const text=document.createElement("a"); text.className="textbtn";
+  text.href="sms:+17183722229?&body="+encodeURIComponent(textBody);
+  text.textContent="Text Baby Central";
+  actions.append(call,text); card.append(h,p,actions);
+  $("results").appendChild(card);
+  const field=$(body.cell?"cell":"custName");
+  field.classList.add("field-error"); field.setAttribute("aria-invalid","true");
+  card.scrollIntoView({behavior:"smooth",block:"center"});
 }
 function renderResults(list){
   picked=null; $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
