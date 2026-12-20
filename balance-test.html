@@ -27,6 +27,12 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:700
 .result .who{font-size:18px;font-weight:700;margin:0}
 .result .amount{font-size:52px;font-weight:900;color:#14532d;margin:8px 0 2px}
 .result .note{color:#555;margin:4px 0 0}
+.result.owed{background:#fdf3e7;border-color:#e6c65c}
+.result.owed .amount{color:#8a5a00}
+.result .owed-msg{display:none;font-size:17px;font-weight:600;line-height:1.45;margin:12px 0 4px}
+.pay-btn{display:none;text-decoration:none}
+.pay-btn button{margin-top:10px}
+.call-btn{display:none;text-decoration:none}
 .field-error{border-color:#d92d20!important;outline:3px solid #f3b8b8!important;background:#fff5f5!important}
 footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 a{color:#14507a}
@@ -54,7 +60,10 @@ a{color:#14507a}
   <section class="result" id="result" aria-live="polite">
     <p class="who" id="who"></p>
     <p class="amount" id="amount"></p>
-    <p class="note">gift money available in store</p>
+    <p class="note" id="amountNote">gift money available in store</p>
+    <p class="owed-msg" id="owedMsg"></p>
+    <a class="pay-btn" id="payBtn" href="./"><button class="primary" type="button">Pay my balance here</button></a>
+    <a class="call-btn" id="callBtn" href="tel:7183722229"><button class="secondary" type="button">Call the store: 718-372-2229</button></a>
     <p class="note" id="asOf"></p>
     <button class="secondary" id="againBtn" type="button">Check another balance</button>
   </section>
@@ -77,8 +86,15 @@ function showErr(text,field){
 }
 document.addEventListener("input",()=>showErr(""));
 function showResult(data){
+  const owed=(data.owedCents||0)>0;
+  $("result").classList.toggle("owed",owed);
   $("who").textContent=data.displayName+(data.phoneLast4?" · cell ending "+data.phoneLast4:"");
-  $("amount").textContent=data.balance;
+  $("amount").textContent=owed?data.owed:data.balance;
+  $("amountNote").textContent=owed?"balance owed to the store":"gift money available in store";
+  $("owedMsg").textContent=owed?(data.message||"Please call the store at 718-372-2229, or pay your balance here."):"";
+  $("owedMsg").style.display=owed?"block":"none";
+  $("payBtn").style.display=owed?"block":"none";
+  $("callBtn").style.display=owed?"block":"none";
   $("asOf").textContent=data.asOf?"Checked "+new Date(data.asOf).toLocaleString([],{dateStyle:"medium",timeStyle:"short"}):"";
   $("result").style.display="block";
   $("result").scrollIntoView({behavior:"smooth",block:"center"});
@@ -92,7 +108,12 @@ async function check(){
   try{
     if(DEMO){
       await new Promise(r=>setTimeout(r,500));
-      showResult({displayName:"Sarah C.",phoneLast4:cell.slice(-4),balance:"$125",asOf:new Date().toISOString()});
+      if(new URLSearchParams(location.search).get("demo")==="owed")
+        showResult({displayName:"Sarah C.",phoneLast4:cell.slice(-4),balance:"$0",owedCents:7500,owed:"$75",
+          message:"You owe $75 to the store. Please call the store at 718-372-2229, or pay your balance here.",
+          asOf:new Date().toISOString()});
+      else
+        showResult({displayName:"Sarah C.",phoneLast4:cell.slice(-4),balance:"$125",asOf:new Date().toISOString()});
       return;
     }
     const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},

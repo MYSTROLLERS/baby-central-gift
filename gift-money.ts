@@ -583,8 +583,10 @@ async function searchCustomer(req: Request, b: any, ip: string) {
 // Hidden balance-test.html only; live gift page has no entry yet.
 // Exact 10-digit cell AND last name must both match one customer.
 // Read-only: never creates a credit account. Lightspeed deposit
-// balance is negative, so available gift money is -balance (floor $0).
-async function readCreditBalanceCents(customerId: string): Promise<number> {
+// balance is negative, so signed cents = -balance: positive is gift
+// money available, negative is money the customer OWES the store
+// (Mike Dec 20 2026: owed must say call the store or pay here).
+async function readCreditSignedCents(customerId: string): Promise<number> {
   const cust = await ls(`Customer/${customerId}.json?load_relations=["CreditAccount"]`,
     {}, "balance-customer-read");
   const c = cust.Customer;
@@ -601,7 +603,7 @@ async function readCreditBalanceCents(customerId: string): Promise<number> {
   const acct = await ls(`CreditAccount/${id}.json`, {}, "balance-credit-read");
   const a = acct.CreditAccount;
   if (!a || isTrue(a.giftCard)) throw new LsError("balance-credit-read", 0, "not a customer credit account");
-  return Math.max(0, Math.round(-(Number(a.balance) || 0) * 100));
+  return Math.round(-(Number(a.balance) || 0) * 100);
 }
 async function balanceLookup(req: Request, b: any, ip: string) {
   if (await rateLimited(`gift-balance:${ip}`, 10))
@@ -647,12 +649,19 @@ async function balanceLookup(req: Request, b: any, ip: string) {
   // Abadi accounts). Failing on ambiguity broke Mike's own test, so
   // show the combined gift money across the matched accounts.
   const customer = matches[0];
-  let balanceCents = 0;
+  let signedCents = 0;
   for (const m of matches.slice(0, 8))
-    balanceCents += await readCreditBalanceCents(String(m.customerID));
+    signedCents += await readCreditSignedCents(String(m.customerID));
+  const balanceCents = Math.max(0, signedCents);
+  const owedCents = Math.max(0, -signedCents);
   const masked = maskedCustomer(customer);
   return json(req, { ok: true, displayName: masked.displayName,
     phoneLast4: masked.phoneLast4, balanceCents, balance: money(balanceCents),
+    owedCents, owed: money(owedCents),
+    status: owedCents > 0 ? "owed" : balanceCents > 0 ? "available" : "zero",
+    ...(owedCents > 0 ? { message:
+      `You owe ${money(owedCents)} to the store. Please call the store ` +
+      `at 718-372-2229, or pay your balance here.` } : {}),
     asOf: new Date().toISOString() });
 }
 
