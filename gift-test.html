@@ -79,7 +79,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .choiceopts{display:grid;gap:10px;margin:10px 0}
 .choiceopts button,.choiceopts a{display:block;text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222;text-decoration:none;font-weight:800;font-size:19px;border-radius:14px;padding:16px}
 .choiceopts small{display:block;font-weight:400;color:#666;font-size:15px;margin-top:3px}
-.choiceopts button.picked{border-color:#2e9e62;background:#eefaf2}
+.choiceopts button.picked,.choiceopts a.picked{border-color:#2e9e62;background:#eefaf2}
 .choiceopts a{border-color:#2563eb;background:#eff6ff}
 </style>
 </head>
@@ -332,7 +332,9 @@ function showNotFound(body){
   card.scrollIntoView({behavior:"smooth",block:"center"});
 }
 function renderResults(list){
-  picked=null; giftMode=null; $("singleChoice").classList.remove("picked");
+  picked=null; giftMode=null; try{sessionStorage.removeItem("bcGroupChosen");}catch(e){}
+  $("singleChoice").classList.remove("picked","hidden");
+  $("groupChoice").classList.remove("picked");
   $("groupChoice").href="group.html";
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
@@ -358,7 +360,9 @@ function renderResults(list){
       $("recipientCellWrap").classList.toggle("hidden", !!c.hasCell);
       $("confirmText").textContent="This is the right customer: "+c.displayName+
         (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
-      giftMode=null; $("singleChoice").classList.remove("picked");
+      giftMode=null; try{sessionStorage.removeItem("bcGroupChosen");}catch(e){}
+      $("singleChoice").classList.remove("picked","hidden");
+      $("groupChoice").classList.remove("picked");
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
       $("groupChoice").href="group.html#sel="+encodeURIComponent(c.selectionToken);
@@ -370,7 +374,20 @@ function renderResults(list){
   });
 }
 
+function lockGroupChoice(){
+  giftMode="group";
+  try{sessionStorage.setItem("bcGroupChosen","1");}catch(e){}
+  $("singleChoice").classList.add("hidden");
+  $("groupChoice").classList.add("picked");
+  $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
+  $("choiceFor").textContent=$("choiceFor").textContent.replace("choose one:","group gift chosen:");
+}
+$("groupChoice").addEventListener("click",lockGroupChoice);
+window.addEventListener("pageshow",()=>{
+  try{if(sessionStorage.getItem("bcGroupChosen")==="1") lockGroupChoice();}catch(e){}
+});
 $("singleChoice").onclick=()=>{
+  if(giftMode==="group") return;
   giftMode="single"; $("singleChoice").classList.add("picked");
   $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
   updatePay(); $("step2").scrollIntoView({behavior:"smooth"});
