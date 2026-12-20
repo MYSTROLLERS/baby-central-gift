@@ -598,7 +598,7 @@ const publicCode = () =>
 
 const MANUAL_METHODS = ["venmo", "zelle"];
 const manualPaymentCents = (method: string, amountCents: number) =>
-  method === "venmo" ? Math.round(amountCents * 1.03) : amountCents;
+  method === "venmo" ? amountCents + Math.round(amountCents * 0.019) + 10 : amountCents;
 const methodLabel = (method: string) =>
   method === "venmo" ? "Venmo" : method === "zelle" ? "Zelle" : "Card / Stripe";
 

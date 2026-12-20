@@ -136,7 +136,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     <label>How do you want to pay?</label>
     <div class="payopts" id="payOptions">
       <button type="button" data-method="card" class="picked">Card, Apple Pay, or Google Pay<small>Secure payment on the next screen</small></button>
-      <button type="button" data-method="venmo">Venmo<small id="venmoHint">Add 3% fee</small></button>
+      <button type="button" data-method="venmo">Venmo<small id="venmoHint">Add 1.9% + $0.10 fee</small></button>
       <button type="button" data-method="zelle">Zelle<small>No fee</small></button>
     </div>
     <label class="check"><input type="checkbox" id="confirm">
@@ -223,7 +223,7 @@ function demoApi(action, body){
   if (action==="create-checkout") return Promise.resolve({ok:true,code:"GM-DEMO1",checkoutUrl:"#demo-paid"});
   if (action==="create-manual") return Promise.resolve({ok:true,code:"GM-DEMO2",status:"pending_payment",
     paymentMethod:body.paymentMethod,amount:money(body.amountCents),
-    paymentAmount:money(body.paymentMethod==="venmo"?Math.round(body.amountCents*1.03):body.amountCents)});
+    paymentAmount:money(body.paymentMethod==="venmo"?body.amountCents+Math.round(body.amountCents*0.019)+10:body.amountCents)});
   if (action==="manual-claim") return Promise.resolve({ok:true,code:body.code,status:"manual_pending"});
   if (action==="gift-status") return Promise.resolve({ok:true,code:body.code,status:"fulfilled",
     amount:"$100",fromName:"Aunt Sara",recipientFirstName:"Sarah",textSent:true});
@@ -323,8 +323,8 @@ $("message").oninput=()=>{
     updatePay(); };
 });
 function updatePay(){
-  const venmoCents=Math.round(amountCents*1.03);
-  $("venmoHint").textContent="Add 3% fee — "+money(amountCents)+" gift = "+money(venmoCents);
+  const venmoCents=amountCents+Math.round(amountCents*0.019)+10;
+  $("venmoHint").textContent="Add 1.9% + $0.10 fee — "+money(amountCents)+" gift = "+money(venmoCents);
   $("payBtn").textContent = payMethod==="venmo" ? "Continue with Venmo — "+money(venmoCents)
     : payMethod==="zelle" ? "Continue with Zelle — "+money(amountCents)
     : "Pay "+money(amountCents)+" securely";
@@ -374,7 +374,7 @@ function showManualPay(d){
   if(window.QRCode){ new QRCode(box,{text:qrPayload,width:260,height:260,correctLevel:QRCode.CorrectLevel.M});
     $("manualQr").style.display="none"; } else { $("manualQr").style.display=""; }
   $("manualHandle").innerHTML=d.paymentMethod==="venmo"
-    ? "@babycentral<br><strong>Includes 3% fee. Gift amount: "+d.amount+"</strong>"
+    ? "@babycentral<br><strong>Includes 1.9% + $0.10 fee. Gift amount: "+d.amount+"</strong>"
     : "info@babycentralny.com<br><strong>No fee</strong>";
   $("manualAction").innerHTML=d.paymentMethod==="venmo"
     ? '<a href="'+venmoUrl+'" target="_blank" rel="noopener">Open Venmo — amount filled in</a>'
