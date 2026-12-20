@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TEST — Group Gifting Gift Certificate</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff7fa;color:#222}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+.testbar{background:#222;color:#fff;text-align:center;font-weight:800;padding:10px;font-size:16px}
+header{text-align:center;padding:16px 16px 2px}header img{max-width:230px;width:62%}
+h1{font-size:30px;margin:8px 0 4px}.sub{color:#555;margin:0 0 8px;font-size:16px}
+main{max-width:560px;margin:0 auto;padding:10px 16px 44px}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.tabs button{background:#fff;border:2px solid #e3e3e3;border-radius:999px;padding:11px 4px;font-weight:800;font-size:15px}
+.tabs button.picked{border-color:#c2437f;background:#fdeef4}
+.card{background:#fff;border:1px solid #f0d7e2;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.step{font-size:13px;font-weight:800;letter-spacing:.08em;color:#c2437f;text-transform:uppercase;margin:0 0 8px}
+label{display:block;font-weight:700;margin:14px 0 6px}
+input,textarea{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;border-radius:12px}
+button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:800;padding:15px 18px;width:100%}
+.primary{background:#2563eb;color:#fff}.pink{background:#e56b9f;color:#fff}.green{background:#2e9e62;color:#fff}.secondary{background:#eef6fb;color:#14507a}
+.linkbtn{background:none;color:#14507a;text-decoration:underline;font-size:15px;padding:10px}
+.amounts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0}
+.amounts button{background:#fff;border:2px solid #e3e3e3;color:#222;padding:16px 2px}
+.amounts button.picked{border-color:#c2437f;background:#fdeef4}
+.customrow{display:flex;align-items:center;gap:8px;border:1.5px solid #ccc;border-radius:12px;padding:0 13px;background:#fff}
+.customrow span{font-size:20px;font-weight:800;color:#c2437f}.customrow input{border:0;padding-left:0}
+.hint{color:#666;font-size:14px;margin:6px 0 0}.big{font-size:34px;font-weight:900;color:#e56b9f;text-align:center;margin:8px 0}
+.bar{height:26px;background:#ececf3;border-radius:999px;overflow:hidden}.bar i{display:block;height:100%;background:#2e9e62;border-radius:999px;transition:width .4s}
+.center{text-align:center}.row{display:flex;justify-content:space-between;padding:9px 2px;border-bottom:1px solid #f1e3ea;font-size:17px}
+.row small{display:block;color:#777;font-size:14px}
+.sharebox{background:#fff7fa;border:2px dashed #c2437f;border-radius:14px;padding:14px;word-break:break-all;font-weight:700;text-align:center;margin:12px 0}
+.payopts{display:grid;gap:10px;margin:10px 0}.payopts button{text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222}
+.payopts button small{display:block;font-weight:400;color:#666;margin-top:3px}.payopts button.picked{border-color:#c2437f;background:#fdeef4}
+.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0;display:none;font-weight:700}
+.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:12px;padding:14px;margin:12px 0;display:none;font-weight:700}
+.field-error{border-color:#d92d20!important;outline:3px solid #f3b8b8!important;background:#fff5f5!important}
+.hidden{display:none!important}
+.textpreview{background:#eef6fb;border-radius:16px;padding:16px;font-size:16px;line-height:1.45;white-space:pre-wrap}
+footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
+.result{width:100%;text-align:left;border:2px solid #2e9e62;background:#eefaf2;border-radius:14px;padding:14px;margin:10px 0;font-weight:700}
+.result small{display:block;color:#666;font-weight:400;margin-top:3px}
+</style></head><body>
+<div class="stripes"></div><div class="testbar">TEST SITE — DEMO ONLY — NO REAL PAYMENT</div>
+<header><img src="logo.png" alt="Baby Central"><h1>Group Gifting</h1>
+<p class="sub">Friends chip in together. One big Gift Certificate!</p></header>
+<main>
+<div class="tabs">
+<button id="tabStart" class="picked">1. Start It</button>
+<button id="tabGroup">2. Share It</button>
+<button id="tabChip">3. Chip In</button>
+</div>
+<div id="msg" class="err"></div><div id="done" class="ok"></div>
+
+<section class="card" id="viewStart">
+<p class="step">Step 1 — Start a group gift</p>
+<label>Who is it for? Find your friend by cell number</label>
+<input id="friendCell" type="tel" inputmode="tel" value="917-555-1234">
+<p style="margin:12px 0 0"><button class="secondary" id="searchBtn">Search by cell number</button></p>
+<div id="friendResult"></div>
+<label>Gift Certificate goal</label>
+<div class="amounts" id="goalAmounts"></div>
+<label>Or enter a goal</label>
+<div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="25" max="5000" placeholder="500"></div>
+<p class="hint">Money goes into her Baby Central account when the group gift is complete.</p>
+<label>Your name (organizer)</label><input id="organizer" value="You">
+<label>Group gift title</label><input id="title" value="Sarah's Baby Gift">
+<label>Finish by (optional)</label><input id="deadline" type="date">
+<p style="margin:16px 0 0"><button class="primary" id="createBtn">Create Group Gift — TEST</button></p>
+<p class="hint center">You get a link to share with family &amp; friends.</p>
+</section>
+
+<section class="card hidden" id="viewGroup">
+<p class="step">Step 2 — Share it</p>
+<h2 class="center" id="groupTitle" style="margin:4px 0">Sarah's Baby Gift</h2>
+<p class="center hint">Gift Certificate for <span id="groupFriend">Sarah Cohen</span></p>
+<div class="big" id="progressText">$350 of $500</div>
+<div class="bar"><i id="progressBar" style="width:70%"></i></div>
+<p class="center" style="font-weight:800" id="progressSub">70% there — $150 to go!</p>
+<div id="contributors"></div>
+<div class="sharebox">gift.mystrollers.com/group/TEST-SARAH</div>
+<button class="primary" id="copyLinkBtn">Copy Share Link</button>
+<p style="margin:12px 0 0"><button class="pink" id="goChipBtn">Chip In</button></p>
+<p class="hint center">When complete, Sarah gets one text with everyone's names &amp; messages.</p>
+</section>
+
+<section class="card hidden" id="viewChip">
+<p class="step">Step 3 — Friends chip in</p>
+<h2 class="center" style="margin:4px 0">Chip In</h2>
+<p class="center hint" id="chipProgress"></p>
+<label>How much?</label><div class="amounts" id="chipAmounts"></div>
+<label>Or enter an amount</label>
+<div class="customrow"><span>$</span><input id="chipCustom" type="number" inputmode="numeric" min="5" max="1000" placeholder="75"></div>
+<label>Your name</label><input id="chipName" placeholder="Rachel">
+<label>Message (optional)</label><textarea id="chipMessage" rows="2" placeholder="Mazal Tov!"></textarea>
+<label>How do you want to pay? (TEST)</label>
+<div class="payopts" id="payOptions">
+<button type="button" data-method="card" class="picked">Card, Apple Pay, or Google Pay<small>TEST — no real payment</small></button>
+<button type="button" data-method="venmo">Venmo<small id="venmoHint">Add 1.9% + $0.10 Venmo fees</small></button>
+<button type="button" data-method="zelle">Zelle<small>No fee</small></button>
+</div>
+<button class="pink" id="chipBtn">Chip In $50 — TEST</button>
+<p class="hint center">Demo only. Tapping Chip In adds you to the group gift. No money moves.</p>
+</section>
+
+<section class="card hidden" id="viewComplete">
+<p class="step">Complete — TEST</p>
+<h2 class="center">🎉 Goal reached!</h2>
+<p class="center" id="completeText"></p>
+<label>Text your friend would receive:</label>
+<div class="textpreview" id="textPreview"></div>
+<p style="margin:16px 0 0"><button class="green" id="backGroupBtn">Back to Group Gift</button></p>
+</section>
+
+<button class="linkbtn" id="resetBtn">Reset demo</button>
+</main>
+<footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229<br>TEST SITE — sample only</footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const money=n=>"$"+(Number.isInteger(n)?n:n.toFixed(2));
+const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const seed=()=>({friend:"Sarah Cohen",goal:500,title:"Sarah's Baby Gift",deadline:"",
+ contributors:[{name:"Aunt Sara",amount:100,message:"Mazal Tov!"},{name:"Rachel",amount:75,message:"Congratulations!"},{name:"Miriam",amount:50,message:"Best wishes"},{name:"You",amount:125,message:""}]});
+let state; try{state=JSON.parse(localStorage.getItem("bcGroupGiftTest"))||seed()}catch(e){state=seed()}
+let goal=state.goal||500, chip=50, method="card", friendPicked=true;
+function save(){try{localStorage.setItem("bcGroupGiftTest",JSON.stringify(state))}catch(e){}}
+function total(){return state.contributors.reduce((s,c)=>s+c.amount,0)}
+function show(view){
+ ["Start","Group","Chip","Complete"].forEach(v=>$("view"+v).classList.toggle("hidden",v!==view));
+ ["Start","Group","Chip"].forEach(v=>$("tab"+v).classList.toggle("picked",v===view));
+ window.scrollTo({top:0,behavior:"smooth"});
+}
+function err(t,field){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
+ m.textContent=t||"";m.style.display=t?"block":"none";
+ if(t&&field){const el=$(field);el.classList.add("field-error");el.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>el.focus(),300)}}
+function ok(t){const m=$("done");m.textContent=t||"";m.style.display=t?"block":"none";if(t)m.scrollIntoView({behavior:"smooth",block:"center"})}
+document.addEventListener("input",()=>err(""));
+function amountButtons(el,values,get,set){
+ el.innerHTML=values.map(v=>'<button type="button" data-v="'+v+'" class="'+(get()===v?"picked":"")+'">$'+v+"</button>").join("");
+ el.querySelectorAll("button").forEach(b=>b.onclick=()=>{set(+b.dataset.v);render()});
+}
+function venmoTotal(a){return a+Math.round(a*1.9)/100+0.10}
+function render(){
+ amountButtons($("goalAmounts"),[250,500,750,1000],()=>goal,v=>{goal=v;$("goalCustom").value=""});
+ amountButtons($("chipAmounts"),[25,50,100,150],()=>chip,v=>{chip=v;$("chipCustom").value=""});
+ const t=total(),pct=Math.min(100,Math.round(t/state.goal*100)),left=Math.max(0,state.goal-t);
+ $("groupTitle").textContent=state.title;$("groupFriend").textContent=state.friend;
+ $("progressText").textContent=money(t)+" of "+money(state.goal);
+ $("progressBar").style.width=pct+"%";
+ $("progressSub").textContent=left?pct+"% there — "+money(left)+" to go!":"100% — goal reached! 🎉";
+ $("chipProgress").textContent=money(t)+" of "+money(state.goal)+" collected — "+money(left)+" to go";
+ $("contributors").innerHTML=state.contributors.map(c=>
+  '<div class="row"><span>'+esc(c.name)+(c.message?'<small>"'+esc(c.message)+'"</small>':"")+"</span><strong>"+money(c.amount)+"</strong></div>").join("");
+ $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+money(chip)+" chip in = "+money(venmoTotal(chip));
+ $("chipBtn").textContent="Chip In "+money(method==="venmo"?venmoTotal(chip):chip)+" — TEST";
+ document.querySelectorAll("#payOptions button").forEach(b=>b.classList.toggle("picked",b.dataset.method===method));
+ save();
+}
+$("searchBtn").onclick=()=>{
+ const digits=$("friendCell").value.replace(/\D/g,"");
+ if(digits.length!==10)return err("Please enter your friend's full 10-digit cell number.","friendCell");
+ friendPicked=true;
+ $("friendResult").innerHTML='<button class="result" type="button">✓ Sarah Cohen<small>Brooklyn, NY · cell ending '+digits.slice(-4)+' · TEST customer</small></button>';
+ ok("");render();
+};
+$("goalCustom").oninput=e=>{const v=+e.target.value;if(v>0)goal=v;render()};
+$("chipCustom").oninput=e=>{const v=+e.target.value;if(v>0)chip=v;render()};
+document.querySelectorAll("#payOptions button").forEach(b=>b.onclick=()=>{method=b.dataset.method;render()});
+$("createBtn").onclick=()=>{
+ if(!friendPicked)return err("Please search and pick your friend first.","friendCell");
+ if(!(goal>=25))return err("Please pick a goal of $25 or more.","goalCustom");
+ state.goal=goal;state.title=$("title").value.trim()||"Group Gift";state.deadline=$("deadline").value;
+ const org=$("organizer").value.trim()||"You";
+ const last=state.contributors[state.contributors.length-1];
+ if(last&&last.name==="You")last.name=org;
+ err("");render();show("Group");ok("TEST group gift created. Share the link with family & friends.");
+};
+$("copyLinkBtn").onclick=async()=>{
+ const link="https://gift.mystrollers.com/group/TEST-SARAH";
+ try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!"}
+ catch(e){$("copyLinkBtn").textContent=link}
+ setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2000);
+};
+$("goChipBtn").onclick=()=>{ok("");show("Chip")};
+$("chipBtn").onclick=()=>{
+ const name=$("chipName").value.trim();
+ if(!(chip>=5))return err("Please chip in $5 or more.","chipCustom");
+ if(!name)return err("Please enter your name.","chipName");
+ state.contributors.push({name:name,amount:chip,message:$("chipMessage").value.trim()});
+ err("");render();
+ if(total()>=state.goal){
+   $("completeText").textContent=money(total())+" goes into "+state.friend.split(" ")[0]+"'s Baby Central account. (TEST — no money moved.)";
+   const names=state.contributors.map(c=>c.name).join(", ");
+   const msgs=state.contributors.filter(c=>c.message).map(c=>c.name+': "'+c.message+'"').join("\n");
+   $("textPreview").textContent="Hey "+state.friend.split(" ")[0]+", please confirm you received this message. This is Baby Central. You received a "+money(total())+" gift certificate to your account from "+names+"."+(msgs?"\nMessages:\n"+msgs:"");
+   show("Complete");
+ }else{show("Group");ok("Thank you, "+name+"! Your "+money(chip)+" chip in was added. (TEST)")}
+};
+$("backGroupBtn").onclick=()=>show("Group");
+$("tabStart").onclick=()=>show("Start");$("tabGroup").onclick=()=>show("Group");$("tabChip").onclick=()=>show("Chip");
+$("resetBtn").onclick=()=>{state=seed();goal=500;chip=50;method="card";$("chipName").value="";$("chipMessage").value="";err("");ok("Demo reset.");render();show("Start")};
+$("searchBtn").click();render();
+</script></body></html>
