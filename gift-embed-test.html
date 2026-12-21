@@ -283,6 +283,11 @@ function showFormScreen(){
   else {
     $("step1").classList.remove("hidden");
     $("choiceStep").classList.toggle("hidden", !picked || !!cart.length);
+    if (giftMode==="single") { $("singleChoice").classList.remove("hidden");
+      $("groupChoice").classList.add("hidden"); }
+    else if (giftMode==="group") { $("groupChoice").classList.remove("hidden");
+      $("singleChoice").classList.add("hidden"); }
+    else resetChoiceOptions();
     $("step2").classList.toggle("hidden", !(picked && giftMode==="single"));
     $("step3").classList.toggle("hidden", !(picked && giftMode==="single"));
     $("addGiftBtn").classList.add("hidden");
@@ -408,10 +413,15 @@ function showNotFound(body){
   field.classList.add("field-error"); field.setAttribute("aria-invalid","true");
   card.scrollIntoView({behavior:"smooth",block:"center"});
 }
+// Mike Dec 21 2026: once a Step 2 choice is picked, the other
+// choice disappears completely. Reset shows both again.
+function resetChoiceOptions(){
+  $("singleChoice").classList.remove("picked","hidden");
+  $("groupChoice").classList.remove("picked","hidden");
+}
 function renderResults(list){
   picked=null; if (!cart.length) giftMode=null;
-  $("singleChoice").classList.remove("picked","hidden");
-  $("groupChoice").classList.remove("picked");
+  resetChoiceOptions();
   $("groupChoice").href="group.html";
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
@@ -444,8 +454,7 @@ function renderResults(list){
         return;
       }
       giftMode=null;
-      $("singleChoice").classList.remove("picked","hidden");
-      $("groupChoice").classList.remove("picked");
+      resetChoiceOptions();
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
       $("groupChoice").href="group.html#sel="+encodeURIComponent(c.selectionToken);
@@ -457,13 +466,16 @@ function renderResults(list){
   });
 }
 
-// No lock: choosing group never hides "Send gift myself".
-// Going Back from the group page shows both choices again, so the
-// customer can still switch to giving by themselves.
+// Choosing Start Group Gift hides "Send gift myself" right away
+// (no flash of both) before navigating to group.html. The only way
+// back to single is "Give by myself instead" on the group page, or
+// changing friend / starting over, which resets both choices.
 $("groupChoice").addEventListener("click",()=>{
   giftMode="group";
   $("groupChoice").classList.add("picked");
-  $("singleChoice").classList.remove("picked","hidden");
+  $("groupChoice").classList.remove("hidden");
+  $("singleChoice").classList.remove("picked");
+  $("singleChoice").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("addMoreWrap").classList.add("hidden");
 });
@@ -477,6 +489,7 @@ $("singleChoice").onclick=()=>{
   $("singleChoice").classList.add("picked");
   $("singleChoice").classList.remove("hidden");
   $("groupChoice").classList.remove("picked");
+  $("groupChoice").classList.add("hidden");
   $("addGiftBtn").classList.add("hidden");
   $("addMoreWrap").classList.remove("hidden");
   $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
@@ -963,8 +976,7 @@ function sendAnotherGift(){
   $("recipientCellWrap").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");
   $("nameSearch").classList.add("hidden");
-  $("singleChoice").classList.remove("picked","hidden");
-  $("groupChoice").classList.remove("picked");
+  resetChoiceOptions();
   $("groupChoice").href="group.html";
   $("choiceFor").textContent="";
   $("confirmText").textContent="This is the right customer.";
@@ -1100,6 +1112,7 @@ function showDone(d){
     $("singleChoice").classList.add("picked");
     $("singleChoice").classList.remove("hidden");
     $("groupChoice").classList.remove("picked");
+    $("groupChoice").classList.add("hidden");
     $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
     updatePay();
     const el=$("done"); el.style.display="block";
