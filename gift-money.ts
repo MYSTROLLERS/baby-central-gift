@@ -158,6 +158,15 @@ const fail = (req: Request, msg: string, status = 400) => json(req, { error: msg
 const GENERIC = "Something went wrong. Please call Baby Central at 718-372-2229.";
 const digits = (s: unknown) => String(s ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
 const clean = (s: unknown, max = 200) => String(s ?? "").trim().replace(/\s+/g, " ").slice(0, max);
+// Mike Dec 21 2026: remove emoji from customer gift messages so they
+// cannot break the Lightspeed note (GM-9ZJK pink heart) or anything
+// downstream. Words/punctuation/presets kept; names are NOT stripped.
+// Covers pictograph blocks, dingbats/misc symbols, flags (regional
+// indicators are inside 1F000-1FAFF), skin tones, variation
+// selectors, ZWJ sequences, keycaps, and tag characters.
+const stripEmoji = (s: unknown) => String(s ?? "")
+  .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu, "");
+const cleanMessage = (s: unknown, max = 240) => clean(stripEmoji(s), max);
 const isEmail = (s: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s);
 const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 const asArray = (v: any) => (Array.isArray(v) ? v : v ? [v] : []);
@@ -763,7 +772,7 @@ async function createOrder(req: Request, b: any, ip: string, method: string) {
   const buyerPhone = digits(b.buyerPhone);
   const buyerEmail = clean(b.buyerEmail, 200);
   const fromName = clean(b.fromName, 80) || buyerName;
-  const message = clean(b.message, 240);
+  const message = cleanMessage(b.message, 240);
   const amountCents = Math.round(Number(b.amountCents) || 0);
   if (!buyerName || buyerPhone.length !== 10)
     return fail(req, "Please enter your name and your 10-digit cell number.");
@@ -1044,7 +1053,7 @@ async function createMultiCheckout(req: Request, b: any, ip: string) {
     perRecipient.set(sel.customer_id,
       (perRecipient.get(sel.customer_id) ?? 0) + amountCents);
     rows.push({ sel, token, amountCents, fromName,
-      message: clean(g?.message, 240), recipientPhone, phoneSource });
+      message: cleanMessage(g?.message, 240), recipientPhone, phoneSource });
   }
   for (const [customerId, sum] of perRecipient)
     if (await recipientVelocityExceeded(customerId, sum))
@@ -2190,8 +2199,8 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
   const paid = rows.filter((r: any) => r.status === "paid");
   const names = [...new Set(paid.map((r: any) => clean(r.contributor_name, 60)))];
   const fromName = clean(`Group gift from ${names.join(", ")}`, 240);
-  const message = clean(paid.filter((r: any) => r.message)
-    .map((r: any) => `${clean(r.contributor_name, 40)}: "${clean(r.message, 120)}"`).join(" "), 900);
+  const message = cleanMessage(paid.filter((r: any) => r.message)
+    .map((r: any) => `${clean(r.contributor_name, 40)}: "${cleanMessage(r.message, 120)}"`).join(" "), 900);
   const { data: order, error: insErr } = await db.from("gift_money_orders").insert({
     public_code: publicCode(), status: "paid", paid_at: new Date().toISOString(),
     recipient_customer_id: group.recipient_customer_id,
@@ -2273,7 +2282,7 @@ async function groupCreate(req: Request, b: any, ip: string) {
   const organizerName = clean(b.organizerName, 100);
   const organizerPhone = digits(b.organizerPhone);
   const organizerEmail = clean(b.organizerEmail, 200);
-  const title = clean(b.title, 100) || "Group Gift";
+  const title = cleanMessage(b.title, 100) || "Group Gift";
   const goalCents = Math.round(Number(b.goalCents) || 0);
   if (!organizerName || organizerPhone.length !== 10)
     return fail(req, "Please enter your name and your 10-digit cell number.");
@@ -2339,7 +2348,7 @@ async function groupChip(req: Request, b: any, ip: string) {
   const name = clean(b.contributorName, 100);
   const phone = digits(b.contributorPhone);
   const email = clean(b.contributorEmail, 200);
-  const message = clean(b.message, 240);
+  const message = cleanMessage(b.message, 240);
   const amountCents = Math.round(Number(b.amountCents) || 0);
   if (!name || phone.length !== 10)
     return fail(req, "Please enter your name and your 10-digit cell number.");

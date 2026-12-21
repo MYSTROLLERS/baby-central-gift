@@ -708,6 +708,10 @@ $("custom").oninput=()=>{
     [...$("amounts").children].forEach(x=>x.classList.remove("picked")); }
   updatePay();
 };
+// Mike Dec 21 2026: no emoji in gift messages (they can break the
+// Lightspeed note). Strip as the customer types/pastes; backend
+// strips again on save. Words/punctuation/presets untouched.
+const stripEmoji=(s)=>s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu,"");
 // Message options: tap a ready message, or write your own below.
 [...$("messageOptions").children].forEach((b)=>{
   b.onclick=()=>{
@@ -718,6 +722,8 @@ $("custom").oninput=()=>{
   };
 });
 $("message").oninput=()=>{
+  const stripped=stripEmoji($("message").value);
+  if(stripped!==$("message").value)$("message").value=stripped;
   [...$("messageOptions").children].forEach(x=>
     x.classList.toggle("picked", !!x.dataset.message && x.dataset.message===$("message").value));
 };
