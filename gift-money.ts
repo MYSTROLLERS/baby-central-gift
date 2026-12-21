@@ -372,8 +372,9 @@ async function registerId(): Promise<string> {
 }
 
 // ---------- customer search: CELL first, name fallback (Mike) ----------
-// Public page, so results are masked hard: first name + last initial,
-// city/state, phone last 4. No email, street address, balance, or
+// Public page, so results show only: full first + last name (Mike
+// Dec 21 2026, so buyer can confirm the right person), city/state,
+// phone last 4. No email, street address, balance, or
 // customerID ever reaches the buyer. Picking a result mints an opaque
 // single-use token (30 min) that maps server-side to the customer.
 // Cell search needs the full 10 digits (exact match verified in code),
@@ -392,12 +393,10 @@ const fullName = (c: any) =>
   [c.firstName, c.lastName].map((x: any) => clean(x, 80)).filter(Boolean).join(" ") ||
   clean(c.company, 120);
 function maskedCustomer(c: any) {
-  const first = clean(c.firstName, 80) || clean(c.company, 80).split(" ")[0];
-  const lastInitial = clean(c.lastName, 80).slice(0, 1);
   const addr = asArray(c?.Contact?.Addresses?.ContactAddress)[0] ?? {};
   const phone = bestPhone(c);
   return {
-    displayName: lastInitial ? `${first} ${lastInitial}.` : first,
+    displayName: fullName(c) || "Customer",
     city: clean(addr.city, 60), state: clean(addr.state, 20),
     phoneLast4: phone ? phone.slice(-4) : "",
     hasCell: !!phone,
@@ -679,10 +678,7 @@ async function selectionPreview(req: Request, b: any, ip: string) {
   logDbError("selection-preview", error);
   if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
     return fail(req, "That search expired. Please search for the customer again.", 410);
-  const parts = clean(sel.recipient_name, 160).split(/\s+/).filter(Boolean);
-  const displayName = parts.length > 1
-    ? `${parts[0]} ${parts[parts.length - 1].slice(0, 1)}.`
-    : (parts[0] || "Customer");
+  const displayName = clean(sel.recipient_name, 160) || "Customer";
   const phone = digits(sel.recipient_phone);
   return json(req, { ok: true, customer: {
     displayName, phoneLast4: phone.length === 10 ? phone.slice(-4) : "",
@@ -793,7 +789,7 @@ async function createOrder(req: Request, b: any, ip: string, method: string) {
   }).select("*").single();
   if (insErr || !order) { logDbError("order-insert", insErr); return fail(req, GENERIC, 500); }
   await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
-  return { order, sel, code, amountCents, fromName, buyerEmail, buyerPhone };
+  return { order, sel, code, amountCents, fromName, buyerName, buyerEmail, buyerPhone };
 }
 
 async function createManual(req: Request, b: any, ip: string) {
@@ -841,11 +837,36 @@ async function manualClaim(req: Request, b: any, ip: string) {
     paymentAmount: money(claimed.payment_amount_cents ?? claimed.amount_cents) });
 }
 
+// Dec 21 2026 (Mike): copy the buyer's name into Stripe so they do
+// not retype it. Hosted Checkout has no direct name-prefill field;
+// attaching a Stripe Customer with name/phone (and email when the
+// buyer gave one) is the supported route. Best-effort only: if the
+// restricted key cannot write Customers, checkout proceeds exactly
+// as before. NOTE: Stripe hosted Checkout always asks for an email
+// when none is on file — there is no parameter to turn that off.
+async function stripeCustomer(name: string, phone: string, email: string,
+    idempotencyKey: string): Promise<string> {
+  try {
+    const cust = await stripe("customers", {
+      name: clean(name, 100),
+      ...(phone ? { phone: `+1${phone}` } : {}),
+      ...(email ? { email } : {}),
+      description: "Baby Central gift certificate buyer",
+    }, idempotencyKey);
+    return clean(cust?.id, 80);
+  } catch (e) {
+    console.log("stripe-customer-create failed, continuing without", String(e).slice(0, 200));
+    return "";
+  }
+}
+
 async function createCheckout(req: Request, b: any, ip: string) {
   if (!STRIPE_SECRET_KEY) return fail(req, GENERIC, 500);
   const made: any = await createOrder(req, b, ip, "stripe");
   if (made instanceof Response) return made;
-  const { order, sel, code, amountCents, fromName, buyerEmail, buyerPhone } = made;
+  const { order, sel, code, amountCents, fromName, buyerName, buyerEmail, buyerPhone } = made;
+  const stripeCustomerId = await stripeCustomer(
+    buyerName, buyerPhone, buyerEmail, `gift-customer-${order.id}`);
 
   const session = await stripe("checkout/sessions", {
     mode: "payment",
@@ -864,8 +885,10 @@ async function createCheckout(req: Request, b: any, ip: string) {
     "metadata[public_code]": code,
     "payment_intent_data[metadata][order_id]": order.id,
     "payment_intent_data[description]": `Baby Central gift certificate ${code} from ${fromName}`,
-    "phone_number_collection[enabled]": "true",
-    ...(buyerEmail ? { customer_email: buyerEmail } : {}),
+    ...(stripeCustomerId
+      ? { customer: stripeCustomerId, "customer_update[name]": "auto",
+          "customer_update[address]": "auto" }
+      : (buyerEmail ? { customer_email: buyerEmail } : {})),
     expires_at: String(Math.floor(Date.now() / 1000) + 60 * 60),
   }, `gift-checkout-${order.id}`);
   await db.from("gift_money_orders").update({
@@ -1959,6 +1982,8 @@ async function groupChip(req: Request, b: any, ip: string) {
       fee: money(paymentAmountCents - amountCents) });
   if (!STRIPE_SECRET_KEY) return fail(req, GENERIC, 500);
   const base = giftPageUrl(req).replace(/index\.html$/, "").replace(/\?$/, "");
+  const stripeCustomerId = await stripeCustomer(
+    name, phone, email, `gift-group-customer-${contrib.id}`);
   const session = await stripe("checkout/sessions", {
     mode: "payment",
     "payment_method_types[0]": "card",
@@ -1976,8 +2001,10 @@ async function groupChip(req: Request, b: any, ip: string) {
     "metadata[group_code]": group.public_code,
     "payment_intent_data[metadata][group_contribution_id]": contrib.id,
     "payment_intent_data[description]": `Baby Central group gift ${group.public_code} chip ${code} from ${name}`,
-    "phone_number_collection[enabled]": "true",
-    ...(email ? { customer_email: email } : {}),
+    ...(stripeCustomerId
+      ? { customer: stripeCustomerId, "customer_update[name]": "auto",
+          "customer_update[address]": "auto" }
+      : (email ? { customer_email: email } : {})),
     expires_at: String(Math.floor(Date.now() / 1000) + 60 * 60),
   }, `gift-group-chip-${contrib.id}`);
   await db.from("gift_group_contributions").update({

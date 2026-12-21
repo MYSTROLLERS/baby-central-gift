@@ -255,8 +255,8 @@ async function api(action, body){
 }
 function demoApi(action, body){
   if (action==="search-customer") return Promise.resolve({ok:true,customers:[
-    {displayName:"Sarah C.",city:"Brooklyn",state:"NY",phoneLast4:"1234",hasCell:true,selectionToken:"demo-1"},
-    {displayName:"Sarah C.",city:"Brooklyn",state:"NY",phoneLast4:"9876",hasCell:true,selectionToken:"demo-2"}]});
+    {displayName:"Sarah Cohen",city:"Brooklyn",state:"NY",phoneLast4:"1234",hasCell:true,selectionToken:"demo-1"},
+    {displayName:"Sarah Cohen",city:"Brooklyn",state:"NY",phoneLast4:"9876",hasCell:true,selectionToken:"demo-2"}]});
   if (action==="create-checkout") return Promise.resolve({ok:true,code:"GM-DEMO1",checkoutUrl:"#demo-paid"});
   if (action==="create-manual") return Promise.resolve({ok:true,code:"GM-DEMO2",status:"pending_payment",
     paymentMethod:body.paymentMethod,amount:money(body.amountCents),
@@ -438,6 +438,14 @@ $("message").oninput=()=>{
     [...$("payOptions").children].forEach(x=>x.classList.toggle("picked",x===b));
     updatePay(); };
 });
+// Dec 21 2026 (Mike): Step 4 "Your name" fills itself from
+// "Who is this gift from?" so nobody types their name twice.
+// Once the buyer edits Your name by hand, stop overwriting it.
+let buyerNameEdited=false;
+$("buyerName").addEventListener("input",()=>{ buyerNameEdited=true; });
+$("fromName").addEventListener("input",()=>{
+  if (!buyerNameEdited) $("buyerName").value=$("fromName").value;
+});
 function updatePay(){
   const venmoCents=amountCents+Math.round(amountCents*0.019)+10;
   $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+money(amountCents)+" gift = "+money(venmoCents);
@@ -458,6 +466,8 @@ $("payBtn").onclick=async()=>{
     return showErr("We do not have a cell number for this customer. Please enter their cell number so we can text them.","recipientCell");
   if (amountCents<1000 || amountCents>100000)
     return showErr("Please choose an amount from $10 to $1,000. For more, call Baby Central at 718-372-2229.","customBox");
+  if (!$("buyerName").value.trim() && $("fromName").value.trim())
+    $("buyerName").value=$("fromName").value.trim();
   if (!$("buyerName").value.trim())
     return showErr("Please enter your name.","buyerName");
   if ($("buyerPhone").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"").length!==10)
@@ -503,6 +513,7 @@ function sendAnotherGift(){
   amountCents=10000;
   ["cell","custName","recipientCell","custom","fromName","message",
    "buyerName","buyerPhone","buyerEmail"].forEach(id=>{ $(id).value=""; });
+  buyerNameEdited=false;
   $("confirm").checked=false;
   $("results").innerHTML="";
   $("recipientCellWrap").classList.add("hidden");
