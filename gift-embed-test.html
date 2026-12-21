@@ -216,7 +216,7 @@ const CFG = window.GIFT_CONFIG || {};
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has("demo");
 let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null, giftMode = null;
-let cart = [], stripeJs = null, stripeElements = null, cardIntent = null;
+let cart = [], stripeJs = null, stripeElements = null, cardIntent = null, cardSnapshot = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function clearFieldErrors(){ document.querySelectorAll(".field-error").forEach(el=>{
   el.classList.remove("field-error"); el.removeAttribute("aria-invalid"); }); }
@@ -578,10 +578,39 @@ $("message").oninput=()=>{
   [...$("messageOptions").children].forEach(x=>
     x.classList.toggle("picked", !!x.dataset.message && x.dataset.message===$("message").value));
 };
+// Payment-method switching (Mike, Dec 21 2026): choosing Venmo/Zelle
+// after opening the card boxes must hide the card section and card Pay
+// button label, and choosing Card again brings the same card boxes back
+// (same PaymentIntent/order — no duplicate). If the gift itself changed
+// since the card intent was created, the stale intent is dropped and a
+// fresh one is created on the next Pay tap.
+function currentCardSnapshot(){
+  return JSON.stringify(giftMode==="multi"
+    ? {mode:"multi",gifts:cart.map(g=>[g.selectionToken,g.amountCents,g.fromName,g.message,g.recipientCell])}
+    : {mode:"single",token:picked?picked.selectionToken:"",amountCents,
+       fromName:$("fromName").value.trim(),message:$("message").value.trim(),
+       recipientCell:$("recipientCell").value.trim()});
+}
+function discardCardIntent(){
+  cardIntent=null; cardSnapshot=null; stripeElements=null;
+  $("cardBox").classList.add("hidden"); $("paymentElement").innerHTML="";
+  $("cardErr").style.display="none"; $("cardErr").textContent="";
+}
+function syncPayMethodUI(){
+  if (payMethod!=="card") {
+    $("cardBox").classList.add("hidden");
+    $("cardErr").style.display="none";
+    return;
+  }
+  if (cardIntent && cardSnapshot!==currentCardSnapshot()) discardCardIntent();
+  if (cardIntent) $("cardBox").classList.remove("hidden");
+}
 [...$("payOptions").children].forEach((b)=>{
   b.onclick=()=>{ payMethod=b.dataset.method;
     [...$("payOptions").children].forEach(x=>x.classList.toggle("picked",x===b));
-    updatePay(); };
+    showErr(""); clearFieldErrors();
+    $("payBtn").disabled=false;
+    syncPayMethodUI(); updatePay(); };
 });
 // Dec 21 2026 (Mike): Step 4 "Your name" fills itself from
 // "Who is this gift from?" so nobody types their name twice.
@@ -592,10 +621,11 @@ $("fromName").addEventListener("input",()=>{
   if (!buyerNameEdited) $("buyerName").value=$("fromName").value;
 });
 function updatePay(){
+  syncPayMethodUI();
   const baseCents=(giftMode==="multi"&&cart.length)?cartTotalCents():amountCents;
   const venmoCents=baseCents+Math.round(baseCents*0.019)+10;
   $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+money(baseCents)+" gift = "+money(venmoCents);
-  $("payBtn").textContent = cardIntent ? "Pay "+cardIntent.amount+" now"
+  $("payBtn").textContent = (payMethod==="card" && cardIntent) ? "Pay "+cardIntent.amount+" now"
     : payMethod==="venmo" ? "Continue with Venmo — "+money(venmoCents)
     : payMethod==="zelle" ? "Continue with Zelle — "+money(baseCents)
     : "Pay "+money(baseCents)+" securely";
@@ -606,7 +636,10 @@ function updatePay(){
 updatePay();
 $("payBtn").onclick=async()=>{
   showErr("");
-  if (cardIntent) return confirmCardPay();
+  if (payMethod==="card" && cardIntent) {
+    if (cardSnapshot!==currentCardSnapshot()) discardCardIntent();
+    else return confirmCardPay();
+  }
   if (giftMode==="multi" && !cart.length)
     return showErr("Please add a gift first.");
   if (giftMode!=="multi" && !picked) return showErr("Please find and tap the customer first.",
@@ -665,7 +698,7 @@ $("payBtn").onclick=async()=>{
 };
 // ---- embedded card pay (Payment Element, no email) ----
 async function mountCardPay(d){
-  cardIntent=d;
+  cardIntent=d; cardSnapshot=currentCardSnapshot();
   $("cardBox").classList.remove("hidden");
   const btn=$("payBtn"); btn.disabled=false;
   if (DEMO || !window.Stripe || d.publishableKey==="demo") {
@@ -694,7 +727,7 @@ async function confirmCardPay(){
         fromName:$("fromName").value.trim()||"you",
         recipientFirstName:picked?picked.displayName.split(" ")[0]:"your friend",
         textSent:true,status:"fulfilled"});
-      cardIntent=null; return;
+      cardIntent=null; cardSnapshot=null; return;
     }
     const multi=giftMode==="multi";
     const {error,paymentIntent}=await stripeJs.confirmPayment({
@@ -712,7 +745,7 @@ async function confirmCardPay(){
       ce.style.display="block"; btn.disabled=false; updatePay(); return;
     }
     if (paymentIntent && paymentIntent.status==="succeeded") {
-      const code=cardIntent.code; cardIntent=null;
+      const code=cardIntent.code; cardIntent=null; cardSnapshot=null;
       if (multi) pollMultiDone(code); else pollSingleDone(code);
       return;
     }
@@ -758,7 +791,7 @@ function showMultiDone(d){
 // back to Step 1 fresh — clear friend, amount, buyer, message, payment.
 function sendAnotherGift(){
   picked=null; giftMode=null; manualOrder=null; payMethod="card";
-  cart=[]; cardIntent=null; stripeElements=null;
+  cart=[]; cardIntent=null; cardSnapshot=null; stripeElements=null;
   $("cardBox").classList.add("hidden"); $("paymentElement").innerHTML="";
   $("addGiftBtn").classList.add("hidden");
   $("addMoreWrap").classList.add("hidden");
