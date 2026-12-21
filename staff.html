@@ -241,7 +241,7 @@ function render(orders){
     const card=document.createElement("section"); card.className="card";
     const when=o.createdAt?new Date(o.createdAt).toLocaleString():"";
     card.innerHTML="<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+(o.archived?' <span class="badge">Archived</span>':"")+"</div>"+
-      "<small>"+o.code+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
+      "<small>"+o.code+(o.checkoutCode?" · bought together "+o.checkoutCode+" (pay once)":"")+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
       "<br>Paid by: "+(o.paymentMethod==="venmo"?"Venmo — check "+o.paymentAmount+" (incl. "+o.fee+" fee)"
         :o.paymentMethod==="zelle"?"Zelle — check "+o.paymentAmount
         :o.paymentMethod==="group"?"Group gift chips (card/Venmo/Zelle)":"Card / Stripe")+

@@ -16,6 +16,8 @@
 //
 // Actions (POST JSON {action,...}):
 //   health | search-customer | create-checkout | create-manual |
+//   stripe-config | create-payment-intent (embedded card, no email) |
+//   create-multi-checkout | multi-claim | multi-status (pay once) |
 //   manual-claim | gift-status |
 //   staff-login | staff-logout | staff-create-user |
 //   staff-unlock (PIN bootstrap only, until first user exists) |
@@ -59,6 +61,9 @@ const LS_REGISTER_ID = env("LIGHTSPEED_REGISTER_ID");
 // Credit Card type (flagged in the order error/audit for accounting).
 const LS_GIFT_PAYMENT_TYPE_ID = env("LIGHTSPEED_GIFT_PAYMENT_TYPE_ID");
 const STRIPE_SECRET_KEY = env("STRIPE_SECRET_KEY");
+// Publishable key for embedded card pay (Payment Element). Public
+// by design; set STRIPE_PUBLISHABLE_KEY in Edge Function secrets.
+const STRIPE_PUBLISHABLE_KEY = env("STRIPE_PUBLISHABLE_KEY");
 const STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET");
 const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256");
 // Mike: separate URL. Primary gift.mystrollers.com;
@@ -900,6 +905,361 @@ async function createCheckout(req: Request, b: any, ip: string) {
   return json(req, { ok: true, checkoutUrl: session.url, code });
 }
 
+// ---------- embedded card pay + multi-gift pay-once (Dec 21 2026) ----------
+// Mike: card fields ON gift.mystrollers.com, NO email required (hosted
+// Checkout forces email). One PaymentIntent per single gift, or ONE
+// PaymentIntent for the total of a multi-gift checkout. Webhook
+// payment_intent.succeeded fulfils through the same fulfilOrder path.
+// Hosted Checkout stays working until Mike approves cutover; its
+// PaymentIntents also fire payment_intent.succeeded, so the PI webhook
+// skips any order that has a stripe_session_id (hosted path owns it).
+const CARD_UNAVAILABLE =
+  "Card pay is not available right now. Please try Venmo or Zelle, " +
+  "or call Baby Central at 718-372-2229.";
+
+async function makePaymentIntent(opts: {
+  amountCents: number; description: string; idempotencyKey: string;
+  metadata: Record<string, string>; buyerName: string;
+  buyerPhone: string; buyerEmail: string; customerKey: string;
+}): Promise<any> {
+  const customerId = await stripeCustomer(
+    opts.buyerName, opts.buyerPhone, opts.buyerEmail, opts.customerKey);
+  const params: Record<string, string> = {
+    amount: String(opts.amountCents), currency: "usd",
+    "automatic_payment_methods[enabled]": "true",
+    "automatic_payment_methods[allow_redirects]": "never",
+    description: opts.description,
+    ...(customerId ? { customer: customerId } : {}),
+    // Receipt email ONLY when the buyer gave one. Never required.
+    ...(opts.buyerEmail ? { receipt_email: opts.buyerEmail } : {}),
+  };
+  for (const [k, v] of Object.entries(opts.metadata))
+    params[`metadata[${k}]`] = v;
+  return await stripe("payment_intents", params, opts.idempotencyKey);
+}
+
+async function createPaymentIntent(req: Request, b: any, ip: string) {
+  if (!STRIPE_SECRET_KEY || !STRIPE_PUBLISHABLE_KEY)
+    return fail(req, CARD_UNAVAILABLE, 503);
+  const made: any = await createOrder(req, b, ip, "stripe");
+  if (made instanceof Response) return made;
+  const { order, code, amountCents, fromName, buyerName, buyerEmail, buyerPhone } = made;
+  try {
+    const intent = await makePaymentIntent({
+      amountCents, buyerName, buyerPhone, buyerEmail,
+      description: `Baby Central gift certificate ${code} from ${fromName}`,
+      idempotencyKey: `gift-pi-${order.id}`, customerKey: `gift-customer-${order.id}`,
+      metadata: { order_id: order.id, public_code: code },
+    });
+    await db.from("gift_money_orders").update({
+      stripe_payment_intent: clean(intent.id, 120),
+      updated_at: new Date().toISOString(),
+    }).eq("id", order.id);
+    await audit("gift-pi-created", `gift:${code}`, { amountCents });
+    return json(req, { ok: true, code, amount: money(amountCents),
+      clientSecret: intent.client_secret,
+      publishableKey: STRIPE_PUBLISHABLE_KEY });
+  } catch (e) {
+    // e.g. restricted key lacks PaymentIntents write permission.
+    console.error("gift-money payment_intent create failed", code, String(e).slice(0, 200));
+    await audit("gift-pi-failed", `gift:${code}`, { amountCents });
+    await db.from("gift_money_orders").update({
+      error: "Card pay could not start (Stripe PaymentIntent failed). " +
+        "Check the restricted key has PaymentIntents write permission.",
+      updated_at: new Date().toISOString(),
+    }).eq("id", order.id);
+    return fail(req, CARD_UNAVAILABLE, 502);
+  }
+}
+
+// ----- multi-gift: many single gifts, pay ONCE (Mike Dec 20/21) -----
+// Never mixed with a group gift: this path has no group concept, and
+// the group path cannot add other people. Max 10 gifts, each
+// $10-$1,000, velocity cap per recipient (same-friend gifts summed).
+const MAX_MULTI_GIFTS = 10;
+const checkoutCode = () =>
+  "GC-" + [...crypto.getRandomValues(new Uint8Array(4))]
+    .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("").slice(0, 6);
+
+async function createMultiCheckout(req: Request, b: any, ip: string) {
+  const method = clean(b.paymentMethod, 20).toLowerCase();
+  if (!["card", "venmo", "zelle"].includes(method)) return fail(req, GENERIC, 400);
+  if (method === "card" && (!STRIPE_SECRET_KEY || !STRIPE_PUBLISHABLE_KEY))
+    return fail(req, CARD_UNAVAILABLE, 503);
+  const buyerName = clean(b.buyerName, 100);
+  const buyerPhone = digits(b.buyerPhone);
+  const buyerEmail = clean(b.buyerEmail, 200);
+  if (!buyerName || buyerPhone.length !== 10)
+    return fail(req, "Please enter your name and your 10-digit cell number.");
+  if (buyerEmail && !isEmail(buyerEmail))
+    return fail(req, "Please check your email, or leave it blank.");
+  const gifts = Array.isArray(b.gifts) ? b.gifts : [];
+  if (gifts.length < 1 || gifts.length > MAX_MULTI_GIFTS)
+    return fail(req, `Please add between 1 and ${MAX_MULTI_GIFTS} gifts.`);
+  const [rlIp, rlPhone] = await Promise.all([
+    rateLimited(`gift-checkout:${ip}`, 10), rateLimited(`gift-checkout:${buyerPhone}`, 5)]);
+  if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+
+  // Validate every gift + token BEFORE creating anything, so a bad
+  // gift never leaves a half-built checkout. Tokens are single-use
+  // and consumed only after all checks pass.
+  const rows: any[] = [];
+  const perRecipient = new Map<string, number>();
+  for (const g of gifts) {
+    const amountCents = Math.round(Number(g?.amountCents) || 0);
+    const fromName = clean(g?.fromName, 80) || buyerName;
+    if (amountCents < MIN_CENTS || amountCents > MAX_CENTS)
+      return fail(req, `Each gift must be from ${money(MIN_CENTS)} to ${money(MAX_CENTS)}. For more, call Baby Central at 718-372-2229.`);
+    if (g?.confirmRecipient !== true)
+      return fail(req, "Please check the box that these are the right customers.");
+    const token = clean(g?.selectionToken, 80);
+    const { data: sel } = await db.from("gift_search_tokens")
+      .select("*").eq("token", token).maybeSingle();
+    if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
+      return fail(req, "That search expired. Please search for the customer again.", 410);
+    let recipientPhone = digits(sel.recipient_phone);
+    let phoneSource = "lightspeed";
+    if (recipientPhone.length !== 10) {
+      recipientPhone = digits(g?.recipientCell); phoneSource = "buyer";
+      if (recipientPhone.length !== 10)
+        return fail(req, "We do not have a cell number for one customer. Please enter their cell number so we can text them.");
+    }
+    perRecipient.set(sel.customer_id,
+      (perRecipient.get(sel.customer_id) ?? 0) + amountCents);
+    rows.push({ sel, token, amountCents, fromName,
+      message: clean(g?.message, 240), recipientPhone, phoneSource });
+  }
+  for (const [customerId, sum] of perRecipient)
+    if (await recipientVelocityExceeded(customerId, sum))
+      return fail(req, "One customer has received a lot of gift certificates today. Please call Baby Central at 718-372-2229 and we will help.", 429);
+
+  const totalCents = rows.reduce((s2, r) => s2 + r.amountCents, 0);
+  const payMethod = method === "card" ? "stripe" : method;
+  const paymentAmountCents = manualPaymentCents(payMethod, totalCents);
+  const code = checkoutCode();
+  const { data: checkout, error: coErr } = await db.from("gift_checkouts").insert({
+    public_code: code, buyer_name: buyerName, buyer_phone: buyerPhone,
+    buyer_email: buyerEmail || null, total_cents: totalCents,
+    payment_amount_cents: paymentAmountCents,
+    fee_cents: paymentAmountCents - totalCents, payment_method: payMethod,
+  }).select("*").single();
+  if (coErr || !checkout) { logDbError("checkout-insert", coErr); return fail(req, GENERIC, 500); }
+
+  const orders: any[] = [];
+  for (const r of rows) {
+    const { data: order, error: insErr } = await db.from("gift_money_orders").insert({
+      public_code: publicCode(), recipient_customer_id: r.sel.customer_id,
+      recipient_name: r.sel.recipient_name, recipient_phone: r.recipientPhone,
+      recipient_phone_source: r.phoneSource, buyer_name: buyerName,
+      buyer_phone: buyerPhone, buyer_email: buyerEmail || null,
+      from_name: r.fromName, message: r.message, amount_cents: r.amountCents,
+      payment_method: payMethod, payment_amount_cents: r.amountCents, fee_cents: 0,
+      checkout_id: checkout.id, checkout_code: code,
+    }).select("*").single();
+    if (insErr || !order) { logDbError("multi-order-insert", insErr); return fail(req, GENERIC, 500); }
+    await db.from("gift_search_tokens")
+      .update({ used_at: new Date().toISOString() }).eq("token", r.token);
+    orders.push(order);
+  }
+  await audit("gift-multi-created", `gift:${code}`,
+    { method: payMethod, gifts: orders.length, totalCents });
+
+  if (method !== "card")
+    return json(req, { ok: true, code, status: "pending_payment",
+      paymentMethod: method, amount: money(totalCents),
+      paymentAmount: money(paymentAmountCents),
+      fee: money(paymentAmountCents - totalCents),
+      gifts: orders.map((o) => ({ code: o.public_code,
+        recipientFirstName: clean(o.recipient_name, 80).split(" ")[0],
+        amount: money(o.amount_cents) })) });
+
+  try {
+    const intent = await makePaymentIntent({
+      amountCents: totalCents, buyerName, buyerPhone, buyerEmail,
+      description: `Baby Central gift certificates ${code} (${orders.length} gifts) from ${buyerName}`,
+      idempotencyKey: `gift-multi-pi-${checkout.id}`,
+      customerKey: `gift-multi-customer-${checkout.id}`,
+      metadata: { checkout_id: checkout.id, public_code: code,
+        gift_codes: orders.map((o) => o.public_code).join(",").slice(0, 480) },
+    });
+    await db.from("gift_checkouts").update({
+      stripe_payment_intent: clean(intent.id, 120),
+      updated_at: new Date().toISOString(),
+    }).eq("id", checkout.id);
+    await db.from("gift_money_orders").update({
+      stripe_payment_intent: clean(intent.id, 120),
+      updated_at: new Date().toISOString(),
+    }).eq("checkout_id", checkout.id);
+    return json(req, { ok: true, code, amount: money(totalCents),
+      clientSecret: intent.client_secret,
+      publishableKey: STRIPE_PUBLISHABLE_KEY,
+      gifts: orders.map((o) => ({ code: o.public_code,
+        recipientFirstName: clean(o.recipient_name, 80).split(" ")[0],
+        amount: money(o.amount_cents) })) });
+  } catch (e) {
+    console.error("gift-money multi payment_intent failed", code, String(e).slice(0, 200));
+    await audit("gift-multi-pi-failed", `gift:${code}`, { totalCents });
+    return fail(req, CARD_UNAVAILABLE, 502);
+  }
+}
+
+// Buyer taps "I Paid" for a Venmo/Zelle multi checkout: whole
+// checkout goes to the staff pending queue, no money added yet.
+async function multiClaim(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-manual-claim:${ip}`, 20)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  const buyerPhone = digits(b.buyerPhone);
+  if (!/^GC-[A-Z0-9]{4,6}$/.test(code) || buyerPhone.length !== 10)
+    return fail(req, GENERIC, 400);
+  const { data: checkout } = await db.from("gift_checkouts").select("*")
+    .eq("public_code", code).maybeSingle();
+  if (!checkout || checkout.buyer_phone !== buyerPhone ||
+      !MANUAL_METHODS.includes(checkout.payment_method))
+    return fail(req, "Gift not found.", 404);
+  if (checkout.status === "manual_pending")
+    return json(req, { ok: true, code, status: "manual_pending", already: true });
+  if (checkout.status !== "pending_payment")
+    return fail(req, `This gift is already ${checkout.status}. Please call the store.`);
+  const { data: claimed } = await db.from("gift_checkouts").update({
+    status: "manual_pending", manual_claimed_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }).eq("id", checkout.id).eq("status", "pending_payment").select("*").maybeSingle();
+  if (!claimed) return fail(req, "Please try again, or call the store.", 409);
+  await db.from("gift_money_orders").update({
+    status: "manual_pending", manual_claimed_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }).eq("checkout_id", checkout.id).eq("status", "pending_payment");
+  await audit("gift-multi-claimed", `gift:${code}`, { method: claimed.payment_method });
+  const { data: orders } = await db.from("gift_money_orders").select("*")
+    .eq("checkout_id", checkout.id).order("created_at");
+  await emailMultiStaff(claimed, orders ?? [],
+    `PENDING — CHECK ${methodLabel(claimed.payment_method).toUpperCase()} before adding money`);
+  await emailManualAck({ to: claimed.buyer_email, name: claimed.buyer_name,
+    code, method: claimed.payment_method, giftCents: claimed.total_cents,
+    paymentCents: claimed.payment_amount_cents ?? claimed.total_cents,
+    recipientName: (orders ?? []).map((o: any) => o.recipient_name).join(", "),
+    group: false });
+  return json(req, { ok: true, code, status: "manual_pending",
+    paymentMethod: claimed.payment_method, amount: money(claimed.total_cents),
+    paymentAmount: money(claimed.payment_amount_cents ?? claimed.total_cents) });
+}
+
+async function multiStatus(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-status:${ip}`, 60)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  if (!/^GC-[A-Z0-9]{4,6}$/.test(code)) return fail(req, GENERIC, 400);
+  const { data: checkout } = await db.from("gift_checkouts").select("*")
+    .eq("public_code", code).maybeSingle();
+  if (!checkout) return fail(req, "Gift not found.", 404);
+  const { data: orders } = await db.from("gift_money_orders").select("*")
+    .eq("checkout_id", checkout.id).order("created_at");
+  return json(req, { ok: true, code, status: checkout.status,
+    amount: money(checkout.total_cents),
+    paymentMethod: checkout.payment_method,
+    gifts: (orders ?? []).map((o: any) => ({ code: o.public_code,
+      status: o.status, amount: money(o.amount_cents),
+      recipientFirstName: clean(o.recipient_name, 80).split(" ")[0],
+      textSent: o.text_status === "sent" || o.text_status === "manual_sent" })) });
+}
+
+// One combined staff email + one combined buyer receipt per checkout.
+async function emailMultiStaff(checkout: any, orders: any[], headline: string) {
+  if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return;
+  const marker = `${headline}:${checkout.public_code}`;
+  const { data: prior } = await db.from("kiosk_audit").select("id")
+    .eq("event", "gift-staff-email").eq("rate_key", `gift-email:${marker}`).limit(1);
+  if (prior?.length) return;
+  const lines = orders.map((o) =>
+    `${o.public_code} — ${money(o.amount_cents)} to ${o.recipient_name} ` +
+    `(${o.recipient_phone}) from ${o.from_name} — ${o.status}` +
+    (o.error ? ` — ${o.error}` : ""));
+  const ok = await sendResend({
+    from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+    subject: `Gift certificates ${money(checkout.total_cents)} (${orders.length} gifts, ${checkout.public_code}) — ${headline}`,
+    text: [headline, "",
+      `Checkout ${checkout.public_code} — total ${money(checkout.total_cents)}` +
+      ((checkout.fee_cents ?? 0) > 0 ? ` + ${money(checkout.fee_cents)} Venmo fees = ${money(checkout.payment_amount_cents)} to check` : ""),
+      `Paid by ${methodLabel(checkout.payment_method)}`,
+      `Buyer ${checkout.buyer_name} ${checkout.buyer_phone}`, "",
+      ...lines, "", `Staff page: ${TEMP_GIFT_PAGE_URL}staff.html`].join("\n"),
+    html: `<h2>${escHtml(headline)}</h2><p>Checkout ${escHtml(checkout.public_code)} — ` +
+      `${escHtml(money(checkout.total_cents))} total, ${orders.length} gifts, ` +
+      `paid by ${escHtml(methodLabel(checkout.payment_method))}. ` +
+      `Buyer ${escHtml(checkout.buyer_name)} ${escHtml(checkout.buyer_phone)}.</p>` +
+      `<table>${orders.map((o) => `<tr><td><b>${escHtml(o.public_code)}</b></td>` +
+        `<td>${escHtml(money(o.amount_cents))} to ${escHtml(o.recipient_name)}</td>` +
+        `<td>${escHtml(o.status)}${o.error ? " — " + escHtml(o.error) : ""}</td></tr>`).join("")}</table>` +
+      `<p>Staff page: ${TEMP_GIFT_PAGE_URL}staff.html</p>`,
+  });
+  if (ok) await audit("gift-staff-email", `gift-email:${marker}`,
+    { to: GIFT_NOTIFY_EMAILS.length });
+}
+
+async function emailMultiReceipt(checkout: any, orders: any[]) {
+  const to = clean(checkout.buyer_email, 200);
+  if (!RESEND_API_KEY || !to || !isEmail(to)) return;
+  const marker = `gift-receipt:${checkout.public_code}`;
+  const { data: prior } = await db.from("kiosk_audit").select("id")
+    .eq("event", "gift-buyer-receipt").eq("rate_key", marker).limit(1);
+  if (prior?.length) return;
+  const lines = orders.map((o) =>
+    `${money(o.amount_cents)} for ${recipientDisplay(o.recipient_name)} (${o.public_code})`);
+  const ok = await sendResend({
+    from: GIFT_EMAIL_FROM, to: [to],
+    ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+    subject: `Baby Central gift certificate receipt — ${money(checkout.total_cents)} (${checkout.public_code})`,
+    text: [`Hi ${clean(checkout.buyer_name, 80).split(" ")[0]},`, "",
+      "Thank you. Your Baby Central gift certificate payment is confirmed.",
+      ...lines,
+      ...((checkout.fee_cents ?? 0) > 0 ? [`Venmo fees ${money(checkout.fee_cents)}`] : []),
+      `Total paid ${money(checkout.payment_amount_cents ?? checkout.total_cents)} by ${methodLabel(checkout.payment_method)}`,
+      "", "Questions? Call Baby Central at 718-372-2229.",
+      "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223"].join("\n"),
+    html: `<h2>Thank you!</h2><p>Your Baby Central gift certificate payment is confirmed.</p>` +
+      `<table>${orders.map((o) => `<tr><td><b>${escHtml(money(o.amount_cents))}</b></td>` +
+        `<td>for ${escHtml(recipientDisplay(o.recipient_name))} (${escHtml(o.public_code)})</td></tr>`).join("")}` +
+      ((checkout.fee_cents ?? 0) > 0
+        ? `<tr><td><b>${escHtml(money(checkout.fee_cents))}</b></td><td>Venmo fees</td></tr>` : "") +
+      `<tr><td><b>${escHtml(money(checkout.payment_amount_cents ?? checkout.total_cents))}</b></td>` +
+      `<td>Total paid by ${escHtml(methodLabel(checkout.payment_method))}</td></tr></table>` +
+      `<p>Questions? Call Baby Central at 718-372-2229.</p>`,
+  });
+  if (ok) await audit("gift-buyer-receipt", marker,
+    { kind: "multi", giftCents: checkout.total_cents });
+}
+
+// Mark a multi checkout paid once, then fulfil each gift on its own.
+// A failed deposit leaves only that gift Needs staff (Retry per gift).
+async function completeMultiCheckout(checkout: any, pi: string, staffName?: string) {
+  const { data: claimed } = await db.from("gift_checkouts").update({
+    status: "paid", paid_at: new Date().toISOString(),
+    ...(pi ? { stripe_payment_intent: clean(pi, 120) } : {}),
+    ...(staffName ? { manual_confirmed_at: new Date().toISOString(),
+      manual_confirmed_by: staffName } : {}),
+    updated_at: new Date().toISOString(),
+  }).eq("id", checkout.id).in("status", ["pending_payment", "manual_pending"])
+    .select("*").maybeSingle();
+  if (!claimed) return false; // already completed by webhook/staff
+  await db.from("gift_money_orders").update({
+    status: "paid", paid_at: new Date().toISOString(),
+    ...(pi ? { stripe_payment_intent: clean(pi, 120) } : {}),
+    ...(staffName ? { manual_confirmed_at: new Date().toISOString(),
+      manual_confirmed_by: staffName } : {}),
+    updated_at: new Date().toISOString(),
+  }).eq("checkout_id", checkout.id).in("status", ["pending_payment", "manual_pending"]);
+  const { data: orders } = await db.from("gift_money_orders").select("*")
+    .eq("checkout_id", checkout.id).order("created_at");
+  for (const o of orders ?? []) await fulfilOrder(o.id, { quietStaff: true });
+  const { data: after } = await db.from("gift_money_orders").select("*")
+    .eq("checkout_id", checkout.id).order("created_at");
+  const anyBad = (after ?? []).some((o: any) => o.status === "needs_staff");
+  await emailMultiReceipt(claimed, after ?? []);
+  await emailMultiStaff(claimed, after ?? [],
+    anyBad ? "Gift certificates added — one needs staff" : "Gift certificates added");
+  return true;
+}
+
+
 async function giftStatus(req: Request, b: any, ip: string) {
   if (await rateLimited(`gift-status:${ip}`, 60)) return fail(req, GENERIC, 429);
   const code = clean(b.code, 20).toUpperCase();
@@ -1520,6 +1880,7 @@ async function emailSingleBuyerReceipt(order: any, fulfilled: boolean, force = f
   // The group completion order's buyer_email is the organizer, who did
   // not pay the collected total. Contributors get their own receipts.
   if ((order.payment_method ?? "stripe") === "group") return false;
+  if (order.checkout_id) return false; // multi: combined receipt only
   return await emailBuyerReceipt({ force,
     to: order.buyer_email, buyerName: order.buyer_name, code: order.public_code,
     kind: "single", giftCents: order.amount_cents,
@@ -1554,7 +1915,8 @@ async function emailGroupBuyerReceipt(contrib: any, group?: any, force = false):
 // or status poll: the status transition is the lock, ls_sale_id is
 // saved before the completing PUT, and an existing sale is inspected
 // instead of duplicated.
-async function fulfilOrder(orderId: string): Promise<void> {
+async function fulfilOrder(orderId: string,
+    opts: { quietStaff?: boolean } = {}): Promise<void> {
   const { data: claimed } = await db.from("gift_money_orders")
     .update({ status: "fulfilling", updated_at: new Date().toISOString() })
     .eq("id", orderId).in("status", ["paid", "needs_staff"])
@@ -1682,7 +2044,7 @@ async function fulfilOrder(orderId: string): Promise<void> {
     await audit("gift-fulfilled", `gift:${order.public_code}`,
       { amountCents: order.amount_cents, noteOk, textStatus: text.status });
     await emailSingleBuyerReceipt(order, true);
-    await emailStaff({ ...order, note_status: noteOk ? "done" : "failed",
+    if (!opts.quietStaff) await emailStaff({ ...order, note_status: noteOk ? "done" : "failed",
       text_status: text.status, ls_sale_id: saleId,
       error: noteOk && text.status !== "failed" ? null : "Check note/text on staff page." },
       "Gift certificate added");
@@ -1696,7 +2058,8 @@ async function fulfilOrder(orderId: string): Promise<void> {
     // Payment was confirmed even if deposit needs staff help; buyer
     // still gets their one receipt, worded as being added.
     await emailSingleBuyerReceipt(order, false);
-    await emailStaff({ ...order, error: msg }, "Gift certificate NEEDS STAFF");
+    if (!opts.quietStaff)
+      await emailStaff({ ...order, error: msg }, "Gift certificate NEEDS STAFF");
   }
 }
 
@@ -2314,6 +2677,60 @@ async function stripeWebhook(req: Request) {
         await fulfilOrder(order.id);
       }
     }
+  } else if (event.type === "payment_intent.succeeded" &&
+      clean(obj?.metadata?.checkout_id, 60)) {
+    // Multi-gift embedded card pay: one intent, total, many gifts.
+    const checkoutId = clean(obj.metadata.checkout_id, 60);
+    const { data: checkout } = await db.from("gift_checkouts").select("*")
+      .eq("id", checkoutId).maybeSingle();
+    if (checkout && ["pending_payment", "manual_pending"].includes(checkout.status)) {
+      if (Number(obj.amount_received ?? obj.amount) !== checkout.total_cents) {
+        await db.from("gift_checkouts").update({
+          status: "needs_staff",
+          error: `Stripe amount ${obj.amount_received ?? obj.amount} != total ${checkout.total_cents}`,
+          updated_at: new Date().toISOString(),
+        }).eq("id", checkout.id);
+        const { data: morders } = await db.from("gift_money_orders").select("*")
+          .eq("checkout_id", checkout.id);
+        await emailMultiStaff({ ...checkout, status: "needs_staff" }, morders ?? [],
+          "NEEDS STAFF — card amount mismatch on multi-gift checkout");
+      } else {
+        await completeMultiCheckout(checkout, clean(obj.id, 120));
+      }
+    }
+  } else if (event.type === "payment_intent.succeeded" && orderId) {
+    // Single embedded card pay. Hosted Checkout orders carry a
+    // stripe_session_id and are fulfilled by checkout.session.completed
+    // instead — skip those so money is never added twice.
+    const { data: order } = await db.from("gift_money_orders").select("*")
+      .eq("id", orderId).maybeSingle();
+    if (order && order.status === "pending_payment" && !order.stripe_session_id) {
+      if (Number(obj.amount_received ?? obj.amount) !== order.amount_cents) {
+        await db.from("gift_money_orders").update({
+          status: "needs_staff",
+          error: `Stripe amount ${obj.amount_received ?? obj.amount} != order ${order.amount_cents}`,
+          updated_at: new Date().toISOString(),
+        }).eq("id", order.id).eq("status", "pending_payment");
+        await emailStaff({ ...order, status: "needs_staff",
+          error: `Card payment amount ${money(Number(obj.amount_received ?? obj.amount) || 0)} does not match gift ${money(order.amount_cents)}. Check before adding money.` },
+          "NEEDS STAFF — card amount mismatch");
+      } else {
+        const { data: claimed } = await db.from("gift_money_orders").update({
+          status: "paid", paid_at: new Date().toISOString(),
+          stripe_payment_intent: clean(obj.id, 120),
+          stripe_event_id: clean(event.id, 80),
+          buyer_email: order.buyer_email || clean(obj.receipt_email, 200) || null,
+          updated_at: new Date().toISOString(),
+        }).eq("id", order.id).eq("status", "pending_payment")
+          .select("*").maybeSingle();
+        if (claimed) await fulfilOrder(order.id);
+      }
+    }
+  } else if (["payment_intent.payment_failed", "payment_intent.canceled"]
+      .includes(event.type)) {
+    // Order/checkout stays unpaid; buyer can retry with a new card.
+    await audit("gift-pi-not-paid", `gift:stripe`,
+      { type: event.type, pi: clean(obj.id, 120) });
   } else if (event.type === "checkout.session.expired" && contribId) {
     await db.from("gift_group_contributions").update({
       status: "expired", updated_at: new Date().toISOString(),
@@ -2345,6 +2762,9 @@ async function stripeWebhook(req: Request) {
       status: "refund_flagged",
       error: `${event.type} — check if the gift certificate money was spent before removing anything.`,
       updated_at: new Date().toISOString(),
+    }).eq("stripe_payment_intent", pi);
+    if (pi) await db.from("gift_checkouts").update({
+      status: "refund_flagged", updated_at: new Date().toISOString(),
     }).eq("stripe_payment_intent", pi);
     await audit("gift-refund-flag", `gift:stripe`, { type: event.type });
     if (pi) {
@@ -2517,6 +2937,7 @@ const staffOrderView = (o: any) => ({
   manualLastCheckedBy: o.manual_last_checked_by ?? null,
   textStatus: o.text_status, textProvider: o.text_provider,
   lsSaleId: o.ls_sale_id, error: o.error, createdAt: o.created_at,
+  checkoutCode: o.checkout_code ?? null,
   paidAt: o.paid_at, fulfilledAt: o.fulfilled_at,
   archived: !!o.archived_at, archivedAt: o.archived_at ?? null,
   archivedBy: o.archived_by ?? null,
@@ -2623,6 +3044,21 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
       order: after ? staffOrderView(after) : null });
   }
   if (action === "staff-confirm-manual") {
+    if (order.checkout_id) {
+      // Multi-gift: one Venmo/Zelle total — confirm releases ALL gifts.
+      const { data: checkout } = await db.from("gift_checkouts").select("*")
+        .eq("id", order.checkout_id).maybeSingle();
+      if (!checkout || checkout.status !== "manual_pending")
+        return fail(req, `Nothing to confirm — checkout status is ${checkout?.status ?? "missing"}.`);
+      await audit("gift-multi-confirmed", `gift:${checkout.public_code}`,
+        { by: staff.name, method: checkout.payment_method });
+      await completeMultiCheckout(checkout, "", staff.name);
+      const { data: after } = await db.from("gift_money_orders").select("*")
+        .eq("id", id).maybeSingle();
+      return json(req, { ok: true, order: after ? staffOrderView(after) : null,
+        message: `Payment confirmed — all gifts in ${checkout.public_code} released. ` +
+          "Any gift that needs help shows its error on the staff list." });
+    }
     if (order.status !== "manual_pending" || !MANUAL_METHODS.includes(order.payment_method))
       return fail(req, `Nothing to confirm — status is ${order.status}.`);
     // Atomic claim: only one staff tap can move pending -> paid,
@@ -2642,6 +3078,31 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
         : "Payment confirmed, but adding money needs help. See the error on the gift." });
   }
   if (action === "staff-manual-not-seen") {
+    if (order.checkout_id) {
+      const { data: checkout } = await db.from("gift_checkouts").select("*")
+        .eq("id", order.checkout_id).maybeSingle();
+      if (!checkout || checkout.status !== "manual_pending")
+        return fail(req, `Nothing pending — checkout status is ${checkout?.status ?? "missing"}.`);
+      await db.from("gift_checkouts").update({
+        manual_last_checked_at: new Date().toISOString(),
+        manual_last_checked_by: staff.name,
+        updated_at: new Date().toISOString(),
+      }).eq("id", checkout.id);
+      await db.from("gift_money_orders").update({
+        manual_last_checked_at: new Date().toISOString(),
+        manual_last_checked_by: staff.name,
+        error: `${methodLabel(checkout.payment_method)} payment not seen yet — checked by ${staff.name}. Do not add money until it shows.`,
+        updated_at: new Date().toISOString(),
+      }).eq("checkout_id", checkout.id).eq("status", "manual_pending");
+      await emailPaymentNotSeen({ to: checkout.buyer_email,
+        code: checkout.public_code, method: checkout.payment_method,
+        paymentCents: checkout.payment_amount_cents ?? checkout.total_cents,
+        checkedAt: new Date().toISOString(), group: false });
+      const { data: after } = await db.from("gift_money_orders").select("*")
+        .eq("id", id).maybeSingle();
+      return json(req, { ok: true, order: after ? staffOrderView(after) : null,
+        message: "Marked not seen yet. Whole checkout stays pending — no money added." });
+    }
     if (order.status !== "manual_pending")
       return fail(req, `Nothing pending — status is ${order.status}.`);
     const { data: after, error } = await db.from("gift_money_orders").update({
@@ -2803,9 +3264,20 @@ async function dailySummary(req: Request, b: any) {
     notesFailed: oldOrders.filter((r: any) => r.note_status === "failed")
       .map((r: any) => `${r.public_code} ${money(r.amount_cents)}`),
   };
+  // Multi-gift Venmo fee is charged once on the checkout, not per
+  // gift, so add today's paid checkout fees to collected/fees.
+  // Missing table (pre-migration) must not break the daily email.
+  let multiFeesCents = 0;
+  const { data: coRows, error: coErr } = await db.from("gift_checkouts")
+    .select("fee_cents,paid_at,status").gte("paid_at", since).limit(500);
+  if (!coErr) multiFeesCents = (coRows ?? [])
+    .filter((r: any) => paidToday(r) && r.status === "paid")
+    .reduce((t: number, r: any) => t + (Number(r.fee_cents) || 0), 0);
+  const venmoRow = byMethod.find((m) => m.method === "venmo");
+  if (venmoRow) venmoRow.collectedCents += multiFeesCents;
   const totalCollectedCents = byMethod.reduce((s, m) => s + m.collectedCents, 0);
   const totalGiftCents = sum(collected, "amount_cents");
-  const totalFeesCents = sum(collected, "fee_cents");
+  const totalFeesCents = sum(collected, "fee_cents") + multiFeesCents;
   const summary = {
     date: today, totalCollected: money(totalCollectedCents),
     totalCollectedCents, totalGiftCents, totalFeesCents,
@@ -3024,6 +3496,8 @@ Deno.serve(async (req: Request) => {
         dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
         allGiftEmailsConfigured: !!RESEND_API_KEY,
         balanceLookupConfigured: true,
+        embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
+        multiGiftConfigured: true,
       });
       case "daily-summary": return await dailySummary(req, b);
       case "sample-emails": return await sampleEmails(req, b);
@@ -3031,6 +3505,12 @@ Deno.serve(async (req: Request) => {
       case "balance-lookup": return await balanceLookup(req, b, ip);
       case "selection-preview": return await selectionPreview(req, b, ip);
       case "create-checkout": return await createCheckout(req, b, ip);
+      case "stripe-config": return json(req, { ok: true,
+        publishableKey: STRIPE_PUBLISHABLE_KEY || null });
+      case "create-payment-intent": return await createPaymentIntent(req, b, ip);
+      case "create-multi-checkout": return await createMultiCheckout(req, b, ip);
+      case "multi-claim": return await multiClaim(req, b, ip);
+      case "multi-status": return await multiStatus(req, b, ip);
       case "create-manual": return await createManual(req, b, ip);
       case "manual-claim": return await manualClaim(req, b, ip);
       case "gift-status": return await giftStatus(req, b, ip);
