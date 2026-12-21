@@ -175,7 +175,7 @@ input,textarea,button,section{scroll-margin-bottom:260px}
     </div>
     <textarea id="message" rows="3" maxlength="240" placeholder="Enter message here"></textarea>
     <div id="addMoreWrap" style="margin-top:16px">
-      <button class="secondary" id="addMorePeopleBtn" type="button">+ Add another gift</button>
+      <button class="secondary" id="addMorePeopleBtn" type="button">+ Add another gift certificate</button>
       <p class="hint">Sending to more than one person? Tap this, add each gift, then pay one time for all of them.</p>
     </div>
     <button class="pinkbtn hidden" id="addGiftBtn" type="button" style="margin-top:16px">Add this gift</button>
@@ -187,7 +187,7 @@ input,textarea,button,section{scroll-margin-bottom:260px}
     <div id="cartList"></div>
     <div class="totalrow"><span>Total</span><span id="cartTotal"></span></div>
     <p class="hint">You pay one time for all these gifts. Each friend gets her own gift and her own text.</p>
-    <button class="secondary" id="addAnotherBtn" type="button" style="margin-top:14px">+ Add another gift</button>
+    <button class="secondary" id="addAnotherBtn" type="button" style="margin-top:14px">+ Add another gift certificate</button>
     <button class="primary" id="cartContinueBtn" type="button" style="margin-top:12px">Continue — pay once</button>
   </section>
 
@@ -512,7 +512,7 @@ $("addMorePeopleBtn").onclick=addMorePeople;
 const cartTotalCents=()=>cart.reduce((a,g)=>a+g.amountCents,0);
 // Old test layout (Dec 20 night): one screen at a time —
 // Gift N find friend -> amount -> Add this gift -> Your gifts list
-// -> + Add another gift / Continue — pay $X once -> pay one time.
+// -> + Add another gift certificate / Continue — pay $X once -> pay one time.
 function showMultiScreen(name){
   multiScreen=name;
   ["step1","choiceStep","step2","step3","cartStep"].forEach(id=>
