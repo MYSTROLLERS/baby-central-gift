@@ -611,14 +611,12 @@ async function readCreditSignedCents(customerId: string): Promise<number> {
   if (!a || isTrue(a.giftCard)) throw new LsError("balance-credit-read", 0, "not a customer credit account");
   return Math.round(-(Number(a.balance) || 0) * 100);
 }
-async function balanceLookup(req: Request, b: any, ip: string) {
-  if (await rateLimited(`gift-balance:${ip}`, 10))
-    return fail(req, "Too many balance checks. Please wait a little, or call Baby Central at 718-372-2229.", 429);
-  const cell = digits(b.cell);
-  const lastName = normalizeName(b.lastName);
-  if (cell.length !== 10 || lastName.length < 2)
-    return fail(req, "Enter your 10-digit cell number and your last name.");
-  await audit("gift-balance-lookup", `gift-balance:${ip}`, { kind: "attempt" });
+// Core balance match shared by the public test page and the staff
+// page (Mike Dec 21, 2026: balance check in staff back end only;
+// public lookup stays test-only). Exact cell + last name, combined
+// across duplicate/couple accounts (up to 8), read-only, gift-card
+// accounts refused in readCreditSignedCents.
+async function balanceLookupCore(cell: string, lastName: string) {
   const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
   const lastTokens = lastName.split(" ").filter(Boolean);
   const exact = (rows: any[]) => rows.filter((c) =>
@@ -648,9 +646,9 @@ async function balanceLookup(req: Request, b: any, ip: string) {
       failures: scan.failures, truncated: scan.truncated };
   }
   if (!matches.length && (fetched.failures || fetched.truncated))
-    return fail(req, "Balance check is not working right now. Please try again in a minute, or call Baby Central at 718-372-2229.", 502);
+    return { error: "unavailable" };
   if (!matches.length)
-    return fail(req, "We could not match that cell number and last name. Please check both, or call Baby Central at 718-372-2229.", 404);
+    return { error: "no_match" };
   // Couples/duplicates often share one cell + last name (e.g. two
   // Abadi accounts). Failing on ambiguity broke Mike's own test, so
   // show the combined gift money across the matched accounts.
@@ -661,14 +659,31 @@ async function balanceLookup(req: Request, b: any, ip: string) {
   const balanceCents = Math.max(0, signedCents);
   const owedCents = Math.max(0, -signedCents);
   const masked = maskedCustomer(customer);
-  return json(req, { ok: true, displayName: masked.displayName,
+  return { displayName: masked.displayName,
     phoneLast4: masked.phoneLast4, balanceCents, balance: money(balanceCents),
     owedCents, owed: money(owedCents),
+    accountCount: Math.min(matches.length, 8),
     status: owedCents > 0 ? "owed" : balanceCents > 0 ? "available" : "zero",
-    ...(owedCents > 0 ? { message:
-      `You owe ${money(owedCents)} to the store. Please call the store ` +
-      `at 718-372-2229, or pay your balance here.` } : {}),
-    asOf: new Date().toISOString() });
+    asOf: new Date().toISOString() };
+}
+async function balanceLookup(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-balance:${ip}`, 10))
+    return fail(req, "Too many balance checks. Please wait a little, or call Baby Central at 718-372-2229.", 429);
+  const cell = digits(b.cell);
+  const lastName = normalizeName(b.lastName);
+  if (cell.length !== 10 || lastName.length < 2)
+    return fail(req, "Enter your 10-digit cell number and your last name.");
+  await audit("gift-balance-lookup", `gift-balance:${ip}`, { kind: "attempt" });
+  const r: any = await balanceLookupCore(cell, lastName);
+  if (r.error === "unavailable")
+    return fail(req, "Balance check is not working right now. Please try again in a minute, or call Baby Central at 718-372-2229.", 502);
+  if (r.error === "no_match")
+    return fail(req, "We could not match that cell number and last name. Please check both, or call Baby Central at 718-372-2229.", 404);
+  const { accountCount, ...rest } = r;
+  return json(req, { ok: true, ...rest,
+    ...(r.owedCents > 0 ? { message:
+      `You owe ${money(r.owedCents)} to the store. Please call the store ` +
+      `at 718-372-2229, or pay your balance here.` } : {}) });
 }
 
 // Carry a picked friend from the gift page into group gifting
@@ -2985,6 +3000,111 @@ async function staffSearch(req: Request, b: any, ip: string) {
   await audit("gift-staff-search", `gift-staff:${ip}`, { by: staff.name, results: rows.length });
   return json(req, { ok: true, orders: rows.map(staffOrderView) });
 }
+// Staff-only balance check (Mike Dec 21, 2026). Same staff session
+// auth as staff-search; public balance lookup stays test-only.
+// Mike correction Dec 21: cell OR last name, either one is enough;
+// both together narrow. Returns a matches list (full name is fine
+// here, staff-only page), capped at 20 rows.
+async function staffBalanceMatches(cell: string, lastName: string) {
+  const lastTokens = lastName.split(" ").filter(Boolean);
+  const exact = (rows: any[]) => rows.filter((c) =>
+    (!cell || customerPhones(c).some((p: any) => phoneDigits(p.number) === cell)) &&
+    (!lastTokens.length ||
+      lastTokens.every((t) => searchableName(c).split(" ").includes(t))));
+  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
+  let fetched: CustomerFetch = { customers: [], pages: 0, failures: 0, truncated: false };
+  let matches: any[] = [];
+  if (cell) {
+    const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
+      .map((f) => `${base}${f}=${likePattern(`%${cell.slice(-4)}%`)}`);
+    fetched = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length > 20);
+    matches = exact(fetched.customers);
+  }
+  if (!matches.length && lastTokens.length) {
+    const byName = ["lastName", "firstName", "company"]
+      .map((f) => `${base}${f}=${likeValue(lastTokens[lastTokens.length - 1])}`);
+    const got = await fetchCustomerPages(byName, 5, (rows) => exact(rows).length > 20);
+    matches = exact(got.customers);
+    fetched = { customers: got.customers, pages: fetched.pages + got.pages,
+      failures: got.failures, truncated: got.truncated };
+  }
+  if (!matches.length && (fetched.failures || fetched.truncated)) {
+    const scan = await fetchCustomerPages(
+      [`Customer.json?load_relations=["Contact"]&archived=false&limit=100`],
+      20, (rows) => exact(rows).length > 20);
+    matches = exact(scan.customers);
+    fetched = { customers: scan.customers, pages: fetched.pages + scan.pages,
+      failures: scan.failures, truncated: scan.truncated };
+  }
+  if (matches.length > 20) return { error: "too_many" };
+  if (!matches.length && (fetched.failures || fetched.truncated))
+    return { error: "unavailable" };
+  if (!matches.length) return { error: "no_match" };
+  if (!cell && fetched.truncated) return { error: "too_many" };
+  // Both given: one combined row, as the public test lookup does
+  // (couples/duplicates sharing cell + last name). One given:
+  // separate rows, combining only duplicate records with the same
+  // full name and same cell.
+  const groups = new Map<string, any[]>();
+  if (cell && lastTokens.length) {
+    groups.set("combined", matches.slice(0, 8));
+  } else {
+    for (const m of matches) {
+      const phone = bestPhone(m);
+      const key = phone
+        ? `${normalizeName(fullName(m))}|${phone}`
+        : `id:${m.customerID}`;
+      const g = groups.get(key) ?? [];
+      if (g.length < 8) g.push(m);
+      groups.set(key, g);
+    }
+  }
+  if (groups.size > 20) return { error: "too_many" };
+  const rows = [];
+  for (const g of groups.values()) {
+    let signedCents = 0;
+    for (const m of g)
+      signedCents += await readCreditSignedCents(String(m.customerID));
+    const balanceCents = Math.max(0, signedCents);
+    const owedCents = Math.max(0, -signedCents);
+    const phone = bestPhone(g[0]);
+    rows.push({
+      displayName: fullName(g[0]) || "Customer",
+      phoneLast4: phone ? phone.slice(-4) : "",
+      balanceCents, balance: money(balanceCents),
+      owedCents, owed: money(owedCents),
+      accountCount: g.length,
+      status: owedCents > 0 ? "owed" : balanceCents > 0 ? "available" : "zero",
+    });
+  }
+  rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return { matches: rows, asOf: new Date().toISOString() };
+}
+async function staffBalanceLookup(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const cellRaw = digits(b.cell);
+  const cell = cellRaw.length === 11 && cellRaw.startsWith("1")
+    ? cellRaw.slice(1) : cellRaw;
+  const lastName = normalizeName(b.lastName);
+  if (cell && cell.length !== 10)
+    return fail(req, "Cell number must be 10 digits, or leave it blank and use last name.");
+  if (lastName && lastName.length < 2)
+    return fail(req, "Last name is too short, or leave it blank and use cell number.");
+  if (!cell && !lastName)
+    return fail(req, "Enter a cell number or a last name — either one is enough.");
+  await audit("gift-staff-balance-lookup", `gift-staff:${ip}`,
+    { by: staff.name, kind: cell && lastName ? "both" : cell ? "cell" : "last_name" });
+  const r: any = await staffBalanceMatches(cell, lastName);
+  if (r.error === "too_many")
+    return fail(req, "Too many customers with that last name. Add the cell number to narrow it down.", 400);
+  if (r.error === "unavailable")
+    return fail(req, "Balance check is not working right now. Try again in a minute.", 502);
+  if (r.error === "no_match")
+    return fail(req, "No customer matched. Check the cell number or last name and try again.", 404);
+  return json(req, { ok: true, ...r });
+}
 async function staffOrderAction(req: Request, b: any, ip: string, action: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -3642,6 +3762,7 @@ Deno.serve(async (req: Request) => {
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
       case "staff-search": return await staffSearch(req, b, ip);
+      case "staff-balance-lookup": return await staffBalanceLookup(req, b, ip);
       case "staff-resend-receipt":
       case "staff-resend-text":
       case "staff-mark-text-sent":

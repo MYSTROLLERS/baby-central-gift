@@ -22,6 +22,11 @@ button.alt{background:#eef6fb;color:#14507a}button.warn{background:#c2437f}butto
 small{color:#666}.hidden{display:none!important}
 textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-radius:10px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.actions button{flex:1;min-width:150px}
+input.bad{border-color:#c2437f;background:#fdf2f7}
+.balResult{border-radius:12px;padding:14px;margin-top:12px;display:none}
+.balResult.good{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
+.balResult.owed{background:#fff8e6;border:1px solid #f0d48a;color:#7a5a00}
+.balResult .amt{font-size:26px;font-weight:800}
 </style>
 </head>
 <body>
@@ -79,6 +84,19 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
     <p><small>Send buyers this link: <b>gift.mystrollers.com</b></small></p>
   </section>
 
+  <section class="card hidden" id="balanceCard">
+    <b>Check balance</b>
+    <p><small>Cell number OR last name — either one is enough. Both together narrows it down.</small></p>
+    <div class="row">
+      <div><label for="balCell">Cell number</label>
+      <input id="balCell" type="tel" inputmode="tel" autocomplete="off" placeholder="917-555-1234"></div>
+      <div><label for="balLast">Last name</label>
+      <input id="balLast" autocomplete="off" placeholder="Cohen"></div>
+    </div>
+    <p><button id="balBtn" class="alt" style="width:100%">Check balance</button></p>
+    <div id="balResult" class="balResult"></div>
+  </section>
+
   <div id="list"></div>
   <section class="card hidden" id="groupCard">
     <b>Group gifts</b>
@@ -114,6 +132,19 @@ function demoApi(action,body){
   if(action==="staff-login"||action==="staff-unlock") return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike",role:"admin",expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
   if(action==="staff-create-user") return Promise.resolve({ok:true,message:"Login saved (demo)."});
   if(action==="staff-logout") return Promise.resolve({ok:true});
+  if(action==="staff-balance-lookup"){
+    const cell=String(body.cell||"").replace(/\D/g,"");
+    const last=String(body.lastName||"").trim();
+    if(!cell&&last.length<2)
+      return Promise.reject(new Error("Enter a cell number or a last name — either one is enough."));
+    if(cell&&cell.length!==10)
+      return Promise.reject(new Error("Cell number must be 10 digits, or leave it blank and use last name."));
+    const last4=cell?cell.slice(-4):"1234";
+    if(last.toLowerCase()==="owed")
+      return Promise.resolve({ok:true,matches:[{displayName:"Sarah Cohen",phoneLast4:last4,
+        balanceCents:0,balance:"$0",owedCents:7500,owed:"$75",accountCount:1,status:"owed"}]});
+    return Promise.resolve({ok:true,matches:[{displayName:"Sarah Cohen",phoneLast4:last4,
+      balanceCents:12500,balance:"$125",owedCents:0,owed:"$0",accountCount:1,status:"available"}]});}
   if(action==="staff-search"){const orders=[
     {id:"1",code:"GM-ABC123",status:"fulfilled",recipientName:"Sarah Cohen",recipientPhone:"9175551234",
      buyerName:"Sara Levi",buyerPhone:"7185559876",buyerEmail:"sara@example.com",hasBuyerEmail:true,fromName:"Aunt Sara",message:"Mazel tov!",
@@ -160,6 +191,8 @@ function lockNow(msg){
   $("sessionCard").classList.add("hidden");
   $("userCard").classList.add("hidden");
   $("searchCard").classList.add("hidden");$("list").innerHTML="";
+  $("balanceCard").classList.add("hidden");$("balCell").value="";$("balLast").value="";
+  $("balResult").style.display="none";$("balResult").innerHTML="";
   $("groupCard").classList.add("hidden");$("groupList").innerHTML="";
   if(msg)show("msg",msg);
 }
@@ -185,6 +218,7 @@ function enterSession(d){
   $("pinCard").classList.add("hidden");
   $("sessionCard").classList.remove("hidden");
   $("searchCard").classList.remove("hidden");
+  $("balanceCard").classList.remove("hidden");
   $("groupCard").classList.remove("hidden");
   $("who").textContent="Logged in: "+d.employeeName;
   if(d.role==="admin")$("userCard").classList.remove("hidden");
@@ -225,6 +259,42 @@ async function search(){
 $("searchBtn").onclick=search;
 $("status").onchange=search;
 $("showArchived").onchange=search;
+function escBal(t){return String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function checkBalance(){
+  show("msg","");
+  const cellEl=$("balCell"),lastEl=$("balLast"),res=$("balResult");
+  const cell=cellEl.value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+  const last=lastEl.value.trim();
+  const cellBad=!!cell&&cell.length!==10,lastBad=!!last&&last.length<2;
+  cellEl.classList.toggle("bad",cellBad||(!cell&&!last));
+  lastEl.classList.toggle("bad",lastBad||(!cell&&!last));
+  if(cellBad){cellEl.focus();show("msg","Cell number must be 10 digits, or leave it blank and use last name.");return;}
+  if(lastBad){lastEl.focus();show("msg","Last name is too short, or leave it blank and use cell number.");return;}
+  if(!cell&&!last){cellEl.focus();show("msg","Enter a cell number or a last name — either one is enough.");return;}
+  res.style.display="none";res.innerHTML="";
+  $("balBtn").disabled=true;$("balBtn").textContent="Checking…";
+  try{
+    const d=await api("staff-balance-lookup",{cell,lastName:last});
+    const rows=d.matches||[];
+    res.className="balResult";
+    res.innerHTML=rows.map(m=>{
+      const owed=m.status==="owed";
+      return '<div class="balResult '+(owed?"owed":"good")+'" style="display:block;margin-top:8px">'+
+        "<b>"+escBal(m.displayName)+"</b>"+(m.phoneLast4?" · cell ending "+escBal(m.phoneLast4):"")+
+        (m.accountCount>1?" · "+m.accountCount+" accounts combined":"")+
+        '<div class="amt">'+(owed?"Owes "+escBal(m.owed):"Gift balance "+escBal(m.balance))+"</div>"+
+        (owed?"<small>Money owed to the store.</small>":"<small>Gift money on the account.</small>")+"</div>";
+    }).join("")||"<small>No matches.</small>";
+    res.style.display="block";
+  }catch(e){
+    if(/expired|Log in/.test(e.message))lockNow(e.message);else show("msg",e.message);
+  }finally{$("balBtn").disabled=false;$("balBtn").textContent="Check balance";}
+}
+$("balBtn").onclick=checkBalance;
+["balCell","balLast"].forEach(id=>{
+  $(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();checkBalance();}});
+  $(id).addEventListener("input",()=>$(id).classList.remove("bad"));
+});
 function badge(status){
   const map={fulfilled:["Done","good"],needs_staff:["Needs staff","bad"],
     manual_pending:["PENDING — CHECK PAYMENT","wait"],
