@@ -1484,6 +1484,23 @@ async function ensureCreditAccount(customerId: string,
   if (!a || isTrue(a.giftCard)) throw new LsError("credit-account-read", 0, "not a customer credit account");
   return { id, balance: Number(a.balance) || 0, customerId: effectiveCustomerId };
 }
+// Dec 21 2026 (GM-9ZJK, $126 card gift, message had a pink-heart
+// emoji): note_status came back failed even though the deposit was
+// Done. Two weak spots: verify/idempotency only looked at the FIRST
+// Note record Lightspeed returned (a PUT can land as another record),
+// and Lightspeed may reject/strip emoji in the note text. Helpers:
+// check EVERY Note record, and a plain-ASCII version of the line for
+// one retry (em dash -> hyphen, emoji/non-ASCII removed, text kept).
+const noteTexts = (customer: any): string[] =>
+  asArray(customer?.Note).map((n: any) =>
+    String(typeof n === "string" ? n : n?.note ?? ""));
+const notesIncludeCode = (customer: any, code: string): boolean =>
+  noteTexts(customer).some((t) => t.includes(code));
+const asciiNoteLine = (line: string): string => line
+  .replace(/[—–]/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+  .replace(/[^\x00-\x7F]/g, "")
+  .replace(/\s+/g, " ").replace(/\s+([.,!?])/g, "$1")
+  .replace(/(\w)\s+"/g, '$1"').trim();
 // Mike, Dec 20 2026: the Lightspeed customer note for a GROUP gift
 // must say how much EACH person gave, e.g. "Group gift from Mike
 // Abadi $20, David Fleming $20, Harry A $10". Only paid/confirmed
@@ -1527,19 +1544,34 @@ async function appendCustomerNote(order: any): Promise<boolean> {
     (order.message ? ` — "${clean(order.message, 240)}"` : "") +
     ` (${order.public_code})`;
   try {
-    const d = await ls(`Customer/${order.recipient_customer_id}.json?load_relations=["Note"]`,
+    const readNotes = () => ls(
+      `Customer/${order.recipient_customer_id}.json?load_relations=["Note"]`,
       {}, "customer-note-read");
-    const existing = clean(asArray(d?.Customer?.Note)[0]?.note ?? d?.Customer?.Note?.note ?? "", 20000);
-    if (existing.includes(order.public_code)) return true; // already appended
-    const note = (existing ? existing + "\n" + line : line).slice(-8000);
-    await ls(`Customer/${order.recipient_customer_id}.json`, {
-      method: "PUT", body: JSON.stringify({ Note: { note, isPublic: false } }),
-    }, "customer-note-update");
-    // Verify: a silently-ignored Note PUT must not read as done.
-    const check = await ls(`Customer/${order.recipient_customer_id}.json?load_relations=["Note"]`,
-      {}, "customer-note-verify");
-    const after = String(asArray(check?.Customer?.Note)[0]?.note ?? check?.Customer?.Note?.note ?? "");
-    return after.includes(order.public_code);
+    const putNote = (noteLine: string, existing: string) => ls(
+      `Customer/${order.recipient_customer_id}.json`, {
+        method: "PUT",
+        body: JSON.stringify({
+          Note: { note: (existing ? existing + "\n" + noteLine : noteLine).slice(-8000), isPublic: false },
+        }),
+      }, "customer-note-update");
+    const d = await readNotes();
+    if (notesIncludeCode(d?.Customer, order.public_code)) return true; // already appended
+    const existing = clean(noteTexts(d?.Customer)[0] ?? "", 20000);
+    await putNote(line, existing);
+    // Verify against ALL Note records: a silently-ignored Note PUT
+    // must not read as done, and the PUT may land as a new record
+    // behind the first one.
+    let check = await readNotes();
+    if (notesIncludeCode(check?.Customer, order.public_code)) return true;
+    // Retry once with emoji/non-ASCII stripped (Lightspeed may
+    // reject or mangle them); the words and code stay.
+    const stripped = asciiNoteLine(line);
+    if (stripped !== line) {
+      await putNote(stripped, existing);
+      check = await readNotes();
+      if (notesIncludeCode(check?.Customer, order.public_code)) return true;
+    }
+    return false;
   } catch (e) {
     console.error("gift-money note failed", order.public_code,
       e instanceof LsError ? `${e.stage} ${e.status} ${e.lsMessage}` : String(e).slice(0, 200));
