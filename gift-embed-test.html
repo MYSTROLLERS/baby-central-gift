@@ -81,6 +81,14 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .choiceopts button,.choiceopts a{display:block;text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222;text-decoration:none;font-weight:800;font-size:19px;border-radius:14px;padding:16px}
 .choiceopts small{display:block;font-weight:400;color:#666;font-size:15px;margin-top:3px}
 .choiceopts button.picked,.choiceopts a.picked{border-color:#2e9e62;background:#eefaf2}
+.pinkbtn{background:#e5639a;color:#fff}
+.giftrow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #f0d7e2}
+.giftrow .who{font-weight:800;font-size:18px}
+.giftrow .sub2{color:#666;font-size:14px;margin-top:2px}
+.giftrow .amt{color:#c2437f;font-weight:800;font-size:18px;white-space:nowrap}
+.giftrow .rowbtns{display:flex;gap:2px}
+.giftrow .rowbtns button{width:auto;padding:6px 8px}
+.totalrow{display:flex;justify-content:space-between;font-size:20px;font-weight:800;padding:14px 0 4px}
 </style>
 </head>
 <body>
@@ -99,7 +107,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 
 
   <section class="card" id="step1">
-    <p class="step">Step 1 — Find your friend — who the gift is going to</p>
+    <p class="step" id="findStepTitle">Step 1 — Find your friend — who the gift is going to</p>
     <div id="cellSearch">
       <label for="cell">Your friend's cell number</label>
       <input id="cell" type="tel" inputmode="tel" autocomplete="off" enterkeyhint="search" placeholder="917-555-1234">
@@ -131,7 +139,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
   </section>
 
   <section class="card hidden" id="step2">
-    <p class="step">Step 3 — How much?</p>
+    <p class="step" id="amountStepTitle">Step 3 — How much?</p>
     <div class="amounts" id="amounts"></div>
     <p class="or">— or —</p>
     <div class="custombox" id="customBox">
@@ -152,22 +160,25 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
     </div>
     <textarea id="message" rows="3" maxlength="240" placeholder="Enter message here"></textarea>
     <div id="addMoreWrap" style="margin-top:16px">
-      <button class="secondary" id="addMorePeopleBtn" type="button">+ Add another person / gift — pay once for all</button>
-      <p class="hint">Sending to more than one person? Add each gift, then pay one total.</p>
+      <button class="secondary" id="addMorePeopleBtn" type="button">+ Add another gift</button>
+      <p class="hint">Sending to more than one person? Tap this, add each gift, then pay one time for all of them.</p>
     </div>
+    <button class="pinkbtn hidden" id="addGiftBtn" type="button" style="margin-top:16px">Add this gift</button>
+    <button class="linkbtn hidden" id="cancelEditBtn" type="button">Cancel edit</button>
   </section>
 
   <section class="card hidden" id="cartStep">
-    <p class="step">Your gifts — pay once</p>
+    <p class="step">Your gifts</p>
     <div id="cartList"></div>
-    <p class="big" id="cartTotal"></p>
-    <button class="secondary" id="addAnotherBtn" type="button">+ Add another gift</button>
-    <button class="primary" id="cartContinueBtn" type="button" style="margin-top:12px">Continue to pay</button>
+    <div class="totalrow"><span>Total</span><span id="cartTotal"></span></div>
+    <p class="hint">You pay one time for all these gifts. Each friend gets her own gift and her own text.</p>
+    <button class="secondary" id="addAnotherBtn" type="button" style="margin-top:14px">+ Add another gift</button>
+    <button class="primary" id="cartContinueBtn" type="button" style="margin-top:12px">Continue — pay once</button>
   </section>
-  <button class="primary hidden" id="addGiftBtn" type="button" style="margin:0 0 16px">Add this gift</button>
 
   <section class="card hidden" id="step3">
-    <p class="step">Step 4 — Your information and pay</p>
+    <p class="step" id="payStepTitle">Step 4 — Your information and pay</p>
+    <div id="payGiftSummary" class="hidden"></div>
     <label for="buyerName">Your name</label>
     <input id="buyerName" type="text" autocomplete="name">
     <label for="buyerPhone">Your cell number (if we need to contact you about this payment)</label>
@@ -187,8 +198,8 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
       <div id="paymentElement" style="border:1px solid #ccc;border-radius:12px;padding:14px;background:#fff"></div>
       <p class="err" id="cardErr" role="alert" style="display:none"></p>
     </div>
-    <button class="secondary hidden" id="addMoreFromPayBtn" type="button" style="margin:0 0 12px">+ Add another person / gift — pay once for all</button>
     <button class="primary" id="payBtn">Pay securely</button>
+    <button class="linkbtn hidden" id="backToGiftsBtn" type="button">Back to my gifts</button>
     <p class="hint" id="payHint">We never take card numbers by phone. This gift certificate has no expiration date
     and is for use at Baby Central in store.</p>
   </section>
@@ -216,7 +227,7 @@ const CFG = window.GIFT_CONFIG || {};
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has("demo");
 let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null, giftMode = null;
-let cart = [], stripeJs = null, stripeElements = null, cardIntent = null, cardSnapshot = null;
+let cart = [], multiScreen = null, editingGift = null, stripeJs = null, stripeElements = null, cardIntent = null, cardSnapshot = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function clearFieldErrors(){ document.querySelectorAll(".field-error").forEach(el=>{
   el.classList.remove("field-error"); el.removeAttribute("aria-invalid"); }); }
@@ -243,15 +254,19 @@ function giftScreen(name, mode){
 function showFormScreen(){
   $("done").style.display="none";
   $("manualPay").classList.add("hidden");
-  $("step1").classList.remove("hidden");
-  $("choiceStep").classList.toggle("hidden", !picked || !!cart.length);
-  $("step2").classList.toggle("hidden",
-    !(picked && (giftMode==="single" || giftMode==="multi")));
-  $("step3").classList.toggle("hidden",
-    !((picked && giftMode==="single") || (giftMode==="multi" && cart.length)));
-  $("addGiftBtn").classList.toggle("hidden", !(giftMode==="multi" && picked));
-  $("addMoreWrap").classList.toggle("hidden", giftMode!=="single");
-  $("addMoreFromPayBtn").classList.toggle("hidden", giftMode!=="single");
+  if (giftMode==="multi" && cart.length) { showMultiScreen(multiScreen||"list"); }
+  else {
+    $("step1").classList.remove("hidden");
+    $("choiceStep").classList.toggle("hidden", !picked || !!cart.length);
+    $("step2").classList.toggle("hidden", !(picked && giftMode==="single"));
+    $("step3").classList.toggle("hidden", !(picked && giftMode==="single"));
+    $("addGiftBtn").classList.add("hidden");
+    $("cancelEditBtn").classList.add("hidden");
+    $("addMoreWrap").classList.toggle("hidden", giftMode!=="single");
+    $("cartStep").classList.add("hidden");
+    $("backToGiftsBtn").classList.add("hidden");
+    $("payGiftSummary").classList.add("hidden");
+  }
   renderCart();
   const btn=$("payBtn"); btn.disabled=false; updatePay();
 }
@@ -397,17 +412,10 @@ function renderResults(list){
       $("recipientCellWrap").classList.toggle("hidden", !!c.hasCell);
       $("confirmText").textContent="This is the right customer: "+c.displayName+
         (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
-      if (cart.length) { // adding another person: no choices again
+      if (cart.length) { // adding another gift: old layout, no choices again
         giftMode="multi";
-        $("choiceStep").classList.add("hidden");
-        $("addMoreWrap").classList.add("hidden");
-        $("addMoreFromPayBtn").classList.add("hidden");
-        $("step3").classList.add("hidden");
-        $("step2").classList.remove("hidden");
-        $("addGiftBtn").classList.remove("hidden");
-        $("confirmText").textContent="These are the right customers.";
-        updatePay();
-        $("step2").scrollIntoView({behavior:"smooth"});
+        $("confirmText").textContent="These are the right friends and the right amounts.";
+        showMultiScreen("amount"); updatePay();
         return;
       }
       giftMode=null;
@@ -433,16 +441,19 @@ $("groupChoice").addEventListener("click",()=>{
   $("singleChoice").classList.remove("picked","hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("addMoreWrap").classList.add("hidden");
-  $("addMoreFromPayBtn").classList.add("hidden");
 });
 $("singleChoice").onclick=()=>{
-  giftMode="single"; cart=[]; renderCart();
+  giftMode="single"; cart=[]; multiScreen=null; editingGift=null; renderCart();
+  $("findStepTitle").textContent="Step 1 — Find your friend — who the gift is going to";
+  $("amountStepTitle").textContent="Step 3 — How much?";
+  $("payStepTitle").textContent="Step 4 — Your information and pay";
+  $("backToGiftsBtn").classList.add("hidden");
+  $("payGiftSummary").classList.add("hidden");
   $("singleChoice").classList.add("picked");
   $("singleChoice").classList.remove("hidden");
   $("groupChoice").classList.remove("picked");
   $("addGiftBtn").classList.add("hidden");
   $("addMoreWrap").classList.remove("hidden");
-  $("addMoreFromPayBtn").classList.remove("hidden");
   $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
   updatePay(); $("step2").scrollIntoView({behavior:"smooth"});
 };
@@ -453,52 +464,106 @@ function addMorePeople(){
   if (giftMode!=="single" || !picked)
     return showErr("Please find and tap the customer first.","cell");
   giftMode="multi";
-  $("addMoreWrap").classList.add("hidden");
-  $("addMoreFromPayBtn").classList.add("hidden");
-  $("addGiftBtn").classList.remove("hidden");
-  $("addGiftBtn").onclick(); // validates + pushes this gift to cart
-  if (!cart.length) { giftMode="single"; // validation failed, stay single
+  $("addGiftBtn").onclick(); // validates + pushes this gift, shows Your gifts
+  if (!cart.length) { giftMode="single"; multiScreen=null; // validation failed
     $("addMoreWrap").classList.remove("hidden");
-    $("addMoreFromPayBtn").classList.remove("hidden");
     $("addGiftBtn").classList.add("hidden"); }
 }
 $("addMorePeopleBtn").onclick=addMorePeople;
-$("addMoreFromPayBtn").onclick=addMorePeople;
 // ---- multi-gift cart (pay once; never mixed with a group gift) ----
 const cartTotalCents=()=>cart.reduce((a,g)=>a+g.amountCents,0);
-function renderCart(){
-  const list=$("cartList"); list.innerHTML="";
-  cart.forEach((g,i)=>{
-    const row=document.createElement("div");
-    row.style.cssText="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #eee";
-    const left=document.createElement("div");
-    left.textContent=money(g.amountCents)+" for "+g.displayName+
-      (g.phoneLast4?" (cell ending "+g.phoneLast4+")":"");
-    const btns=document.createElement("div");
+// Old test layout (Dec 20 night): one screen at a time —
+// Gift N find friend -> amount -> Add this gift -> Your gifts list
+// -> + Add another gift / Continue — pay $X once -> pay one time.
+function showMultiScreen(name){
+  multiScreen=name;
+  ["step1","choiceStep","step2","step3","cartStep"].forEach(id=>
+    $(id).classList.add("hidden"));
+  $("addGiftBtn").classList.add("hidden");
+  $("cancelEditBtn").classList.toggle("hidden", !(name==="amount" && editingGift));
+  $("addMoreWrap").classList.add("hidden");
+  if (name==="find") {
+    $("findStepTitle").textContent="Gift "+(cart.length+1)+" — Find your friend";
+    $("step1").classList.remove("hidden");
+  } else if (name==="amount") {
+    $("amountStepTitle").textContent=editingGift
+      ? "Edit gift — How much?"
+      : "Gift "+(cart.length+1)+" — How much?"+(picked?(" For "+picked.displayName):"");
+    $("step2").classList.remove("hidden");
+    $("addGiftBtn").classList.remove("hidden");
+    $("addGiftBtn").textContent=editingGift?"Save this gift":"Add this gift";
+  } else if (name==="pay") {
+    $("payStepTitle").textContent="Your information and pay — one time";
+    $("payGiftSummary").classList.remove("hidden");
+    $("backToGiftsBtn").classList.remove("hidden");
+    $("step3").classList.remove("hidden");
+  } else { // list
+    $("cartStep").classList.remove("hidden");
+  }
+  renderCart();
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function giftRowEl(g,i,withBtns){
+  const row=document.createElement("div"); row.className="giftrow";
+  const left=document.createElement("div");
+  const who=document.createElement("div"); who.className="who";
+  who.textContent=g.displayName;
+  const sub=document.createElement("div"); sub.className="sub2";
+  sub.textContent=(g.message?('"'+g.message+'"'):"No message")+
+    (g.fromName?(" — from "+g.fromName):"")+
+    (g.phoneLast4?(" · cell ending "+g.phoneLast4):"");
+  left.append(who,sub);
+  const right=document.createElement("div");
+  const amt=document.createElement("div"); amt.className="amt";
+  amt.textContent=money(g.amountCents); right.appendChild(amt);
+  if (withBtns) {
+    const btns=document.createElement("div"); btns.className="rowbtns";
     const edit=document.createElement("button"); edit.type="button";
     edit.className="linkbtn"; edit.textContent="Edit";
-    edit.onclick=()=>{ cart.splice(i,1); picked=g.picked; giftMode="multi";
+    edit.onclick=()=>{ editingGift={gift:g,index:i}; cart.splice(i,1);
+      picked=g.picked; giftMode="multi";
       amountCents=g.amountCents; $("custom").value="";
       [...$("amounts").children].forEach(x=>
         x.classList.toggle("picked",x.textContent===money(g.amountCents)));
+      $("customBox").classList.remove("picked");
       $("fromName").value=g.fromName; $("message").value=g.message;
+      [...$("messageOptions").children].forEach(b=>
+        b.classList.toggle("picked",b.dataset.message===g.message));
       if(!buyerNameEdited) $("buyerName").value=g.fromName;
       $("recipientCell").value=g.recipientCell||"";
       $("recipientCellWrap").classList.toggle("hidden",!!g.picked.hasCell);
-      $("confirmText").textContent="These are the right customers.";
-      $("choiceStep").classList.add("hidden");
-      $("addMoreWrap").classList.add("hidden");
-      $("addMoreFromPayBtn").classList.add("hidden");
-      $("step2").classList.remove("hidden"); $("addGiftBtn").classList.remove("hidden");
-      $("step3").classList.add("hidden"); renderCart(); updatePay();
-      $("step2").scrollIntoView({behavior:"smooth"}); };
+      $("confirmText").textContent="These are the right friends and the right amounts.";
+      showMultiScreen("amount"); updatePay(); };
     const rm=document.createElement("button"); rm.type="button";
     rm.className="linkbtn"; rm.textContent="Remove";
-    rm.onclick=()=>{ cart.splice(i,1); renderCart(); updatePay(); };
-    btns.append(edit,rm); row.append(left,btns); list.appendChild(row);
-  });
-  $("cartTotal").textContent=cart.length?("Total "+money(cartTotalCents())):"";
-  $("cartStep").classList.toggle("hidden",!cart.length);
+    rm.onclick=()=>{ cart.splice(i,1);
+      if (!cart.length) { giftMode=null; multiScreen=null; picked=null;
+        $("findStepTitle").textContent="Step 1 — Find your friend — who the gift is going to";
+        $("amountStepTitle").textContent="Step 3 — How much?";
+        $("payStepTitle").textContent="Step 4 — Your information and pay";
+        showFormScreen(); }
+      else { showMultiScreen("list"); }
+      updatePay(); };
+    btns.append(edit,rm); right.appendChild(btns);
+  }
+  row.append(left,right); return row;
+}
+function renderCart(){
+  const list=$("cartList"); list.innerHTML="";
+  cart.forEach((g,i)=>list.appendChild(giftRowEl(g,i,true)));
+  $("cartTotal").textContent=cart.length?money(cartTotalCents()):"";
+  $("cartContinueBtn").textContent=cart.length
+    ? "Continue — pay "+money(cartTotalCents())+" once" : "Continue — pay once";
+  const sum=$("payGiftSummary"); sum.innerHTML="";
+  if (cart.length) {
+    const t=document.createElement("p"); t.className="step";
+    t.textContent="Your gifts"; sum.appendChild(t);
+    cart.forEach((g,i)=>sum.appendChild(giftRowEl(g,i,false)));
+    const tr=document.createElement("div"); tr.className="totalrow";
+    tr.innerHTML="<span>Total</span><span>"+money(cartTotalCents())+"</span>";
+    sum.appendChild(tr);
+  }
+  if (giftMode!=="multi") $("cartStep").classList.add("hidden");
 }
 $("addGiftBtn").onclick=()=>{
   showErr("");
@@ -513,25 +578,32 @@ $("addGiftBtn").onclick=()=>{
     selectionToken:picked.selectionToken,amountCents,
     fromName:$("fromName").value.trim(),message:$("message").value.trim(),
     recipientCell:$("recipientCell").value.trim()});
-  picked=null;
-  $("step2").classList.add("hidden"); $("addGiftBtn").classList.add("hidden");
-  $("choiceStep").classList.add("hidden");
-  $("confirmText").textContent="These are the right customers.";
-  renderCart(); updatePay();
-  $("cartStep").scrollIntoView({behavior:"smooth"});
+  picked=null; editingGift=null;
+  $("confirmText").textContent="These are the right friends and the right amounts.";
+  showMultiScreen("list"); updatePay();
+};
+$("cancelEditBtn").onclick=()=>{
+  if (editingGift) cart.splice(Math.min(editingGift.index,cart.length),0,editingGift.gift);
+  editingGift=null; picked=null; showErr("");
+  showMultiScreen("list"); updatePay();
 };
 $("addAnotherBtn").onclick=()=>{
   if(cart.length>=10) return showErr("You can add up to 10 gifts. Please pay for these first.");
-  showErr(""); $("step1").classList.remove("hidden");
+  showErr(""); picked=null;
   $("cell").value=""; $("custName").value=""; $("results").innerHTML="";
-  $("step1").scrollIntoView({behavior:"smooth"}); $("cell").focus({preventScroll:true});
+  $("recipientCell").value=""; $("recipientCellWrap").classList.add("hidden");
+  amountCents=0; $("custom").value="";
+  [...$("amounts").children].forEach(x=>x.classList.remove("picked"));
+  $("customBox").classList.remove("picked");
+  $("message").value="";
+  [...$("messageOptions").children].forEach(b=>b.classList.remove("picked"));
+  showMultiScreen("find"); $("cell").focus({preventScroll:true});
 };
 $("cartContinueBtn").onclick=()=>{
   if(!cart.length) return showErr("Please add a gift first.");
-  $("addMoreFromPayBtn").classList.add("hidden");
-  $("step3").classList.remove("hidden"); updatePay();
-  $("step3").scrollIntoView({behavior:"smooth"});
+  showMultiScreen("pay"); updatePay();
 };
+$("backToGiftsBtn").onclick=()=>{ showErr(""); showMultiScreen("list"); };
 $("searchCellBtn").onclick=()=>{
   const cell=$("cell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
   if (cell.length!==10) return showErr("Please enter the customer's full 10-digit cell number.","cell");
@@ -791,11 +863,11 @@ function showMultiDone(d){
 // back to Step 1 fresh — clear friend, amount, buyer, message, payment.
 function sendAnotherGift(){
   picked=null; giftMode=null; manualOrder=null; payMethod="card";
-  cart=[]; cardIntent=null; cardSnapshot=null; stripeElements=null;
+  cart=[]; multiScreen=null; editingGift=null; cardIntent=null; cardSnapshot=null; stripeElements=null;
   $("cardBox").classList.add("hidden"); $("paymentElement").innerHTML="";
   $("addGiftBtn").classList.add("hidden");
   $("addMoreWrap").classList.add("hidden");
-  $("addMoreFromPayBtn").classList.add("hidden"); renderCart();
+  renderCart();
   amountCents=10000;
   ["cell","custName","recipientCell","custom","fromName","message",
    "buyerName","buyerPhone","buyerEmail"].forEach(id=>{ $(id).value=""; });
@@ -823,6 +895,12 @@ function sendAnotherGift(){
   $("manualPay").classList.add("hidden");
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
+  $("cartStep").classList.add("hidden");
+  $("backToGiftsBtn").classList.add("hidden");
+  $("payGiftSummary").classList.add("hidden");
+  $("findStepTitle").textContent="Step 1 — Find your friend — who the gift is going to";
+  $("amountStepTitle").textContent="Step 3 — How much?";
+  $("payStepTitle").textContent="Step 4 — Your information and pay";
   $("step1").classList.remove("hidden");
   // Drop ?paid= so a refresh does not re-poll the finished gift.
   try{ history.replaceState({giftScreen:"form",guard:true},"",
