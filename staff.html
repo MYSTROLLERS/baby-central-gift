@@ -251,7 +251,12 @@ function render(orders){
     card.querySelectorAll("b")[1].textContent=o.recipientName;
     card.querySelectorAll("b")[2].textContent=o.fromName;
     if(o.message) card.querySelector("small").append(document.createTextNode(o.message));
-    if(o.error) card.querySelector("p").textContent=o.error;
+    // Text already sent: never show the stale waiting line.
+    const shownError=(o.textStatus==="sent"||o.textStatus==="manual_sent")
+      ? String(o.error||"").split("Text waiting in staff queue (manual provider).").join(" ").replace(/\s+/g," ").trim()
+      : o.error;
+    if(shownError){let ep=card.querySelector("p");if(!ep){ep=document.createElement("p");ep.style.color="#8a1f1f";card.querySelector("small").after(ep);}ep.textContent=shownError;}
+    else if(card.querySelector("p"))card.querySelector("p").remove();
     let ta=null;
     if(o.textPreview && ["manual_pending","failed","pending"].includes(o.textStatus)){
       ta=document.createElement("textarea"); ta.rows=4; ta.readOnly=true; ta.value=o.textPreview;

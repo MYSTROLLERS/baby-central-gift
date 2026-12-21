@@ -2921,6 +2921,16 @@ async function staffCreateUser(req: Request, b: any, ip: string) {
     { by: staff.name, username, role });
   return json(req, { ok: true, message: `Login saved for ${name} (${username}).` });
 }
+// Mike Dec 21 2026: marking text sent updated text_status but the
+// red "Text waiting in staff queue" line stayed, because that line
+// lives in the error field written at fulfilment. Strip that one
+// sentence whenever the text is sent; keep any other error text.
+const TEXT_WAITING_ERROR = "Text waiting in staff queue (manual provider).";
+const stripTextWaitingError = (error: any): string | null => {
+  const cleaned = String(error ?? "").split(TEXT_WAITING_ERROR).join(" ")
+    .replace(/\s+/g, " ").trim();
+  return cleaned || null;
+};
 const staffOrderView = (o: any) => ({
   id: o.id, code: o.public_code, status: o.status,
   recipientName: o.recipient_name, recipientPhone: o.recipient_phone,
@@ -2936,7 +2946,10 @@ const staffOrderView = (o: any) => ({
   manualLastCheckedAt: o.manual_last_checked_at ?? null,
   manualLastCheckedBy: o.manual_last_checked_by ?? null,
   textStatus: o.text_status, textProvider: o.text_provider,
-  lsSaleId: o.ls_sale_id, error: o.error, createdAt: o.created_at,
+  lsSaleId: o.ls_sale_id,
+  error: ["sent", "manual_sent"].includes(o.text_status)
+    ? stripTextWaitingError(o.error) : o.error,
+  createdAt: o.created_at,
   checkoutCode: o.checkout_code ?? null,
   paidAt: o.paid_at, fulfilledAt: o.fulfilled_at,
   archived: !!o.archived_at, archivedAt: o.archived_at ?? null,
@@ -3008,6 +3021,10 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
       text_status: text.status, text_provider: text.provider,
       text_message_id: text.id ?? order.text_message_id,
       text_sent_at: text.status === "sent" ? new Date().toISOString() : order.text_sent_at,
+      error: text.status === "sent" ? stripTextWaitingError(order.error)
+        : text.status === "manual_pending"
+          ? [stripTextWaitingError(order.error), TEXT_WAITING_ERROR].filter(Boolean).join(" ")
+          : order.error,
       updated_at: new Date().toISOString(),
     }).eq("id", id);
     await audit("gift-text-resend", `gift:${order.public_code}`, { by: staff.name, status: text.status });
@@ -3019,7 +3036,9 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
   if (action === "staff-mark-text-sent") {
     await db.from("gift_money_orders").update({
       text_status: "manual_sent", text_provider: "manual",
-      text_sent_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      text_sent_at: new Date().toISOString(),
+      error: stripTextWaitingError(order.error),
+      updated_at: new Date().toISOString(),
     }).eq("id", id);
     await audit("gift-text-manual-sent", `gift:${order.public_code}`, { by: staff.name });
     return json(req, { ok: true, message: "Marked as texted." });
