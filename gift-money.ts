@@ -28,7 +28,9 @@
 //   staff-group-confirm | staff-group-not-seen |
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
-//   daily-summary (cron secret header, 6:30 PM NY collected total)
+//   daily-summary (cron secret header, 6:30 PM NY collected total) |
+//   muse-pending-texts | muse-mark-text-sent (Muse signature headers:
+//   Muse sends waiting recipient texts in Ikeono, Mike Dec 21 2026)
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -146,7 +148,7 @@ function cors(req: Request) {
     ? origin || "*" : ALLOWED_ORIGINS[0];
   return {
     "Access-Control-Allow-Origin": allow,
-    "Access-Control-Allow-Headers": "content-type, authorization",
+    "Access-Control-Allow-Headers": "content-type, authorization, x-muse-timestamp, x-muse-signature",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   };
 }
@@ -3489,6 +3491,93 @@ async function sampleEmails(req: Request, b: any = {}) {
   return json(req, { ok: failed.length === 0, sent, total: samples.length, start, end, failed });
 }
 
+
+// ---------- Muse auto-sends recipient texts in Ikeono ----------
+// Mike Dec 21 2026: Muse checks every 10 min 9AM-9PM ET (never
+// Shabbat/holidays; that gate lives in the cron, not here), sends
+// the exact waiting text in the Ikeono web inbox, then marks it
+// sent. Both actions need an ECDSA P-256 signature from Muse's
+// local private key (never leaves Mike's machine): headers
+// x-muse-timestamp (unix seconds, 5-min window) and
+// x-muse-signature (base64url raw r||s over
+// `${action}:${codeOrEmpty}:${timestamp}`). Only the public key
+// below lives here, so no secret is stored in Supabase.
+// Pending = fulfilled + manual_pending + not
+// archived, oldest first. Mark is conditional on manual_pending
+// so a staff send in between can never be double-marked, and
+// already-sent returns ok already:true (idempotent retry).
+const MUSE_TEXT_PUBLIC_JWK = { kty: "EC", crv: "P-256",
+  x: "0fTtQus6xkcXIJNmyi57aoFnYO1-b45sNL2w_MiYCug", y: "pXfJ8gJiGu7S_DqKJo-ciMaJRfZbB-bQYMTHudh0v58" };
+let museTextKeyPromise: Promise<CryptoKey> | null = null;
+const museTextKey = () => museTextKeyPromise ??= crypto.subtle.importKey(
+  "jwk", MUSE_TEXT_PUBLIC_JWK,
+  { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+const b64urlBytes = (s: string) => {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/")
+    .padEnd(Math.ceil(s.length / 4) * 4, "=");
+  const bin = atob(b64);
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+async function museTextAuthed(req: Request, action: string, code: string) {
+  const tsRaw = req.headers.get("x-muse-timestamp") ?? "";
+  const sigRaw = req.headers.get("x-muse-signature") ?? "";
+  if (!/^\d{1,12}$/.test(tsRaw) || !sigRaw) return false;
+  const ts = Number(tsRaw);
+  if (Math.abs(Date.now() / 1000 - ts) > 300) return false;
+  let sig: Uint8Array;
+  try { sig = b64urlBytes(sigRaw); } catch { return false; }
+  if (sig.length !== 64) return false;
+  try {
+    return await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" }, await museTextKey(), sig,
+      new TextEncoder().encode(`${action}:${code}:${tsRaw}`));
+  } catch { return false; }
+}
+async function musePendingTexts(req: Request) {
+  if (!(await museTextAuthed(req, "muse-pending-texts", "")))
+    return fail(req, GENERIC, 403);
+  const { data, error } = await db.from("gift_money_orders")
+    .select("public_code,recipient_name,recipient_phone,from_name,message,amount_cents,created_at")
+    .eq("text_status", "manual_pending").eq("status", "fulfilled")
+    .is("archived_at", null)
+    .order("created_at", { ascending: true }).limit(20);
+  if (error) { logDbError("muse-pending-texts", error); return fail(req, GENERIC, 500); }
+  return json(req, { ok: true, count: (data ?? []).length,
+    texts: (data ?? []).map((o: any) => ({
+      public_code: o.public_code,
+      recipient_name: o.recipient_name,
+      recipient_phone: digits(o.recipient_phone),
+      amount_cents: o.amount_cents,
+      message: recipientText(o),
+      created_at: o.created_at,
+    })) });
+}
+async function museMarkTextSent(req: Request, b: any) {
+  const code = clean(b?.code, 20);
+  if (!(await museTextAuthed(req, "muse-mark-text-sent", code)))
+    return fail(req, GENERIC, 403);
+  if (!code) return json(req, { ok: false, reason: "missing_code" });
+  const { data: order, error: findError } = await db.from("gift_money_orders")
+    .select("public_code,text_status,error").eq("public_code", code).maybeSingle();
+  if (findError) { logDbError("muse-mark-text-sent-find", findError); return fail(req, GENERIC, 500); }
+  if (!order) return json(req, { ok: false, reason: "not_found", code });
+  if (["manual_sent", "sent"].includes(order.text_status))
+    return json(req, { ok: true, already: true, code });
+  if (order.text_status !== "manual_pending")
+    return json(req, { ok: false, reason: "not_pending", code, text_status: order.text_status });
+  const now = new Date().toISOString();
+  const { data: updated, error } = await db.from("gift_money_orders").update({
+    text_status: "manual_sent", text_provider: "ikeono-muse",
+    text_sent_at: now, error: stripTextWaitingError(order.error),
+    updated_at: now,
+  }).eq("public_code", code).eq("text_status", "manual_pending")
+    .select("public_code").maybeSingle();
+  if (error) { logDbError("muse-mark-text-sent", error); return fail(req, GENERIC, 500); }
+  if (!updated) return json(req, { ok: false, reason: "not_pending", code });
+  await audit("gift-text-muse-sent", `gift:${code}`, { provider: "ikeono-muse" });
+  return json(req, { ok: true, code });
+}
+
 // ---------- main ----------
 Deno.serve(async (req: Request) => {
   const ip = clientIp(req);
@@ -3517,8 +3606,11 @@ Deno.serve(async (req: Request) => {
         balanceLookupConfigured: true,
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
         multiGiftConfigured: true,
+        museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
+      case "muse-pending-texts": return await musePendingTexts(req);
+      case "muse-mark-text-sent": return await museMarkTextSent(req, b);
       case "sample-emails": return await sampleEmails(req, b);
       case "search-customer": return await searchCustomer(req, b, ip);
       case "balance-lookup": return await balanceLookup(req, b, ip);
