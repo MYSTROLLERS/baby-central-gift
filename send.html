@@ -120,6 +120,7 @@ input,textarea,button,section{scroll-margin-bottom:260px}
 <main>
   <div id="msg" class="err" role="alert"></div>
   <div id="done" class="ok"></div>
+  <div id="resumeManual" class="ok" style="display:none"></div>
 
 
 
@@ -151,7 +152,7 @@ input,textarea,button,section{scroll-margin-bottom:260px}
     <p id="choiceFor" style="font-weight:700;margin:0 0 6px"></p>
     <div class="choiceopts">
       <button type="button" id="singleChoice">Send gift myself<small>From you — you can add more people on the next step and pay once</small></button>
-      <a href="group.html?v=20261222i" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
+      <a href="group.html?v=20261222j" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
     </div>
   </section>
 
@@ -253,6 +254,40 @@ input,textarea,button,section{scroll-margin-bottom:260px}
 const CFG = window.GIFT_CONFIG || {};
 const $ = (id) => document.getElementById(id);
 let picked = null, amountCents = 10000, payMethod = "card", manualOrder = null, giftMode = null;
+
+// Pending manual (Zelle/Venmo) order resume (Mike Dec 22 2026): see
+// group.html — bank-app switch can reload this tab and lose the
+// "I Paid" button + code. Persist in sessionStorage, resume banner
+// on reload, cleared after claim or "I did not pay".
+const PENDING_MANUAL_KEY="bc_pending_manual_send_v1";
+function savePendingManual(d,phone){try{sessionStorage.setItem(PENDING_MANUAL_KEY,JSON.stringify({
+  code:d.code,amount:d.amount,paymentAmount:d.paymentAmount,paymentMethod:d.paymentMethod,
+  phone:phone,multi:!!d.multi,ts:Date.now()}));}catch(e){}}
+function readPendingManual(){try{const r=sessionStorage.getItem(PENDING_MANUAL_KEY);
+  if(!r)return null;const c=JSON.parse(r);
+  if(!c||!c.code||Date.now()-(c.ts||0)>24*3600_000)return null;return c;}catch(e){return null;}}
+function clearPendingManual(){try{sessionStorage.removeItem(PENDING_MANUAL_KEY);}catch(e){}
+  const el=$("resumeManual");if(el)el.style.display="none";}
+function showResumeManual(){const c=readPendingManual();if(!c)return;
+  const el=$("resumeManual");el.innerHTML="";el.style.display="block";
+  const p=document.createElement("p");p.style.margin="0 0 10px";
+  p.textContent="You started a "+(c.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment of "+
+    (c.paymentAmount||c.amount)+" (code "+c.code+"). If you paid, tap I Paid so the store can check it.";
+  const b=document.createElement("button");b.type="button";b.className="primary";
+  b.textContent="I Paid — Send to Store";
+  b.onclick=async()=>{b.disabled=true;showErr("");
+    try{await api(c.multi?"multi-claim":"manual-claim",{code:c.code,buyerPhone:c.phone});
+      clearPendingManual();
+      const done=$("done");done.style.display="block";
+      done.textContent="Sent to the store. Staff will check your "+
+        (c.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment, then add "+c.amount+
+        (c.multi?" to your friends' Baby Central accounts and text them."
+               :" to your friend's Baby Central account and text them.");
+    }catch(e){showErr(e.message);b.disabled=false;}};
+  const x=document.createElement("button");x.type="button";x.className="linkbtn";
+  x.textContent="I did not pay — remove this";
+  x.onclick=()=>clearPendingManual();
+  el.append(p,b,x);}
 let cart = [], multiScreen = null, editingGift = null, stripeJs = null, stripeElements = null, cardIntent = null, cardSnapshot = null;
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function clearFieldErrors(){ document.querySelectorAll(".field-error").forEach(el=>{
@@ -399,7 +434,7 @@ function resetChoiceOptions(){
 function renderResults(list){
   picked=null; if (!cart.length) giftMode=null;
   resetChoiceOptions();
-  $("groupChoice").href="group.html?v=20261222i";
+  $("groupChoice").href="group.html?v=20261222j";
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("recipientCellWrap").classList.add("hidden");
@@ -434,7 +469,7 @@ function renderResults(list){
       resetChoiceOptions();
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
-      $("groupChoice").href="group.html?v=20261222i#sel="+encodeURIComponent(c.selectionToken);
+      $("groupChoice").href="group.html?v=20261222j#sel="+encodeURIComponent(c.selectionToken);
       $("choiceStep").classList.remove("hidden");
       updatePay();
       $("choiceStep").scrollIntoView({behavior:"smooth"});
@@ -951,7 +986,7 @@ function sendAnotherGift(){
   $("cellSearch").classList.remove("hidden");
   $("nameSearch").classList.add("hidden");
   resetChoiceOptions();
-  $("groupChoice").href="group.html?v=20261222i";
+  $("groupChoice").href="group.html?v=20261222j";
   $("choiceFor").textContent="";
   $("confirmText").textContent="This is the right customer.";
   [...$("amounts").children].forEach(b=>
@@ -989,7 +1024,7 @@ function appendAnotherGiftButton(el){
   el.appendChild(b);
 }
 function showManualPay(d){
-  manualOrder=d;
+  manualOrder=d;savePendingManual(d,$("buyerPhone").value.trim());
   $("manualTitle").textContent="Pay with "+(d.paymentMethod==="venmo"?"Venmo":"Zelle");
   $("manualAmount").textContent="Send "+d.paymentAmount;
   $("manualQr").src=d.paymentMethod==="venmo"?"venmo-qr.png":"zelle-qr.png";
@@ -1028,6 +1063,7 @@ $("iPaidBtn").onclick=async()=>{
   try{
     await api(manualOrder.multi?"multi-claim":"manual-claim",
       {code:manualOrder.code,buyerPhone:$("buyerPhone").value.trim()});
+    clearPendingManual();
     giftScreen("done","replace"); // Back skips the QR screen, goes to form
     $("manualPay").classList.add("hidden");
     const el=$("done"); el.style.display="block"; el.innerHTML="";
@@ -1085,6 +1121,7 @@ function applyGiftCarry(c){
       b.classList.toggle("picked",!!b.dataset.message&&b.dataset.message===c.message));}
   return true;
 }
+showResumeManual();
 const giftCarry=readGiftCarry();
 // Friend carried back from group gifting (#sel=token fragment):
 // mistake button on group.html. Pre-pick, single steps open, saved
@@ -1111,7 +1148,7 @@ const giftCarry=readGiftCarry();
     $("confirmText").textContent="This is the right customer: "+picked.displayName+
       (picked.phoneLast4?(" (cell ending "+picked.phoneLast4+")"):"")+".";
     $("choiceFor").textContent="For "+picked.displayName+" — choose one:";
-    $("groupChoice").href="group.html?v=20261222i#sel="+encodeURIComponent(sel);
+    $("groupChoice").href="group.html?v=20261222j#sel="+encodeURIComponent(sel);
     $("choiceStep").classList.remove("hidden");
     giftMode="single";
     $("singleChoice").classList.add("picked");

@@ -63,6 +63,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <p class="sub">Friends chip in together. One big Gift Certificate!</p></header>
 <main>
 <div id="msg" class="err"></div><div id="done" class="ok"></div>
+<div id="resumeManual" class="ok" style="display:none"></div>
 
 <section class="card hidden" id="viewStart">
 <p class="step">Start a group gift</p>
@@ -192,6 +193,39 @@ const CFG=window.GIFT_CONFIG||{};const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 let groupCode=(params.get("g")||"").toUpperCase();
 let group=null,selectionToken="",pickedName="",goal=500,chip=50,method="stripe",pendingChip=null,anotherDismissedFor="";
+
+// Pending manual (Zelle/Venmo) chip-in resume (Mike Dec 22 2026):
+// switching to the bank app can reload/kill this tab, losing the
+// "I Paid" button + code while the chip-in sits pending_payment.
+// Persist it in sessionStorage; on reload show a resume banner.
+// Cleared after a successful claim or when customer says not paid.
+const PENDING_MANUAL_KEY="bc_pending_manual_group_v1";
+function savePendingManual(d,phone){try{sessionStorage.setItem(PENDING_MANUAL_KEY,JSON.stringify({
+  code:d.code,amount:d.amount,paymentAmount:d.paymentAmount,paymentMethod:d.paymentMethod,
+  phone:phone,groupCode:groupCode,ts:Date.now()}));}catch(e){}}
+function readPendingManual(){try{const r=sessionStorage.getItem(PENDING_MANUAL_KEY);
+  if(!r)return null;const c=JSON.parse(r);
+  if(!c||!c.code||Date.now()-(c.ts||0)>24*3600_000)return null;return c;}catch(e){return null;}}
+function clearPendingManual(){try{sessionStorage.removeItem(PENDING_MANUAL_KEY);}catch(e){}
+  const el=$("resumeManual");if(el)el.style.display="none";}
+function showResumeManual(){const c=readPendingManual();if(!c)return;
+  const el=$("resumeManual");el.innerHTML="";el.style.display="block";
+  const p=document.createElement("p");p.style.margin="0 0 10px";
+  p.textContent="You started a "+(c.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment of "+
+    (c.paymentAmount||c.amount)+" (code "+c.code+"). If you paid, tap I Paid so the store can check it.";
+  const b=document.createElement("button");b.type="button";b.className="pink";
+  b.textContent="I Paid — Send to Store";
+  b.onclick=async()=>{b.disabled=true;err("");ok("");
+    try{await api("group-manual-claim",{code:c.code,contributorPhone:c.phone});
+      clearPendingManual();
+      ok("Sent to the store. Staff will check your "+
+        (c.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment, then your "+c.amount+
+        " counts toward the group gift.");
+    }catch(e){err(e.message);b.disabled=false;}};
+  const x=document.createElement("button");x.type="button";x.className="linkbtn";
+  x.textContent="I did not pay — remove this";
+  x.onclick=()=>clearPendingManual();
+  el.append(p,b,x);}
 const moneyC=c=>"$"+(c%100?(c/100).toFixed(2):c/100);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // Mike Dec 21 2026: no emoji in gift messages/title (they can break
@@ -237,7 +271,7 @@ async function giveByYourself(btn){
     try{const d=await api("group-single-token",{code:groupCode});token=d.selectionToken||"";}
     catch(e){token="";}
   }else token=selectionToken;
-  location.href="send.html?v=20261222i"+(token?"#sel="+encodeURIComponent(token):"");
+  location.href="send.html?v=20261222j"+(token?"#sel="+encodeURIComponent(token):"");
 }
 // Mike Dec 22 2026 (group-clear v3, approved sample): allowed chip-in
 // max is remaining-$10 before anyone has paid (leave at least $10 for
@@ -492,14 +526,14 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261222i");
+  history.replaceState(null,"","group.html?v=20261222j");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html?v=20261222i"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261222j"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
@@ -520,7 +554,7 @@ $("chipBtn").onclick=async()=>{
       contributorPhone:$("chipPhone").value,contributorEmail:$("chipEmail").value.trim(),
       message:$("chipMessage").value.trim()});
     if(method==="stripe"){location.href=d.checkoutUrl;return;}
-    pendingChip=d;
+    pendingChip=d;savePendingManual(d,$("chipPhone").value);
     $("payTitle").textContent=method==="venmo"?"Pay with Venmo":"Pay with Zelle";
     $("payText").textContent="Please send "+d.paymentAmount+
       (method==="venmo"?" (includes 1.9% + $0.10 Venmo fees)":"")+
@@ -550,6 +584,7 @@ $("iPaidBtn").onclick=async()=>{
   $("iPaidBtn").disabled=true;
   try{
     await api("group-manual-claim",{code:pendingChip.code,contributorPhone:$("chipPhone").value});
+    clearPendingManual();
     $("doneText").textContent="Sent to the store. Staff will check your "+
       (pendingChip.paymentMethod==="venmo"?"Venmo":"Zelle")+
       " payment, then your "+pendingChip.amount+" counts toward the group gift.";
@@ -579,6 +614,7 @@ async function loadCarriedFriend(){
   }catch(e){err(e.message,"friendCell");}
   return true;
 }
+showResumeManual();
 loadCarriedFriend().then(carried=>{
   if(carried)return;
   if(params.get("paid")){ok("Thank you! Your chip in was received.");$("paidAnotherWrap").classList.remove("hidden");loadGroup();}

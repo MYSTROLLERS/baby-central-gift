@@ -502,12 +502,38 @@ async function fetchCustomerPages(
   }
   return { customers: [...byId.values()], pages, failures, truncated };
 }
+
+// Selection tokens: 120 minutes (Mike Dec 22 2026, was 30 — customers
+// switching to their bank/Zelle app hit "search expired"). Token rows
+// persist with customer_id/recipient, so an expired-but-UNUSED token
+// can be auto-refreshed in place within a 24h grace window instead of
+// dead-ending the customer. Used/missing/older tokens still fail with
+// clear wording: no payment was taken, info on the page is saved.
+const TOKEN_TTL_MS = 120 * 60_000;
+const TOKEN_REFRESH_GRACE_MS = 24 * 3600_000;
+const SEARCH_EXPIRED_MSG = "Your friend pick timed out — no payment was taken. " +
+  "Please search for your friend again. Your amount and information are saved on this page.";
+async function resolveSelectionToken(token: string): Promise<any | null> {
+  if (!token) return null;
+  const { data: sel, error } = await db.from("gift_search_tokens")
+    .select("*").eq("token", token).maybeSingle();
+  logDbError("search-token-lookup", error);
+  if (!sel || sel.used_at) return null;
+  const exp = new Date(sel.expires_at).getTime();
+  if (exp >= Date.now()) return sel;
+  if (Date.now() - exp > TOKEN_REFRESH_GRACE_MS) return null;
+  const expires_at = new Date(Date.now() + TOKEN_TTL_MS).toISOString();
+  const { data: refreshed } = await db.from("gift_search_tokens")
+    .update({ expires_at }).eq("token", token).is("used_at", null)
+    .select("*").maybeSingle();
+  return refreshed ?? null;
+}
 async function mintSearchToken(c: any): Promise<string> {
   const token = crypto.randomUUID();
   const { error } = await db.from("gift_search_tokens").insert({
     token, customer_id: String(c.customerID), recipient_name: fullName(c),
     recipient_phone: bestPhone(c),
-    expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+    expires_at: new Date(Date.now() + TOKEN_TTL_MS).toISOString(),
   });
   if (error) { logDbError("search-token-save", error); throw new Error(GENERIC); }
   return token;
@@ -705,12 +731,8 @@ async function balanceLookup(req: Request, b: any, ip: string) {
 async function selectionPreview(req: Request, b: any, ip: string) {
   if (await rateLimited(`gift-selection-preview:${ip}`, 60))
     return fail(req, GENERIC, 429);
-  const token = clean(b.selectionToken, 80);
-  const { data: sel, error } = await db.from("gift_search_tokens")
-    .select("*").eq("token", token).maybeSingle();
-  logDbError("selection-preview", error);
-  if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
-    return fail(req, "That search expired. Please search for the customer again.", 410);
+  const sel = await resolveSelectionToken(clean(b.selectionToken, 80));
+  if (!sel) return fail(req, SEARCH_EXPIRED_MSG, 410);
   const displayName = clean(sel.recipient_name, 160) || "Customer";
   const phone = digits(sel.recipient_phone);
   return json(req, { ok: true, customer: {
@@ -791,11 +813,8 @@ async function createOrder(req: Request, b: any, ip: string, method: string) {
 
   // Consume the single-use selection token.
   const token = clean(b.selectionToken, 80);
-  const { data: sel, error: selErr } = await db.from("gift_search_tokens")
-    .select("*").eq("token", token).maybeSingle();
-  logDbError("search-token-lookup", selErr);
-  if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
-    return fail(req, "That search expired. Please search for the customer again.", 410);
+  const sel = await resolveSelectionToken(token);
+  if (!sel) return fail(req, SEARCH_EXPIRED_MSG, 410);
   // Recipient cell: Lightspeed cell wins; buyer may supply one only
   // when none is on file (money still goes to the account either way).
   let recipientPhone = digits(sel.recipient_phone);
@@ -1041,10 +1060,8 @@ async function createMultiCheckout(req: Request, b: any, ip: string) {
     if (g?.confirmRecipient !== true)
       return fail(req, "Please check the box that these are the right customers.");
     const token = clean(g?.selectionToken, 80);
-    const { data: sel } = await db.from("gift_search_tokens")
-      .select("*").eq("token", token).maybeSingle();
-    if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
-      return fail(req, "That search expired. Please search for the customer again.", 410);
+    const sel = await resolveSelectionToken(token);
+    if (!sel) return fail(req, SEARCH_EXPIRED_MSG, 410);
     let recipientPhone = digits(sel.recipient_phone);
     let phoneSource = "lightspeed";
     if (recipientPhone.length !== 10) {
@@ -2320,11 +2337,8 @@ async function groupCreate(req: Request, b: any, ip: string) {
     rateLimited(`gift-group-create:${organizerPhone}`, 5)]);
   if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
   const token = clean(b.selectionToken, 80);
-  const { data: sel, error: selErr } = await db.from("gift_search_tokens")
-    .select("*").eq("token", token).maybeSingle();
-  logDbError("group-search-token", selErr);
-  if (!sel || sel.used_at || new Date(sel.expires_at).getTime() < Date.now())
-    return fail(req, "That search expired. Please search for the customer again.", 410);
+  const sel = await resolveSelectionToken(token);
+  if (!sel) return fail(req, SEARCH_EXPIRED_MSG, 410);
   let recipientPhone = digits(sel.recipient_phone);
   let phoneSource = "lightspeed";
   if (recipientPhone.length !== 10) {
@@ -2378,7 +2392,7 @@ async function groupSingleToken(req: Request, b: any, ip: string) {
     token, customer_id: String(group.recipient_customer_id),
     recipient_name: group.recipient_name,
     recipient_phone: group.recipient_phone,
-    expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+    expires_at: new Date(Date.now() + TOKEN_TTL_MS).toISOString(),
   });
   if (error) { logDbError("group-single-token", error); return fail(req, GENERIC, 500); }
   return json(req, { ok: true, selectionToken: token });
