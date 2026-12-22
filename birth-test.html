@@ -48,8 +48,8 @@
       <h1>We Had Our Baby! 🎉</h1>
       <p class="sub">Tell Baby Central your happy news.<br>We would love to celebrate with you!</p>
       <div class="dots">🩷💙💛💚</div>
-      <label for="parent">Parent name</label>
-      <input id="parent" type="text" placeholder="Your name" autocomplete="name">
+      <label for="parent">Parents' names</label>
+      <input id="parent" type="text" placeholder="Both parents' names" autocomplete="name">
       <label for="cell">Cell number</label>
       <input id="cell" type="tel" placeholder="Your cell number" autocomplete="tel" inputmode="tel">
       <label for="baby">Baby name</label>
@@ -71,7 +71,7 @@
     </div>
     <div id="thanks">
       <div class="big">🎉👶🎉</div>
-      <h2>Mazal Tov!<br>Congratulations!</h2>
+      <h2>Congratulations!</h2>
       <p>We got your happy news.<br>Our staff has been notified.<br>We are so happy for your family! 🩷💙</p>
       <button class="again" onclick="back()">← Back to the form</button>
       <p class="small">TEST submission received by Baby Central staff.</p>
@@ -90,7 +90,7 @@ async function sendIt(){
   var cell=document.getElementById('cell').value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
   var baby=document.getElementById('baby').value.trim();
   var date=document.getElementById('date').value;
-  if(!parent)return showErr('Please enter parent name.');
+  if(!parent)return showErr('Please enter parents\' names.');
   if(cell.length!==10)return showErr('Please enter a 10-digit cell number.');
   if(!baby)return showErr('Please enter baby name.');
   if(!kind)return showErr('Please choose Boy, Girl, or Twins.');
