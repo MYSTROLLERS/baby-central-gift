@@ -211,9 +211,10 @@ async function audit(event: string, rateKey: string, detail: Record<string, unkn
 // Stage-tagged Lightspeed errors: logs name the exact stage + status
 // (never tokens/secrets); customers still see GENERIC.
 class LsError extends Error {
-  stage: string; status: number; lsMessage: string;
-  constructor(stage: string, status: number, lsMessage: string) {
-    super(GENERIC); this.stage = stage; this.status = status; this.lsMessage = lsMessage;
+  stage: string; status: number; lsMessage: string; retryAfterMs: number;
+  constructor(stage: string, status: number, lsMessage: string, retryAfterMs = 0) {
+    super(GENERIC); this.stage = stage; this.status = status;
+    this.lsMessage = lsMessage; this.retryAfterMs = retryAfterMs;
   }
 }
 // SHARED TOKEN RACE (Dec 17 2026 night): gift-money and kiosk-quote
@@ -351,7 +352,10 @@ async function ls(path: string, init: RequestInit = {}, stage = path.split("?")[
     // Stale/rotated access token: drop cache, take the row's newer
     // token or refresh, retry the request exactly once.
     if (r.status === 401 && attempt === 0) { token = await lsToken(true, token); continue; }
-    throw new LsError(stage, r.status, msg);
+    const ra = r.headers.get("retry-after") ?? "";
+    const retryAfterMs = /^\d+$/.test(ra) ? Number(ra) * 1000
+      : Math.max(0, Date.parse(ra) - Date.now()) || 0;
+    throw new LsError(stage, r.status, msg, retryAfterMs);
   }
   throw new LsError(stage, 0, "unreachable");
 }
@@ -3789,18 +3793,53 @@ const returnNegLines = (sale: any) =>
 const returnLineCents = (l: any) => Math.round(Math.abs(
   Number(l.calcTotal ?? l.calcSubtotal ??
     (Number(l.unitPrice) || 0) * (Number(l.unitQuantity) || 0))) * 100);
+const returnBackoffMs = (attempt: number) =>
+  Math.min(30_000, 2_000 * 2 ** attempt);
+// Live payloads carry updateTime; docs spell it updatetime. Read both.
+const returnUpdateMs = (sale: any) => new Date(
+  sale?.updateTime ?? sale?.updatetime ?? sale?.timeStamp ??
+  sale?.completeTime).getTime() || 0;
 // RETURN_ALERT_PURE_END
 const RETURN_ALERT_EMAILS = (env("RETURN_ALERT_EMAILS") ||
   [...GIFT_NOTIFY_EMAILS, "mike@mystrollers.com"].join(","))
   .split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
   .filter((x, i, a) => a.indexOf(x) === i);
+// All return-alert Lightspeed calls go through returnLs: strictly
+// sequential (promise queue, even across overlapping polls in one
+// isolate), throttled to >=1.1s between starts (Lightspeed leaky
+// bucket refills ~1/sec), and 429s retry with exponential backoff
+// (2s/4s/8s/16s, honoring Retry-After up to 60s) instead of
+// failing the poll or masquerading as a manual return.
+const returnSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let returnLsQueue: Promise<unknown> = Promise.resolve();
+let returnLsLastStart = 0;
+async function returnLs(path: string, stage: string): Promise<any> {
+  const run = async () => {
+    for (let attempt = 0; ; attempt++) {
+      const wait = returnLsLastStart + 1_100 - Date.now();
+      if (wait > 0) await returnSleep(wait);
+      returnLsLastStart = Date.now();
+      try { return await ls(path, {}, stage); }
+      catch (e) {
+        if ((e as any)?.status !== 429 || attempt >= 4) throw e;
+        const retryAfter = Number((e as any)?.retryAfterMs) || 0;
+        console.error("gift-money return-alert 429 backoff attempt", attempt + 1);
+        await returnSleep(Math.min(60_000,
+          Math.max(returnBackoffMs(attempt), retryAfter)));
+      }
+    }
+  };
+  const result = returnLsQueue.then(run, run);
+  returnLsQueue = result.catch(() => {});
+  return result;
+}
 async function returnAlertSalesSince(sinceIso: string): Promise<any[]> {
   const sales: any[] = [];
   let path = `Sale.json?completed=true&voided=false&limit=100` +
     `&updateTime=${encodeURIComponent(">," + sinceIso)}` +
     `&load_relations=${encodeURIComponent('["SaleLines"]')}`;
   for (let page = 0; page < 20 && path; page++) {
-    const d = await ls(path, {}, "return-alert-sales");
+    const d = await returnLs(path, "return-alert-sales");
     sales.push(...asArray(d.Sale));
     const next = d?.["@attributes"]?.next;
     path = "";
@@ -3847,7 +3886,8 @@ async function returnAlertCheck(req: Request, b: any) {
   const lineCache = new Map<string, any>(), saleCache = new Map<string, any>(),
     itemCache = new Map<string, string>(), nameCache = new Map<string, string>();
   const cachedLs = async (cache: Map<string, any>, key: string, path: string) => {
-    if (!cache.has(key)) cache.set(key, await ls(path, {}, "return-alert-lookup").catch(() => null));
+    if (!cache.has(key)) cache.set(key, await returnLs(path, "return-alert-lookup")
+        .catch((e) => { if ((e as any)?.status === 429) throw e; return null; }));
     return cache.get(key);
   };
   const personName = async (kind: string, id: string) => {
@@ -3953,7 +3993,7 @@ async function returnAlertCheck(req: Request, b: any) {
   }
   if (!dryRun) {
     const maxUpdate = sales.reduce((m, s) =>
-      Math.max(m, new Date(s.updateTime ?? s.completeTime).getTime() || 0), 0);
+      Math.max(m, returnUpdateMs(s)), 0);
     const watermark = new Date(Math.max(maxUpdate, since.getTime())).toISOString();
     await db.from("return_alert_state").update({
       watermark, last_poll_at: now.toISOString(),
