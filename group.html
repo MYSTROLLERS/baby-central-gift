@@ -210,13 +210,17 @@ async function giveByYourself(btn){
     email:(chipView?$("chipEmail").value:$("organizerEmail").value).trim(),
     message:chipView?$("chipMessage").value.trim():""};
   try{sessionStorage.setItem("bc_gift_carry_v1",JSON.stringify(carry));}catch(e){}
-  let token=selectionToken;
-  if(!token&&groupCode){
+  // Always mint a FRESH token when we know the group: the search token
+  // in selectionToken was already consumed by group-create (or may be
+  // past its 30 minutes), so reusing it made send.html say
+  // "That search expired" (Mike, Dec 21 2026 night).
+  let token="";
+  if(groupCode){
     if(btn){btn.disabled=true;btn.textContent="One moment — saving your information…";}
     try{const d=await api("group-single-token",{code:groupCode});token=d.selectionToken||"";}
     catch(e){token="";}
-  }
-  location.href="send.html?v=20261221c"+(token?"#sel="+encodeURIComponent(token):"");
+  }else token=selectionToken;
+  location.href="send.html?v=20261222d"+(token?"#sel="+encodeURIComponent(token):"");
 }
 function err(t,field,showGiveYourselfButton){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
   m.textContent="";m.style.display=t?"block":"none";
@@ -324,7 +328,7 @@ $("createBtn").onclick=async()=>{
       if(!confirm(e.message+"\n\nCreate a separate group anyway?"))throw new Error("Please check with your friend first, then tap Create again if you still want a separate group.");
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
-    groupCode=d.code;group=d;
+    groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
     history.replaceState(null,"","group.html?g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
@@ -380,14 +384,14 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261221c");
+  history.replaceState(null,"","group.html?v=20261222d");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html?v=20261221c"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261222d"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
