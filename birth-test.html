@@ -98,7 +98,7 @@ async function sendIt(){
   var btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Sending...';
   try{
     var photo=await photoBase64();
-    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',parentName:parent,cell:cell,babyName:baby,kind:kind,birthDate:date,tvPermission:document.getElementById('tv').checked,welcomeText:document.getElementById('welcome').checked,photoBase64:photo})});
+    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'test',parentName:parent,cell:cell,babyName:baby,kind:kind,birthDate:date,tvPermission:document.getElementById('tv').checked,welcomeText:document.getElementById('welcome').checked,photoBase64:photo})});
     var out=await r.json().catch(function(){return{}});
     if(!r.ok||!out.ok)throw new Error(out.error||'Something went wrong. Please call Baby Central at 718-372-2229.');
     document.getElementById('form').style.display='none';document.getElementById('thanks').style.display='block';window.scrollTo(0,0);

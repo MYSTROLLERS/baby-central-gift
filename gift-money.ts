@@ -3779,11 +3779,14 @@ async function museMarkTextSent(req: Request, b: any) {
 }
 
 
-// ---------- birth announcement TEST (Mike Dec 21 2026) ----------
-// Test page gift.mystrollers.com/birth-test.html only. Stores the
-// submission in kiosk_audit (event birth-notify-test) and emails staff
-// marked TEST. No customer text is ever sent from here. Photo (optional,
-// resized in browser) is attached to the staff email only, not stored.
+// ---------- birth announcement (Mike Dec 21 2026) ----------
+// Live page gift.mystrollers.com/birth.html sends mode:"live";
+// birth-test.html sends mode:"test" (default when mode is missing, so
+// old/test callers stay test). Live stores event birth-notify and
+// emails staff unmarked; test stores birth-notify-test and emails
+// staff marked TEST. No customer text is ever sent from here (welcome
+// opt-in is recorded for staff). Photo (optional, resized in browser)
+// is attached to the staff email only, not stored.
 async function birthNotify(req: Request, b: any, ip: string) {
   if (await rateLimited(`birth-notify:${ip}`, 10))
     return fail(req, "Too many tries. Please wait a little and try again.", 429);
@@ -3794,7 +3797,8 @@ async function birthNotify(req: Request, b: any, ip: string) {
   const birthDate = clean(b?.birthDate, 10);
   const tvOk = b?.tvPermission === true;
   const textOk = b?.welcomeText === true;
-  if (!parent) return fail(req, "Please enter parent name.");
+  const live = b?.mode === "live";
+  if (!parent) return fail(req, "Please enter parents' names.");
   if (cell.length !== 10) return fail(req, "Please enter a 10-digit cell number.");
   if (!baby) return fail(req, "Please enter baby name.");
   if (!["boy", "girl", "twins"].includes(kind))
@@ -3809,32 +3813,32 @@ async function birthNotify(req: Request, b: any, ip: string) {
     photo = { filename: "baby-photo.jpg", content: rawPhoto };
   }
   const code = "BN-" + Math.random().toString(36).slice(2, 8).toUpperCase();
-  const detail = { code, test: true, parentName: parent, cell, babyName: baby,
+  const detail = { code, test: !live, mode: live ? "live" : "test", parentName: parent, cell, babyName: baby,
     kind, birthDate, tvPermission: tvOk, welcomeText: textOk,
     photoAttached: !!photo, submittedAt: new Date().toISOString() };
   const { error } = await db.from("kiosk_audit")
-    .insert({ event: "birth-notify-test", rate_key: `birth-notify:${ip}`, detail });
+    .insert({ event: live ? "birth-notify" : "birth-notify-test", rate_key: `birth-notify:${ip}`, detail });
   if (error) { logDbError("birth-notify-store", error); return fail(req, GENERIC, 500); }
   let emailed = false;
   if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
     const rows: [string, string][] = [
-      ["TEST submission", code], ["Parent", parent], ["Cell", cell],
+      [live ? "Submission" : "TEST submission", code], ["Parents", parent], ["Cell", cell],
       ["Baby", baby], ["Boy/Girl/Twins", kind], ["Birth date", birthDate],
       ["Babies TV board", tvOk ? "YES" : "No"],
-      ["Welcome text opt-in", textOk ? "YES (do not text yet - test)" : "No"],
+      ["Welcome text opt-in", textOk ? (live ? "YES - staff: text congratulations + welcome gift (no automatic text sent)" : "YES (do not text yet - test)") : "No"],
       ["Photo", photo ? "Attached" : "None"],
     ];
     emailed = await sendResend({ from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
-      subject: `TEST - Birth announcement: ${baby} (${kind}) - ${code}`,
-      text: ["TEST birth announcement - not live, do not text customer.", "",
+      subject: `${live ? "" : "TEST - "}Birth announcement: ${baby} (${kind}) - ${code}`,
+      text: [live ? "New birth announcement from gift.mystrollers.com/birth.html." : "TEST birth announcement - not live, do not text customer.", "",
         ...rows.map(([k, v]) => `${k}: ${v}`)].join("\n"),
-      html: `<h2>TEST - Birth announcement</h2><p>Test page only. Do not text the customer yet.</p><table>` +
+      html: `<h2>${live ? "" : "TEST - "}Birth announcement</h2><p>${live ? "Live page submission. No automatic text was sent to the customer." : "Test page only. Do not text the customer yet."}</p><table>` +
         rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
         `</table>`,
       ...(photo ? { attachments: [photo] } : {}) });
   }
   return json(req, { ok: true, code, stored: true, staffEmailed: emailed,
-    test: true, customerTextSent: false });
+    test: !live, mode: live ? "live" : "test", customerTextSent: false });
 }
 
 // ---------- main ----------
@@ -3865,7 +3869,7 @@ Deno.serve(async (req: Request) => {
         balanceLookupConfigured: true,
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
         multiGiftConfigured: true,
-        birthNotifyConfigured: true,
+        birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
