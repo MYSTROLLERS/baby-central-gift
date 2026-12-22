@@ -3800,7 +3800,6 @@ async function birthNotify(req: Request, b: any, ip: string) {
   const live = b?.mode === "live";
   if (!parent) return fail(req, "Please enter parents' names.");
   if (cell.length !== 10) return fail(req, "Please enter a 10-digit cell number.");
-  if (!baby) return fail(req, "Please enter baby name.");
   if (!["boy", "girl", "twins"].includes(kind))
     return fail(req, "Please choose Boy, Girl, or Twins.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || isNaN(Date.parse(birthDate)))
@@ -3823,13 +3822,13 @@ async function birthNotify(req: Request, b: any, ip: string) {
   if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
     const rows: [string, string][] = [
       [live ? "Submission" : "TEST submission", code], ["Parents", parent], ["Cell", cell],
-      ["Baby", baby], ["Boy/Girl/Twins", kind], ["Birth date", birthDate],
+      ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", kind], ["Birth date", birthDate],
       ["Babies TV board", tvOk ? "YES" : "No"],
       ["Welcome text opt-in", textOk ? (live ? "YES - staff: text congratulations + welcome gift (no automatic text sent)" : "YES (do not text yet - test)") : "No"],
       ["Photo", photo ? "Attached" : "None"],
     ];
     emailed = await sendResend({ from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
-      subject: `${live ? "" : "TEST - "}Birth announcement: ${baby} (${kind}) - ${code}`,
+      subject: `${live ? "" : "TEST - "}Birth announcement: ${baby || "Not given yet"} (${kind}) - ${code}`,
       text: [live ? "New birth announcement from gift.mystrollers.com/birth.html." : "TEST birth announcement - not live, do not text customer.", "",
         ...rows.map(([k, v]) => `${k}: ${v}`)].join("\n"),
       html: `<h2>${live ? "" : "TEST - "}Birth announcement</h2><p>${live ? "Live page submission. No automatic text was sent to the customer." : "Test page only. Do not text the customer yet."}</p><table>` +

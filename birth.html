@@ -54,7 +54,7 @@
       <input id="parent" type="text" placeholder="Both parents' names" autocomplete="name">
       <label for="cell">Cell number</label>
       <input id="cell" type="tel" placeholder="Your cell number" autocomplete="tel" inputmode="tel">
-      <label for="baby">Baby name</label>
+      <label for="baby">Baby's name (Optional)</label>
       <input id="baby" type="text" placeholder="Baby's name">
       <label>Boy, girl, or twins?</label>
       <div class="choices">
@@ -94,7 +94,6 @@ async function sendIt(){
   var date=document.getElementById('date').value;
   if(!parent)return showErr('Please enter parents\' names.');
   if(cell.length!==10)return showErr('Please enter a 10-digit cell number.');
-  if(!baby)return showErr('Please enter baby name.');
   if(!kind)return showErr('Please choose Boy, Girl, or Twins.');
   if(!date)return showErr('Please enter birth date.');
   var btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Sending...';
