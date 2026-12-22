@@ -41,7 +41,7 @@ a{color:#14507a;font-weight:700}
 <div class="stripes"></div>
 <main>
   <h1>Gift Registry — Staff</h1>
-  <p><small>Read-only. Same login as Gift Certificate staff.
+  <p><small>Same login as Gift Certificate staff.
   <a href="staff.html">← Gift Certificate staff</a></small></p>
   <div id="msg" class="err"></div>
 
@@ -67,6 +67,7 @@ a{color:#14507a;font-weight:700}
         <button class="chip" data-f="due">Due soon</button>
         <button class="chip" data-f="needs">Still needs items</button>
         <button class="chip" data-f="done">All purchased</button>
+        <button class="chip" data-f="archived">Archived</button>
       </div>
     </div>
     <div class="stats" id="stats"></div>
@@ -79,7 +80,7 @@ a{color:#14507a;font-weight:700}
 "use strict";
 const CFG=window.GIFT_CONFIG||{}; const $=(id)=>document.getElementById(id);
 const DEMO=new URLSearchParams(location.search).has("demo");
-let staffToken="",expiresAt=0,lockTimer=null,filter="all",rows=[];
+let staffToken="",expiresAt=0,lockTimer=null,filter="all",rows=[],archiveReady=true;
 const SESSION_KEY="bc_gift_staff_session_v1"; // same session as staff.html
 function saveSession(d){if(DEMO)return;try{localStorage.setItem(SESSION_KEY,JSON.stringify({
   staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,
@@ -99,6 +100,7 @@ async function api(action,body){
   if(!r.ok) throw new Error(d.error||"Something went wrong.");
   return d;
 }
+const demoArchived={DEMO03:{at:new Date().toISOString(),by:"Mike"}};
 function demoApi(action,body){
   const item=(name,price,qty,purchased,by)=>({id:name,name,priceCents:price*100,price:money(price*100),
     qty,totalCents:price*qty*100,total:money(price*qty*100),purchased,
@@ -113,7 +115,13 @@ function demoApi(action,body){
     {code:"DEMO02",parents:"Rachel Gold",dueDate:"2026-12-30",baby:"",searchable:true,
      phone:"7185559876",phoneLast4:"9876",email:"rachel@example.com",
      createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
-     items:[item("Demo Car Seat",329,1,true,"Grandma")]}];
+     items:[item("Demo Car Seat",329,1,true,"Grandma")]},
+    {code:"DEMO03",parents:"Old Finished Registry",dueDate:"2026-08-01",baby:"",searchable:true,
+     phone:"9175550000",phoneLast4:"0000",email:"old@example.com",
+     createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
+     items:[item("Demo Swing",179,1,true,"Uncle Sam")]}];
+  for(const r of regs){const a=demoArchived[r.code];
+    r.archived=!!a;r.archivedAt=a?a.at:null;r.archivedBy=a?a.by:"";}
   for(const r of regs){r.itemCount=r.items.length;
     r.wantedQty=r.items.reduce((a,i)=>a+i.qty,0);
     r.purchasedQty=r.items.reduce((a,i)=>a+i.purchasedQty,0);
@@ -124,18 +132,28 @@ function demoApi(action,body){
   if(action==="staff-login")return Promise.resolve({ok:true,staffToken:"demo",
     employeeName:"Mike",role:"admin",expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
   if(action==="staff-logout")return Promise.resolve({ok:true});
+  if(action==="staff-registry-archive"||action==="staff-registry-unarchive"){
+    const archiving=action==="staff-registry-archive";
+    if(archiving)demoArchived[body.code]={at:new Date().toISOString(),by:"Mike"};
+    else delete demoArchived[body.code];
+    return Promise.resolve({ok:true,code:body.code,archived:archiving,
+      message:archiving?"Archived. Hidden from the staff list and stats; the registry link still works."
+                       :"Unarchived. Back on the staff list."});}
   if(action==="staff-registries"){
     const q=String(body.query||"").toLowerCase();
     const hit=regs.filter(r=>!q||(r.parents+" "+r.code+" "+r.email).toLowerCase().includes(q));
-    return Promise.resolve({ok:true,truncated:false,stats:{registries:regs.length,
-      wantedQty:regs.reduce((a,r)=>a+r.wantedQty,0),
-      purchasedQty:regs.reduce((a,r)=>a+r.purchasedQty,0),
-      purchasedCents:regs.reduce((a,r)=>a+r.purchasedCents,0),
-      neededQty:regs.reduce((a,r)=>a+r.neededQty,0)},
+    const active=regs.filter(r=>!r.archived);
+    return Promise.resolve({ok:true,truncated:false,archiveReady:true,
+      archivedCount:regs.length-active.length,
+      stats:{registries:active.length,
+      wantedQty:active.reduce((a,r)=>a+r.wantedQty,0),
+      purchasedQty:active.reduce((a,r)=>a+r.purchasedQty,0),
+      purchasedCents:active.reduce((a,r)=>a+r.purchasedCents,0),
+      neededQty:active.reduce((a,r)=>a+r.neededQty,0)},
       registries:hit.map(({items,...rest})=>rest)});}
   if(action==="staff-registry-detail"){
     const r=regs.find(x=>x.code===body.code);
-    return r?Promise.resolve({ok:true,registry:r})
+    return r?Promise.resolve({ok:true,archiveReady:true,registry:r})
             :Promise.reject(new Error("Registry not found."));}
   return Promise.reject(new Error("Demo: unknown action"));
 }
@@ -163,13 +181,14 @@ async function load(){
   show("");
   try{
     const d=await api("staff-registries",{query:$("q").value.trim()});
-    rows=d.registries||[];
+    rows=d.registries||[];archiveReady=d.archiveReady!==false;
     const s=d.stats||{};
     $("stats").innerHTML=
       stat(s.registries,"Registries")+stat(s.wantedQty,"Items wanted")+
       stat(s.purchasedQty,"Purchased")+stat(money(s.purchasedCents),"Purchased $");
     renderList();
     if(d.truncated)show("Showing newest 500 registries. Search to narrow down.");
+    else if(!archiveReady)show("Archive button is not set up yet. The one-time database update still needs to run.");
   }catch(e){
     if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
   }
@@ -180,11 +199,13 @@ function dueSoon(r){if(!r.dueDate)return false;
   return t>=now-86400e3&&t<=now+60*86400e3;}
 function renderList(){
   $("detail").innerHTML="";
-  const hit=rows.filter(r=>filter==="all"||(filter==="due"&&dueSoon(r))||
+  const hit=rows.filter(r=>filter==="archived"?r.archived:
+    !r.archived&&(filter==="all"||(filter==="due"&&dueSoon(r))||
     (filter==="needs"&&r.neededQty>0)||
-    (filter==="done"&&r.wantedQty>0&&r.neededQty===0));
+    (filter==="done"&&r.wantedQty>0&&r.neededQty===0)));
   $("list").innerHTML=hit.length?hit.map(card).join(""):
-    '<div class="card">No registries found.</div>';
+    '<div class="card">'+(filter==="archived"?"No archived registries.":
+      "No registries found.")+'</div>';
   document.querySelectorAll("[data-code]").forEach(el=>
     el.addEventListener("click",()=>openDetail(el.dataset.code)));
 }
@@ -194,6 +215,8 @@ function card(r){
     '<span class="badge pink">Code '+esc(r.code)+'</span>'+
     '<span class="badge">Due '+fmtDate(r.dueDate)+'</span>'+
     (r.searchable?"":'<span class="badge wait">Not searchable</span>')+
+    (r.archived?'<span class="badge wait">Archived'+
+      (r.archivedBy?" by "+esc(r.archivedBy):"")+'</span>':"")+
     '<div><small>Phone '+esc(fmtPhone(r.phone))+
     (r.email?" · "+esc(r.email):"")+' · Created '+fmtDate(r.createdAt)+'</small></div>'+
     '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
@@ -204,6 +227,7 @@ async function openDetail(code){
   show("");
   try{
     const d=await api("staff-registry-detail",{code});
+    archiveReady=d.archiveReady!==false;
     const r=d.registry,url="https://registry.mystrollers.com/r/"+encodeURIComponent(r.code);
     const pct=r.wantedQty?Math.round(100*r.purchasedQty/r.wantedQty):0;
     $("list").innerHTML="";
@@ -213,6 +237,8 @@ async function openDetail(code){
       '<span class="badge">Due '+fmtDate(r.dueDate)+'</span>'+
       (r.baby?'<span class="badge">'+esc(r.baby)+'</span>':"")+
       (r.searchable?"":'<span class="badge wait">Not searchable</span>')+
+      (r.archived?'<span class="badge wait">Archived '+fmtDate(r.archivedAt)+
+        (r.archivedBy?" by "+esc(r.archivedBy):"")+'</span>':"")+
       '<p><small>Phone '+esc(fmtPhone(r.phone))+(r.email?" · "+esc(r.email):"")+
       '<br>Created '+fmtDate(r.createdAt)+' · Updated '+fmtDate(r.updatedAt)+'</small></p>'+
       '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
@@ -220,15 +246,36 @@ async function openDetail(code){
       r.neededQty+' still needed ('+money(r.neededCents)+') of '+money(r.totalCents)+'</p>'+
       '<div class="actions"><a href="'+url+'" target="_blank" rel="noopener">Open registry</a>'+
       '<button class="alt" id="copyBtn">Copy registry link</button>'+
-      (r.phone?'<a href="tel:+1'+esc(r.phone)+'">Call parent</a>':"")+'</div></section>'+
+      (r.phone?'<a href="tel:+1'+esc(r.phone)+'">Call parent</a>':"")+
+      '<button class="grey" id="archiveBtn">'+
+        (r.archived?"Unarchive registry":"Archive registry")+
+      '</button></div></section>'+
       (r.items.length?r.items.map(itemHtml).join(""):
         '<div class="card">No items yet.</div>');
     $("backBtn").addEventListener("click",renderList);
+    $("archiveBtn").addEventListener("click",()=>archiveToggle(r));
     $("copyBtn").addEventListener("click",async()=>{
       try{await navigator.clipboard.writeText(url);$("copyBtn").textContent="Copied ✓";}
       catch(e){show(url);}});
     window.scrollTo(0,0);
   }catch(e){
+    if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
+  }
+}
+async function archiveToggle(r){
+  const archiving=!r.archived;
+  const ok=confirm(archiving?
+    "Archive "+r.parents+" ("+r.code+")?\n\nIt will hide from the staff list and stats. The registry link still works for the parents and guests. You can unarchive it any time from the Archived filter.":
+    "Unarchive "+r.parents+" ("+r.code+")?\n\nIt will come back on the staff list and stats.");
+  if(!ok)return;
+  const btn=$("archiveBtn");btn.disabled=true;btn.textContent="Saving…";
+  try{
+    const d=await api(archiving?"staff-registry-archive":
+      "staff-registry-unarchive",{code:r.code});
+    await load();show(d.message||(archiving?"Archived.":"Unarchived."));
+  }catch(e){
+    btn.disabled=false;
+    btn.textContent=archiving?"Archive registry":"Unarchive registry";
     if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
   }
 }

@@ -28,7 +28,8 @@
 //   staff-group-confirm | staff-group-not-seen |
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
-//   staff-registries | staff-registry-detail (read-only) |
+//   staff-registries | staff-registry-detail |
+//   staff-registry-archive | staff-registry-unarchive |
 //   daily-summary (cron secret header, 6:30 PM NY collected total) |
 //   muse-pending-texts | muse-mark-text-sent (Muse signature headers:
 //   Muse sends waiting recipient texts in Ikeono, Mike Dec 21 2026)
@@ -3210,11 +3211,16 @@ async function staffBalanceLookup(req: Request, b: any, ip: string) {
   return json(req, { ok: true, ...r });
 }
 // ---------- staff registry backend (Mike Dec 22 2026) ----------
-// Read-only view of gift registries for staff, behind the SAME gift
-// staff login/session as staff-search. Registry data lives in the
-// same Supabase project (registries.items jsonb + profiles.phone);
-// the service key stays server-side here, never in the page.
-// Nothing here writes to registries/profiles.
+// Gift registries for staff, behind the SAME gift staff login/session
+// as staff-search. Registry data lives in the same Supabase project
+// (registries.items jsonb + profiles.phone); the service key stays
+// server-side here, never in the page. The ONLY write is archive/
+// unarchive (registries.archived_at/archived_by, Mike Dec 22 2026):
+// it hides a registry from the staff default list + stats only. The
+// parents' registry, guest link/search, and items never change.
+// Pre-migration safe: if the archived columns do not exist yet, the
+// list/detail still load (archiveReady:false) and archive reports
+// setup pending instead of breaking.
 const regMoney = (cents: number) => money(Math.round(cents));
 function registryItemView(it: any) {
   const qty = Math.max(1, Math.min(99, Math.floor(Number(it?.qty) || 1)));
@@ -3247,6 +3253,8 @@ function registrySummary(r: any, profile: any, email: string) {
     lastName: clean(r.last_name, 80),
     dueDate: r.due_date ?? null, baby: clean(r.baby, 80),
     searchable: r.searchable !== false,
+    archived: !!r.archived_at, archivedAt: r.archived_at ?? null,
+    archivedBy: clean(r.archived_by, 80),
     phone: phone.length === 10 ? phone : "",
     phoneLast4: phone.length >= 4 ? phone.slice(-4) : "",
     email: clean(email, 160),
@@ -3277,10 +3285,22 @@ async function registryOwnerEmails(ownerIds: string[]): Promise<Map<string, stri
   } catch (e) { console.error("gift-money registry-emails", String(e).slice(0, 200)); }
   return out;
 }
+const REGISTRY_COLS =
+  "id,owner_id,short_code,parents,first_name,partner_first_name,last_name,due_date,baby,searchable,items,created_at,updated_at";
+const REGISTRY_COLS_ARCHIVE = REGISTRY_COLS + ",archived_at,archived_by";
+const archiveColsMissing = (e: any) => !!e &&
+  (e.code === "42703" || e.code === "PGRST204" ||
+   /archived_(at|by)/.test(String(e.message ?? "")));
 async function loadRegistries(limit: number) {
-  const { data, error } = await db.from("registries")
-    .select("id,owner_id,short_code,parents,first_name,partner_first_name,last_name,due_date,baby,searchable,items,created_at,updated_at")
+  let archiveReady = true;
+  let { data, error } = await db.from("registries")
+    .select(REGISTRY_COLS_ARCHIVE)
     .order("created_at", { ascending: false }).limit(limit);
+  if (archiveColsMissing(error)) {
+    archiveReady = false;
+    ({ data, error } = await db.from("registries").select(REGISTRY_COLS)
+      .order("created_at", { ascending: false }).limit(limit));
+  }
   if (error) { logDbError("staff-registries", error); return null; }
   const rows = data ?? [];
   const ownerIds = [...new Set(rows.map((r: any) => r.owner_id).filter(Boolean))];
@@ -3292,15 +3312,16 @@ async function loadRegistries(limit: number) {
     for (const p of ps ?? []) profiles.set(p.id, p);
   }
   const emails = await registryOwnerEmails(ownerIds);
-  return rows.map((r: any) =>
-    registrySummary(r, profiles.get(r.owner_id), emails.get(r.owner_id) ?? ""));
+  return { archiveReady, summaries: rows.map((r: any) =>
+    registrySummary(r, profiles.get(r.owner_id), emails.get(r.owner_id) ?? "")) };
 }
 async function staffRegistries(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
   if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
-  const all = await loadRegistries(500);
-  if (!all) return fail(req, GENERIC, 500);
+  const loaded = await loadRegistries(500);
+  if (!loaded) return fail(req, GENERIC, 500);
+  const all = loaded.summaries;
   const q = clean(b.query, 80).toLowerCase();
   const qDigits = digits(q);
   const rows = all.filter((r: any) => {
@@ -3312,15 +3333,20 @@ async function staffRegistries(req: Request, b: any, ip: string) {
   });
   await audit("gift-staff-registries", `gift-staff:${ip}`,
     { by: staff.name, results: rows.length });
+  // Stats count active registries only; archived hide from the
+  // default list/stats and show under the Archived filter.
+  const active = all.filter((r: any) => !r.archived);
   const stats = {
-    registries: all.length,
-    wantedQty: all.reduce((a: number, r: any) => a + r.wantedQty, 0),
-    purchasedQty: all.reduce((a: number, r: any) => a + r.purchasedQty, 0),
-    purchasedCents: all.reduce((a: number, r: any) => a + r.purchasedCents, 0),
-    neededQty: all.reduce((a: number, r: any) => a + r.neededQty, 0),
+    registries: active.length,
+    wantedQty: active.reduce((a: number, r: any) => a + r.wantedQty, 0),
+    purchasedQty: active.reduce((a: number, r: any) => a + r.purchasedQty, 0),
+    purchasedCents: active.reduce((a: number, r: any) => a + r.purchasedCents, 0),
+    neededQty: active.reduce((a: number, r: any) => a + r.neededQty, 0),
   };
   // List rows carry totals only; full items come from detail action.
   return json(req, { ok: true, stats, truncated: all.length >= 500,
+    archiveReady: loaded.archiveReady,
+    archivedCount: all.length - active.length,
     registries: rows.map(({ items, ...rest }: any) => rest) });
 }
 async function staffRegistryDetail(req: Request, b: any, ip: string) {
@@ -3330,9 +3356,14 @@ async function staffRegistryDetail(req: Request, b: any, ip: string) {
   const code = clean(b.code, 20).toUpperCase();
   if (!/^[A-Z0-9]{4,10}$/.test(code))
     return fail(req, "Registry code is not right.", 400);
-  const { data, error } = await db.from("registries")
-    .select("id,owner_id,short_code,parents,first_name,partner_first_name,last_name,due_date,baby,searchable,items,created_at,updated_at")
-    .eq("short_code", code).maybeSingle();
+  let archiveReady = true;
+  let { data, error } = await db.from("registries")
+    .select(REGISTRY_COLS_ARCHIVE).eq("short_code", code).maybeSingle();
+  if (archiveColsMissing(error)) {
+    archiveReady = false;
+    ({ data, error } = await db.from("registries").select(REGISTRY_COLS)
+      .eq("short_code", code).maybeSingle());
+  }
   if (error) { logDbError("staff-registry-detail", error); return fail(req, GENERIC, 500); }
   if (!data) return fail(req, "Registry not found.", 404);
   const { data: profile } = await db.from("profiles")
@@ -3340,8 +3371,47 @@ async function staffRegistryDetail(req: Request, b: any, ip: string) {
   const emails = await registryOwnerEmails([data.owner_id]);
   await audit("gift-staff-registry-detail", `gift-staff:${ip}`,
     { by: staff.name, code });
-  return json(req, { ok: true,
+  return json(req, { ok: true, archiveReady,
     registry: registrySummary(data, profile, emails.get(data.owner_id) ?? "") });
+}
+async function staffRegistryArchive(req: Request, b: any, ip: string,
+    archiving: boolean) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  if (!/^[A-Z0-9]{4,10}$/.test(code))
+    return fail(req, "Registry code is not right.", 400);
+  const { data: reg, error: readErr } = await db.from("registries")
+    .select("id,short_code,archived_at").eq("short_code", code).maybeSingle();
+  if (archiveColsMissing(readErr))
+    return fail(req,
+      "Archive is not set up yet. The one-time database update still needs to run.", 503);
+  if (readErr) { logDbError("staff-registry-archive-read", readErr);
+    return fail(req, GENERIC, 500); }
+  if (!reg) return fail(req, "Registry not found.", 404);
+  if (archiving && reg.archived_at)
+    return json(req, { ok: true, code, archived: true,
+      message: "Already archived." });
+  if (!archiving && !reg.archived_at)
+    return json(req, { ok: true, code, archived: false,
+      message: "Not archived." });
+  const { error: updErr } = await db.from("registries").update({
+      archived_at: archiving ? new Date().toISOString() : null,
+      archived_by: archiving ? staff.name : null,
+    }).eq("id", reg.id);
+  if (archiveColsMissing(updErr))
+    return fail(req,
+      "Archive is not set up yet. The one-time database update still needs to run.", 503);
+  if (updErr) { logDbError("staff-registry-archive", updErr);
+    return fail(req, GENERIC, 500); }
+  await audit(archiving ? "gift-staff-registry-archived"
+                        : "gift-staff-registry-unarchived",
+    `gift-staff:${ip}`, { by: staff.name, code });
+  return json(req, { ok: true, code, archived: archiving,
+    message: archiving
+      ? "Archived. Hidden from the staff list and stats; the registry link still works."
+      : "Unarchived. Back on the staff list." });
 }
 async function staffOrderAction(req: Request, b: any, ip: string, action: string) {
   const staff = await staffAuth(b);
@@ -4028,7 +4098,7 @@ Deno.serve(async (req: Request) => {
         multiGiftConfigured: true,
         birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
         groupCarryOverConfigured: true,
-        registryStaffConfigured: true,
+        registryStaffConfigured: true, registryArchiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -4070,6 +4140,10 @@ Deno.serve(async (req: Request) => {
       case "staff-balance-lookup": return await staffBalanceLookup(req, b, ip);
       case "staff-registries": return await staffRegistries(req, b, ip);
       case "staff-registry-detail": return await staffRegistryDetail(req, b, ip);
+      case "staff-registry-archive":
+        return await staffRegistryArchive(req, b, ip, true);
+      case "staff-registry-unarchive":
+        return await staffRegistryArchive(req, b, ip, false);
       case "staff-resend-receipt":
       case "staff-resend-text":
       case "staff-mark-text-sent":
