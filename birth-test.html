@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<!-- BABY gift card, birth date MM-DD-YYYY v=20261222v -->
+<!-- BABY gift card, birth date MM-DD-YYYY v=20261222w -->
 <title>We Had Our Baby! — Baby Central (TEST)</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
@@ -32,7 +32,16 @@
   .subchoices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
   .choice.sub{font-size:15px;padding:14px 4px;min-height:56px}
   .choice.twins-boys{border-color:#7fc8e8}.choice.twins-girls{border-color:#f7a8c4}.choice.twins-boy-girl{border-color:#f0c94e}
-  .choice.on{background:#26324a;color:#fff;border-color:#26324a}
+  .choice.on{color:#26324a;border-width:3px;background:#fff8e6;border-color:#e8b93e}
+  .choice.on:after{content:" \2713";font-weight:900}
+  .choice.boy.on,.choice.twins-boys.on{background:#dff2fd;border-color:#2f9be8}
+  .choice.boy.on:after,.choice.twins-boys.on:after{color:#1b7fc1}
+  .choice.girl.on,.choice.twins-girls.on{background:#ffe3ef;border-color:#f06ba8}
+  .choice.girl.on:after,.choice.twins-girls.on:after{color:#d6337a}
+  .choice.twins.on{background:linear-gradient(90deg,#ffe3ef 0 50%,#dff2fd 50% 100%);border-color:#e8b93e}
+  .choice.twins.on:after{color:#b8860b}
+  .choice.twins-boy-girl.on{background:linear-gradient(90deg,#dff2fd 0 50%,#ffe3ef 50% 100%);border-color:#e8b93e}
+  .choice.twins-boy-girl.on:after{color:#b8860b}
   .heart{display:inline-block;position:relative;width:15px;height:15px;margin:0 9px 2px 3px;transform:rotate(45deg);vertical-align:middle;border-radius:2px}
   .heart:before,.heart:after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:inherit}
   .heart:before{left:-8px;top:0}.heart:after{left:0;top:-8px}
@@ -40,8 +49,6 @@
   .heart.sm{width:12px;height:12px;margin:0 7px 1px 2px}
   .heart.sm:before,.heart.sm:after{width:12px;height:12px}
   .heart.sm:before{left:-6px}.heart.sm:after{top:-6px}
-  .photo{border:2px dashed #c9d6e8;border-radius:14px;padding:18px;text-align:center;background:#fbfdff;color:#5b6b87;font-size:16px;line-height:1.4}
-  .photo b{color:#26324a;font-size:17px}
   .check{display:flex;gap:14px;align-items:flex-start;background:#fff8fb;border:2px solid #f3d7e4;border-radius:14px;padding:16px;margin-top:14px;cursor:pointer}
   .check input{width:28px;height:28px;flex:0 0 28px;margin-top:2px;accent-color:#e85d92}
   .check span{font-size:17px;line-height:1.4;font-weight:600}
@@ -74,7 +81,7 @@
         <button type="button" class="choice" id="whoParent" onclick="pickWho('parent')">I am the parent</button>
         <button type="button" class="choice" id="whoFriend" onclick="pickWho('friend')">I am a friend</button>
       </div>
-      <div class="friendnote" id="friendNote">Friend posting: thank you! There is <b>no gift card</b> for a friend post — the gift card is for the parents only. Staff will call the parents before posting on the Babies TV board or WhatsApp Channel.</div>
+      <div class="friendnote" id="friendNote">Friend posting: thank you! <b>You get a $5 thank-you gift card</b> after staff approve. The parents get $10 ($20 twins) after staff call them to confirm. Staff will call the parents before posting on the Babies TV board or WhatsApp Channel.</div>
       <div class="gift" id="giftBox"><b id="giftTitle">🎁 Tell us your baby arrived, get a $10 welcome gift card!</b>
       <p id="giftText">Twins get $20. Gift card is for the parents. Use it on a purchase of $100 or more.
       Staff check first, then send your BABY gift card code. Good for 60 days.</p></div>
@@ -105,11 +112,9 @@
       <label for="date">Birth date</label>
       <input id="date" type="text" placeholder="MM-DD-YYYY" inputmode="numeric" autocomplete="bday" maxlength="10" pattern="[0-9]{2}-[0-9]{2}-[0-9]{4}" aria-describedby="dateHint">
       <p id="dateHint" style="color:#5b6b87;font-size:15px;margin-top:7px">Example: 12-24-2026</p>
-      <label>Baby photo</label>
-      <div class="photo"><b>📷 Add a baby photo (optional)</b><br><input id="photo" type="file" accept="image/*" style="margin-top:10px;font-size:16px;max-width:100%"><div id="photoName" style="margin-top:8px"></div></div>
       <label class="check" id="parentConfirmWrap"><input id="parentConfirm" type="checkbox"><span><b>I am the parent.</b> The welcome gift card goes to the parents only, matched by name + cell number.</span></label>
       <label class="check" id="tvWrap"><input id="tv" type="checkbox" checked><span>Put our baby on the Babies TV board in the store</span></label>
-      <label class="check" id="whatsappWrap" style="background:#f0fdf4;border-color:#a8dfc5"><input id="whatsapp" type="checkbox"><span>Yes — post our baby announcement on the Baby Central WhatsApp Channel<br><small style="color:#5b6b87">Only if checked. Names + photo only. Your phone number is never shown.</small></span></label>
+      <label class="check" id="whatsappWrap" style="background:#f0fdf4;border-color:#a8dfc5"><input id="whatsapp" type="checkbox"><span>Yes — post our baby announcement on the Baby Central WhatsApp Channel<br><small style="color:#5b6b87">Only if checked. Names only. Your phone number is never shown.</small></span></label>
       <label class="check" id="welcomeWrap"><input id="welcome" type="checkbox" checked><span>Text me congratulations + my BABY gift card code</span></label>
       <div id="err" style="display:none;background:#ffe3e3;border:2px solid #e85d5d;color:#7a1f1f;border-radius:14px;padding:14px 16px;margin-top:18px;font-size:17px;font-weight:700"></div><button class="send" id="sendBtn" onclick="sendIt()">Send Our Happy News 💌</button>
       <p class="small">Gift card is made after staff approval — usually same day the store is open.<br>TEST: this sends a test announcement to Baby Central staff only. No text is sent to you, no real gift card.</p>
@@ -121,6 +126,12 @@
       <div class="couponbox" id="couponBox"><b>Your welcome gift card:</b> staff will check and send your
       <b>BABY-022027-4839</b> gift card code by text (the date in the code is the expiry date). Use it like a gift card on a purchase
       of $100 or more, within 60 days.</div>
+      <div id="friendGiftBtns" style="display:none;margin-top:18px">
+        <p style="font-weight:800;font-size:18px;margin:0 0 10px">Want to send the parents a gift too?</p>
+        <a class="wa" id="friendGroupBtn" href="send.html?v=20261222w&gift=group" style="background:#7c3aed">👥 Start Group Gift for the parents</a>
+        <a class="wa" id="friendSingleBtn" href="send.html?v=20261222w&gift=single" style="background:#e75480;margin-top:10px">🎁 Send gift myself</a>
+        <p class="small">We fill in the parents for you when we can — just tap the right account.</p>
+      </div>
       <a class="wa" href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow Baby Central Babies on WhatsApp</a>
       <button class="again" onclick="back()">← Back to the form</button>
       <p class="small">TEST submission received by Baby Central staff.</p>
@@ -141,8 +152,8 @@ function pickWho(w){submittedBy=w;var friend=w==='friend';
    document.getElementById(id).checked=false;});}
  document.getElementById('cellLabel').textContent=friend?"Parents' cell number (Optional)":"Cell number";
  document.getElementById('cell').placeholder=friend?"Parents' cell number (optional)":"Your cell number";
- document.getElementById('giftTitle').textContent=friend?"🎁 No gift card for a friend post":"🎁 Tell us your baby arrived, get a $10 welcome gift card!";
- document.getElementById('giftText').textContent=friend?"The $10 welcome gift card ($20 twins) is for the parents only. Staff will call the parents before posting this announcement.":"Twins get $20. Gift card is for the parents. Use it on a purchase of $100 or more. Staff check first, then send your BABY gift card code. Good for 60 days.";}
+ document.getElementById('giftTitle').textContent=friend?"🎁 You get $5 thank-you + parents get $10":"🎁 Tell us your baby arrived, get a $10 welcome gift card!";
+ document.getElementById('giftText').textContent=friend?"Friend: $5 thank-you gift card after staff approve (FRIEND code, purchase $100 or more, good 60 days). Parents: $10 welcome gift card ($20 twins) after staff call them to confirm.":"Twins get $20. Gift card is for the parents. Use it on a purchase of $100 or more. Staff check first, then send your BABY gift card code. Good for 60 days.";}
 function showTwins(){document.getElementById('mainChoices').classList.add('twins-open');
  document.getElementById('twinChoices').style.display='grid';document.getElementById('twinBack').style.display='block'}
 function resetKind(){kind="";twinsOpen=false;document.getElementById('mainChoices').classList.remove('twins-open');
@@ -158,7 +169,7 @@ function pick(btn){var k=btn.dataset.kind;
  document.getElementById('twinChoices').style.display='none';document.getElementById('twinBack').style.display='none';
  document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on')}
 function showErr(m){var e=document.getElementById('err');e.textContent=m;e.style.display='block';e.scrollIntoView({behavior:'smooth',block:'center'})}
-var PAGE_VERSION='20261222v';
+var PAGE_VERSION='20261222w';
 function formatBirthDate(value){
   var raw=String(value||'').trim();
   var iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -180,8 +191,6 @@ function parseBirthDate(value,now){
   return{iso:m[3]+'-'+m[1]+'-'+m[2]};
 }
 document.getElementById('date').addEventListener('input',function(){this.value=formatBirthDate(this.value)});
-document.getElementById('photo').addEventListener('change',function(){var f=this.files[0];document.getElementById('photoName').textContent=f?('Selected: '+f.name):''});
-function photoBase64(){return new Promise(function(resolve){var f=document.getElementById('photo').files[0];if(!f)return resolve("");var img=new Image();var url=URL.createObjectURL(f);img.onload=function(){var scale=Math.min(1,1200/Math.max(img.width,img.height));var c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);resolve(c.toDataURL('image/jpeg',0.82).split(',')[1]||"")};img.onerror=function(){resolve("")};img.src=url})}
 async function sendIt(){
   var parent=document.getElementById('parent').value.trim();
   var cell=document.getElementById('cell').value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
@@ -202,12 +211,17 @@ async function sendIt(){
   if(!isFriend&&!document.getElementById('parentConfirm').checked)return showErr('Please check "I am the parent" - the welcome gift card is for the parents.');
   var btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Sending...';
   try{
-    var photo=await photoBase64();
-    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'test',submittedBy:submittedBy,parentName:parent,cell:cell,parentsCell:cell,friendName:isFriend?friendName:'',friendCell:isFriend?friendCell:'',babyName:baby,kind:kind,birthDate:date,tvPermission:!isFriend&&document.getElementById('tv').checked,welcomeText:!isFriend&&document.getElementById('welcome').checked,parentConfirm:!isFriend&&document.getElementById('parentConfirm').checked,whatsappPermission:!isFriend&&document.getElementById('whatsapp').checked,photoBase64:photo})});
+    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'test',submittedBy:submittedBy,parentName:parent,cell:cell,parentsCell:cell,friendName:isFriend?friendName:'',friendCell:isFriend?friendCell:'',babyName:baby,kind:kind,birthDate:date,tvPermission:!isFriend&&document.getElementById('tv').checked,welcomeText:!isFriend&&document.getElementById('welcome').checked,parentConfirm:!isFriend&&document.getElementById('parentConfirm').checked,whatsappPermission:!isFriend&&document.getElementById('whatsapp').checked})});
     var out=await r.json().catch(function(){return{}});
     if(!r.ok||!out.ok)throw new Error(out.error||'Something went wrong. Please call Baby Central at 718-372-2229.');
-    if(isFriend){document.getElementById('couponBox').style.display='none';
-      document.getElementById('thanksText').innerHTML='We got the happy news.<br>Our staff has been notified.<br>Staff will call the parents before posting. No gift card for a friend post — the gift card is for the parents only. 🩷💙';}
+    if(isFriend){document.getElementById('couponBox').style.display='block';
+      document.getElementById('couponBox').innerHTML='<b>Your $5 thank-you gift card:</b> staff will check and send your <b>FRIEND-022027-4839</b> gift card code by text (the date in the code is the expiry date). Use it like a gift card on a purchase of $100 or more, within 60 days.<br><b>Parents:</b> $10 welcome gift card ($20 twins) after staff call them to confirm.';
+      document.getElementById('thanksText').innerHTML='We got the happy news.<br>Our staff has been notified.<br>Staff will call the parents to confirm before posting. Thank you for posting for them! 🩷💙';
+      var findQ=cell?('find='+encodeURIComponent(cell)):('findName='+encodeURIComponent(parent));
+      var fromQ='&from='+encodeURIComponent(friendName)+'&fromCell='+encodeURIComponent(friendCell);
+      document.getElementById('friendGroupBtn').href='send.html?v=20261222w&gift=group&'+findQ+fromQ;
+      document.getElementById('friendSingleBtn').href='send.html?v=20261222w&gift=single&'+findQ+fromQ;
+      document.getElementById('friendGiftBtns').style.display='block';}
     document.getElementById('form').style.display='none';document.getElementById('thanks').style.display='block';window.scrollTo(0,0);
   }catch(e){showErr(e.message||'Something went wrong. Please try again.')}
   btn.disabled=false;btn.textContent='Send Our Happy News 💌';

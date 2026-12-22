@@ -4045,6 +4045,7 @@ async function museMarkTextSent(req: Request, b: any) {
 // Lightspeed, no text. DB columns keep coupon_* names (already live).
 const BIRTH_COUPON_MIN_CENTS = 10000; // staff rule: purchase >= $100
 const BIRTH_COUPON_EXPIRY_DAYS = 60;
+const FRIEND_GIFT_CENTS = 500; // friend thank-you $5 (Mike Dec 22 2026)
 const birthIsTwins = (kind: string) => String(kind || "").startsWith("twins");
 const birthCouponCents = (kind: string) => birthIsTwins(kind) ? 2000 : 1000;
 const birthKindLabel = (kind: string) => ({
@@ -4060,16 +4061,17 @@ const birthKindLabel = (kind: string) => ({
 // issued codes (BABY-123456, older letter codes) stay valid and
 // unchanged (validation below still accepts them; retry reuses
 // the stored code, never re-mints).
-const birthGiftCardCode = (expiryIso: string) => {
+const birthGiftCardCode = (expiryIso: string, prefix = "BABY") => {
   const d = new Date(expiryIso);
   const mmddyy = String(d.getUTCMonth() + 1).padStart(2, "0") +
     String(d.getUTCDate()).padStart(2, "0") +
     String(d.getUTCFullYear()).slice(2);
-  return `BABY-${mmddyy}-` +
+  return `${prefix}-${mmddyy}-` +
     String(Math.floor(Math.random() * 10000)).padStart(4, "0");
 };
 const birthCodeValid = (code: string) =>
   /^BABY-\d{6}-\d{4}$/.test(code) || /^BABY-[A-Z0-9]{6}$/.test(code);
+const friendCodeValid = (code: string) => /^FRIEND-\d{6}-\d{4}$/.test(code);
 // Human dates MM-DD-YYYY everywhere staff/parents see them (Mike
 // Dec 22 2026); DB/API keep ISO YYYY-MM-DD.
 const birthDateLabel = (iso: string) => {
@@ -4138,6 +4140,11 @@ const birthStaffView = (r: any) => ({
   couponStatus: r.coupon_status, couponExpiresAt: r.coupon_expires_at,
   redeemedAt: r.redeemed_at, redeemedBy: r.redeemed_by,
   redeemedSale: r.redeemed_sale_cents ? money(r.redeemed_sale_cents) : null,
+  friendCode: r.friend_code ?? null, friendGift: r.friend_cents ? money(r.friend_cents) : null,
+  friendCents: r.friend_cents ?? null, friendStatus: r.friend_status ?? null,
+  friendExpiresAt: r.friend_expires_at ?? null,
+  friendMatchStatus: r.friend_match_status ?? null,
+  friendMatchedName: r.friend_matched_name ?? "", friendError: r.friend_error ?? null,
   decidedBy: r.decided_by, decidedAt: r.decided_at,
   rejectReason: r.reject_reason, error: r.error, createdAt: r.created_at,
 });
@@ -4179,19 +4186,26 @@ async function appendBirthCustomerNote(customerId: string, line: string,
     return false;
   }
 }
-async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
-  if (!("ls_credit_account_id" in row) || !("ls_sale_id" in row))
+async function createBirthGiftCard(row: any, who: "parents" | "friend" = "parents"): Promise<{ noteOk: boolean }> {
+  const isFriendCard = who === "friend";
+  const cardField = isFriendCard ? "friend_ls_credit_account_id" : "ls_credit_account_id";
+  const saleField = isFriendCard ? "friend_ls_sale_id" : "ls_sale_id";
+  if (!(cardField in row) || !(saleField in row))
     throw new LsError("birth-setup", 0,
-      "run updated sql/birth-welcome-migration.sql in Supabase first");
-  const customerId = clean(row.matched_customer_id, 20);
-  const code = clean(row.coupon_code, 20).toUpperCase();
-  const cents = Number(row.coupon_cents) || birthCouponCents(row.kind);
+      "run sql/birth-friend5-migration.sql in Supabase first");
+  const customerId = clean(isFriendCard ? row.friend_customer_id : row.matched_customer_id, 20);
+  const code = clean(isFriendCard ? row.friend_code : row.coupon_code, 24).toUpperCase();
+  const cents = isFriendCard ? (Number(row.friend_cents) || FRIEND_GIFT_CENTS)
+    : (Number(row.coupon_cents) || birthCouponCents(row.kind));
   const amount = cents / 100;
-  if (!customerId || !birthCodeValid(code))
-    throw new LsError("birth-setup", 0, "missing matched customer or BABY code");
-  const expiry = birthDateLabel(row.coupon_expires_at ?? birthExpiryIso());
-  const rule = `Birth Welcome ${money(cents)} gift card - purchase $100 or more - expires ${expiry}`;
-  let cardId = clean(row.ls_credit_account_id, 20);
+  if (!customerId || !(isFriendCard ? friendCodeValid(code) : birthCodeValid(code)))
+    throw new LsError("birth-setup", 0,
+      isFriendCard ? "missing matched friend or FRIEND code" : "missing matched customer or BABY code");
+  const expiry = birthDateLabel((isFriendCard ? row.friend_expires_at : row.coupon_expires_at) ?? birthExpiryIso());
+  const rule = isFriendCard
+    ? `Friend Thank You ${money(cents)} gift card - purchase $100 or more - expires ${expiry}`
+    : `Birth Welcome ${money(cents)} gift card - purchase $100 or more - expires ${expiry}`;
+  let cardId = clean(row[cardField], 20);
   if (!cardId) {
     const created = await ls("CreditAccount.json", { method: "POST",
       // No customerID: gift cards are not tied to a customer.
@@ -4203,7 +4217,7 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
       throw new LsError("birth-giftcard-create", 0,
         "Lightspeed did not return a gift card");
     const { error } = await db.from("birth_announcements")
-      .update({ ls_credit_account_id: cardId,
+      .update({ [cardField]: cardId,
         updated_at: new Date().toISOString() })
       .eq("public_code", row.public_code);
     if (error) throw new LsError("birth-save-card", 0,
@@ -4215,7 +4229,7 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
   // stored coupon_expires_at (original promise) is what prints.
   await ls(`CreditAccount/${cardId}.json`, { method: "PUT",
     body: JSON.stringify({ name: rule, description:
-      `${rule}. BABY code: staff check purchase is $100+ and date is on/before ${expiry} before redeeming. Announcement ${row.public_code}.` }),
+      `${rule}. ${isFriendCard ? "FRIEND" : "BABY"} code: staff check purchase is $100+ and date is on/before ${expiry} before redeeming. Announcement ${row.public_code}.` }),
   }, "birth-giftcard-description").catch((e) =>
     console.error("gift-money birth card description failed",
       e instanceof LsError ? e.lsMessage : ""));
@@ -4230,7 +4244,7 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
     const types = await paymentTypes("birth");
     if (!types.giftCard)
       throw new LsError("payment-types", 0, "Gift Card payment type not found");
-    let saleId = clean(row.ls_sale_id, 20);
+    let saleId = clean(row[saleField], 20);
     if (!saleId) {
       // NO customerID on this sale (see header): with a customer
       // attached LS rejects the gift-card leg against that
@@ -4243,7 +4257,7 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
       }, "birth-giftcard-sale-create");
       saleId = String(sale.Sale.saleID);
       const { error } = await db.from("birth_announcements")
-        .update({ ls_sale_id: saleId, updated_at: new Date().toISOString() })
+        .update({ [saleField]: saleId, updated_at: new Date().toISOString() })
         .eq("public_code", row.public_code);
       if (error) throw new LsError("birth-save-sale", 0,
         `funding sale ${saleId} created but saving it failed - do not approve again, tell Muse`);
@@ -4280,7 +4294,9 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
       `gift card balance is ${balance}, expected 0 or ${-amount} - needs staff/Muse`);
   }
   const noteOk = await appendBirthCustomerNote(customerId,
-    `[${birthTodayLabel()}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
+    isFriendCard
+      ? `[${birthTodayLabel()}] Friend thank-you gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`
+      : `[${birthTodayLabel()}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
     code);
   return { noteOk };
 }
@@ -4294,7 +4310,11 @@ async function staffBirthList(req: Request, b: any, ip: string) {
   if (error) { logDbError("staff-birth-list", error);
     return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
   const rows = data ?? [];
-  const rank = (r: any) => r.status === "pending" || r.status === "needs_staff" ? 0 : 1;
+  const rank = (r: any) => (r.status === "pending" || r.status === "needs_staff" ||
+    r.status === "announcement_approved" || r.coupon_status === "needs_staff" ||
+    r.friend_status === "needs_staff" ||
+    (r.submitted_by === "friend" && r.status !== "rejected" &&
+      (!r.friend_code || !r.coupon_code))) ? 0 : 1;
   rows.sort((a: any, c: any) => rank(a) - rank(c) ||
     String(c.created_at).localeCompare(String(a.created_at)));
   return json(req, { ok: true, mode,
@@ -4338,32 +4358,140 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
     }
   }
   if (row.status === "rejected") return fail(req, "This announcement was rejected.", 409);
-  if (row.submitted_by === "friend") {
-    // Friend posted (Mike Dec 22 2026): approve announcement ONLY.
-    // No gift card ever, no Lightspeed match; TV/WhatsApp consent from
-    // a friend is not valid, staff call the parents before posting.
-    // Status announcement_approved (not approved) so it never blocks
-    // the parents' own later gift-card approval for the same baby.
-    if (row.status === "announcement_approved")
+  const target = b.target === "friend" ? "friend"
+    : b.target === "parents" ? "parents"
+    : row.submitted_by === "friend" ? "friend" : "parents";
+  if (target === "friend") {
+    // Friend thank-you $5 (Mike Dec 22 2026): FRIEND-MMDDYY-####,
+    // expiry +60 days in the code, $100+ staff rule. Friend name +
+    // cell must match a Lightspeed account or HELD. Separate from
+    // the parents $10/$20 (staff call parents, then approve parents).
+    if (row.submitted_by !== "friend")
+      return fail(req, "This was posted by the parents, not a friend.", 409);
+    if (row.friend_status === "active" && row.friend_code)
       return json(req, { ok: true, already: true, announcement: birthStaffView(row),
-        message: "Announcement already approved. No gift card (friend posted). Call the parents before TV / WhatsApp posting." });
-    const nowF = new Date().toISOString();
-    const { data: updF, error: errF } = await db.from("birth_announcements").update({
-      status: "announcement_approved", coupon_code: null, coupon_cents: null,
-      coupon_status: null, tv_permission: false, whatsapp_permission: false,
-      welcome_text: false, decided_by: staff.name, decided_at: nowF,
-      error: null, updated_at: nowF,
-    }).eq("public_code", code).in("status", ["pending", "needs_staff"])
-      .select("*").maybeSingle();
-    if (errF) { logDbError("staff-birth-approve-friend", errF); return fail(req, GENERIC, 500); }
-    if (!updF) return fail(req, "Not waiting for approval (already decided?).", 409);
-    await audit("birth-announcement-approved", `birth:${code}`,
-      { by: staff.name, mode: row.mode, submittedBy: "friend" });
-    return json(req, { ok: true, announcement: birthStaffView(updF),
-      message: "Announcement approved only. NO gift card (friend posted). Call the parents before TV / WhatsApp posting." });
+        message: `Already approved. Friend gift card ${row.friend_code}.` });
+    if (row.mode === "live" && row.friend_code &&
+        ["creating", "needs_staff"].includes(row.friend_status)) {
+      try {
+        const { noteOk } = await createBirthGiftCard(row, "friend");
+        const { data: upd } = await db.from("birth_announcements").update({
+          friend_status: "active", friend_error: noteOk ? null :
+            "Friend gift card ready. Customer note did not verify - add by hand.",
+          updated_at: new Date().toISOString(),
+        }).eq("public_code", code).select("*").maybeSingle();
+        await audit("birth-friend-approved", `birth:${code}`,
+          { by: staff.name, mode: "live", friendCode: row.friend_code, retry: true });
+        return json(req, { ok: true, announcement: birthStaffView(upd ?? row),
+          message: `Friend gift card ${row.friend_code} ready in Lightspeed: $5, purchase $100 or more, expires ${birthDateLabel(row.friend_expires_at)}. Text the friend their FRIEND code (staff send manually).` });
+      } catch (e) {
+        const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
+        await db.from("birth_announcements").update({ friend_status: "needs_staff",
+          friend_error: `Friend gift card not finished: ${msg}. Tap Retry friend gift card.`,
+          updated_at: new Date().toISOString() }).eq("public_code", code);
+        return fail(req, `Friend gift card not finished: ${msg}. Tap Retry friend gift card.`, 502);
+      }
+    }
+    // One $5 per friend per baby: same friend cell + birth date +
+    // parents cell already got a FRIEND card -> no second.
+    const { data: fDupRows } = await db.from("birth_announcements")
+      .select("public_code,friend_code,kind,cell")
+      .eq("mode", row.mode).eq("submitter_cell", row.submitter_cell)
+      .eq("birth_date", row.birth_date)
+      .not("friend_code", "is", null).neq("public_code", code);
+    const fDup = (fDupRows ?? []).find((r: any) =>
+      (r.kind === row.kind || (birthIsTwins(r.kind) && birthIsTwins(row.kind))) &&
+      (r.cell || "") === (row.cell || ""));
+    if (fDup) return fail(req,
+      `Duplicate: this friend already got $5 gift card ${fDup.friend_code} (${fDup.public_code}) for this baby. No second $5.`, 409);
+    let fMatch = { matchStatus: "test", customerId: null as string | null, matchedName: "" };
+    if (row.mode === "live") {
+      fMatch = await birthMatchAccount(row.submitter_name, row.submitter_cell);
+      if (!["matched", "multiple"].includes(fMatch.matchStatus)) {
+        await db.from("birth_announcements").update({
+          friend_match_status: fMatch.matchStatus,
+          friend_matched_name: fMatch.matchedName,
+          friend_error: fMatch.matchStatus === "no_account"
+            ? "Held: no Lightspeed account with the friend cell. Add the friend, then approve friend $5."
+            : fMatch.matchStatus === "name_mismatch"
+            ? "Held: friend cell belongs to a different name in Lightspeed. Call the friend to confirm."
+            : "Held: could not check Lightspeed. Try approve friend $5 again in a minute.",
+          updated_at: new Date().toISOString() }).eq("public_code", code);
+        return fail(req, fMatch.matchStatus === "no_account"
+          ? "Held: no account with the friend cell. Add the friend to Lightspeed, then approve friend $5."
+          : fMatch.matchStatus === "name_mismatch"
+          ? "Held: friend cell is under a different name. Call the friend before approving $5."
+          : "Held: Lightspeed check failed. Try again in a minute.", 409);
+      }
+    }
+    const fNow = new Date();
+    const fExpires = birthExpiryIso(fNow);
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const fCode = birthGiftCardCode(fExpires, "FRIEND");
+      const { data: upd, error } = await db.from("birth_announcements").update({
+        friend_code: fCode, friend_cents: FRIEND_GIFT_CENTS,
+        friend_status: row.mode === "live" ? "creating" : "active",
+        friend_expires_at: fExpires, friend_customer_id: fMatch.customerId,
+        friend_match_status: row.mode === "live" ? fMatch.matchStatus : "test",
+        friend_matched_name: fMatch.matchedName, friend_error: null,
+        tv_permission: false, whatsapp_permission: false, welcome_text: false,
+        updated_at: fNow.toISOString(),
+      }).eq("public_code", code).is("friend_code", null).neq("status", "rejected")
+        .select("*").maybeSingle();
+      if (!error && upd) {
+        if (row.mode === "live") {
+          try {
+            const { noteOk } = await createBirthGiftCard(upd, "friend");
+            const { data: done } = await db.from("birth_announcements").update({
+              friend_status: "active", friend_error: noteOk ? null :
+                "Friend gift card ready. Customer note did not verify - add by hand.",
+              updated_at: new Date().toISOString(),
+            }).eq("public_code", code).select("*").maybeSingle();
+            await audit("birth-friend-approved", `birth:${code}`,
+              { by: staff.name, mode: "live", friendCode: fCode });
+            return json(req, { ok: true, announcement: birthStaffView(done ?? upd),
+              message: `Friend gift card ${fCode} ready in Lightspeed: $5, purchase $100 or more, expires ${birthDateLabel(upd.friend_expires_at)}. Text the friend their FRIEND code (staff send manually). Parents $10/$20 still needs staff call + approve parents.` });
+          } catch (e) {
+            const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
+            await db.from("birth_announcements").update({
+              friend_status: "needs_staff",
+              friend_error: `Friend gift card not finished: ${msg}. Tap Retry friend gift card.`,
+              updated_at: new Date().toISOString() }).eq("public_code", code);
+            return fail(req, `Friend gift card not finished: ${msg}. Tap Retry friend gift card.`, 502);
+          }
+        }
+        await audit("birth-friend-approved", `birth:${code}`,
+          { by: staff.name, mode: row.mode, friendCode: fCode });
+        return json(req, { ok: true, announcement: birthStaffView(upd),
+          message: `TEST friend gift card ${fCode}: $5, purchase $100 or more, expires ${birthDateLabel(upd.friend_expires_at)}. Test only - no real gift card made, no text sent.` });
+      }
+      if (error && !/duplicate|unique/i.test(error.message ?? "")) {
+        logDbError("staff-birth-approve-friend", error); return fail(req, GENERIC, 500);
+      }
+      if (!error && !upd) break;
+    }
+    const { data: againF } = await db.from("birth_announcements").select("*")
+      .eq("public_code", code).maybeSingle();
+    if (againF?.friend_code)
+      return json(req, { ok: true, already: true, announcement: birthStaffView(againF),
+        message: `Already approved. Friend gift card ${againF.friend_code}.` });
+    return fail(req, "Could not approve friend $5. Refresh the queue and try again.", 409);
   }
-  if (!row.parent_confirm)
+  const staffConfirmedParents = b.staffConfirmedParents === true;
+  if (row.submitted_by === "friend" && !staffConfirmedParents)
+    return fail(req, "Call the parents first, then tap: Parents confirmed — approve gift card.", 409);
+  if (row.submitted_by !== "friend" && !row.parent_confirm)
     return fail(req, "Held: form did not confirm 'I am the parent'. Call the parents before approving.", 409);
+  const parentsCell = digits(b.parentsCell) || row.cell;
+  if (parentsCell.length !== 10)
+    return fail(req, "Parents cell needed: call the parents, get their 10-digit cell, then approve parents.", 409);
+  if (parentsCell !== row.cell) {
+    const { error: cellErr } = await db.from("birth_announcements")
+      .update({ cell: parentsCell, updated_at: new Date().toISOString() })
+      .eq("public_code", code);
+    if (cellErr) { logDbError("staff-birth-parents-cell", cellErr); return fail(req, GENERIC, 500); }
+    row.cell = parentsCell;
+  }
   // Same baby already approved (same mode+cell+birth date+kind)?
   const { data: dupRows } = await db.from("birth_announcements").select("public_code,coupon_code,kind")
     .eq("mode", row.mode).eq("cell", row.cell).eq("birth_date", row.birth_date)
@@ -4410,7 +4538,7 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
       coupon_expires_at: expiresAt,
       decided_by: staff.name, decided_at: now.toISOString(), error: null,
       updated_at: now.toISOString(),
-    }).eq("public_code", code).in("status", ["pending", "needs_staff"])
+    }).eq("public_code", code).is("coupon_code", null).neq("status", "rejected")
       .select("*").maybeSingle();
     if (!error && updated) {
       if (row.mode === "live") {
@@ -4460,13 +4588,14 @@ async function staffBirthReject(req: Request, b: any, ip: string) {
   const { data: updated, error } = await db.from("birth_announcements").update({
     status: "rejected", reject_reason: reason, decided_by: staff.name,
     decided_at: now, updated_at: now,
-  }).eq("public_code", code).in("status", ["pending", "needs_staff"])
+  }).eq("public_code", code).in("status", ["pending", "needs_staff", "announcement_approved"])
+    .is("coupon_code", null).is("friend_code", null)
     .select("*").maybeSingle();
   if (error) { logDbError("staff-birth-reject", error); return fail(req, GENERIC, 500); }
   if (!updated) return fail(req, "Not waiting for approval (already decided?).", 409);
   await audit("birth-welcome-rejected", `birth:${code}`, { by: staff.name, reason });
   return json(req, { ok: true, announcement: birthStaffView(updated),
-    message: "Rejected. No gift card, nothing sent to the parents." });
+    message: "Rejected. No gift card, nothing sent." });
 }
 async function staffBirthRedeem(req: Request, b: any, ip: string) {
   // Retired Dec 22 2026 (Mike): BABY gift card is redeemed like a
@@ -4484,15 +4613,17 @@ async function staffBirthRedeem(req: Request, b: any, ip: string) {
 // old/test callers stay test). Live stores event birth-notify and
 // emails staff unmarked; test stores birth-notify-test and emails
 // staff marked TEST. No customer text is ever sent from here (welcome
-// opt-in is recorded for staff). Photo (optional, resized in browser)
-// is attached to the staff email only, not stored.
+// opt-in is recorded for staff). No baby photo upload (Mike
+// Dec 22 2026): TV/WhatsApp names only; any photoBase64 sent by an
+// old cached page is ignored, never attached or stored.
 async function birthNotify(req: Request, b: any, ip: string) {
   if (await rateLimited(`birth-notify:${ip}`, 10))
     return fail(req, "Too many tries. Please wait a little and try again.", 429);
   const parent = clean(b?.parentName, 100);
   // Who is filling (Mike Dec 22 2026): parent (default, old cached
-  // pages) or friend. Friend: NO gift card, TV/WhatsApp consent not
-  // valid (forced off server-side), staff call parents before post.
+  // pages) or friend. Friend gets $5 thank-you FRIEND card after staff
+  // approve; parents $10/$20 after staff call parents + approve.
+  // Friend TV/WhatsApp consent not valid (forced off server-side).
   const submittedBy = b?.submittedBy === "friend" ? "friend" : "parent";
   const isFriend = submittedBy === "friend";
   const friendName = isFriend ? clean(b?.friendName, 100) : "";
@@ -4523,19 +4654,13 @@ async function birthNotify(req: Request, b: any, ip: string) {
   // updated with the checkbox (old live page sends nothing).
   if (!isFriend && b?.submittedBy === "parent" && !parentOk)
     return fail(req, "Please check 'I am the parent' - the welcome gift card is for the parents.");
-  let photo: { filename: string; content: string } | null = null;
-  const rawPhoto = String(b?.photoBase64 ?? "");
-  if (rawPhoto) {
-    if (rawPhoto.length > 1_600_000 || !/^[A-Za-z0-9+/=]+$/.test(rawPhoto))
-      return fail(req, "Photo is too big. Please try a smaller photo, or send without a photo.");
-    photo = { filename: "baby-photo.jpg", content: rawPhoto };
-  }
+  const photo = null; // photo upload removed; ignore old-page photoBase64
   const code = "BN-" + Math.random().toString(36).slice(2, 8).toUpperCase();
   const detail = { code, test: !live, mode: live ? "live" : "test", submittedBy,
     friendName, friendCell, parentName: parent, cell, babyName: baby,
     kind, birthDate, tvPermission: tvOk, welcomeText: textOk,
     parentConfirm: parentOk, whatsappPermission: waOk,
-    photoAttached: !!photo, submittedAt: new Date().toISOString() };
+    photoAttached: false, submittedAt: new Date().toISOString() };
   // Welcome gift-card queue row (Dec 22). If the migration has not run
   // yet, the announcement still lands in audit + staff email exactly
   // as before; only the staff queue waits for the table.
@@ -4561,7 +4686,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
       submitter_cell: friendCell,
       parent_confirm: parentOk, tv_permission: tvOk,
       whatsapp_permission: waOk, welcome_text: textOk,
-      photo_attached: !!photo, status: "pending",
+      photo_attached: false, status: "pending",
       match_status: live ? "unchecked" : "test",
       duplicate_warning: duplicateWarning,
     };
@@ -4581,17 +4706,17 @@ async function birthNotify(req: Request, b: any, ip: string) {
   if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
     const rows: [string, string][] = [
       [live ? "Submission" : "TEST submission", code],
-      ...(isFriend ? [["FRIEND POSTED", `${friendName} · friend cell ${friendCell} - NO gift card, call parents before TV / WhatsApp posting`] as [string, string]] : []),
+      ...(isFriend ? [["FRIEND POSTED", `${friendName} · friend cell ${friendCell} - friend gets $5 thank-you after staff approve; call parents to confirm, then approve parents $10/$20; call parents before TV / WhatsApp posting`] as [string, string]] : []),
       ["Parents", parent], [isFriend ? "Parents cell" : "Cell", cell || "Not given"],
       ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", birthKindLabel(kind)], ["Birth date", birthDateLabel(birthDate)],
       ["Babies TV board", isFriend ? "NOT VALID (friend) - call parents first" : tvOk ? "YES" : "No"],
       ["I am the parent", isFriend ? "NO - friend posted" : parentOk ? "YES" : "Not checked"],
       ["WhatsApp Channel post", isFriend ? "NOT VALID (friend) - call parents first" : waOk ? "YES - may post announcement (no phone number)" : "No"],
-      ["Welcome gift card", isFriend ? "NONE - friend posted, gift card is for the parents only"
+      ["Welcome gift card", isFriend
+        ? `Friend $5 FRIEND gift card after staff approve friend + parents ${money(birthCouponCents(kind))} BABY gift card after staff call parents and approve parents, purchase $100+, good 60 days from approval`
         : `${money(birthCouponCents(kind))} BABY gift card after staff approval, purchase $100+, good 60 days from approval` +
         (duplicateWarning ? ` | WARNING: ${duplicateWarning}` : "")],
       ["Welcome text opt-in", isFriend ? "No" : textOk ? (live ? "YES - staff: text congratulations + welcome gift (no automatic text sent)" : "YES (do not text yet - test)") : "No"],
-      ["Photo", photo ? "Attached" : "None"],
     ];
     emailed = await sendResend({ from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
       subject: `${live ? "" : "TEST - "}${isFriend ? "FRIEND POSTED - " : ""}Birth announcement: ${baby || "Not given yet"} (${kind}) - ${code}`,
@@ -4600,11 +4725,12 @@ async function birthNotify(req: Request, b: any, ip: string) {
       html: `<h2>${live ? "" : "TEST - "}Birth announcement</h2><p>${live ? "Live page submission. No automatic text was sent to the customer." : "Test page only. Do not text the customer yet."}</p><table>` +
         rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
         `</table>`,
-      ...(photo ? { attachments: [photo] } : {}) });
+});
   }
   return json(req, { ok: true, code, stored: true, staffEmailed: emailed, submittedBy,
-    queued, welcomeGiftCard: isFriend ? null : money(birthCouponCents(kind)),
-    welcomeCoupon: isFriend ? null : money(birthCouponCents(kind)),
+    queued, welcomeGiftCard: money(birthCouponCents(kind)),
+    welcomeCoupon: money(birthCouponCents(kind)),
+    friendGiftCard: isFriend ? money(FRIEND_GIFT_CENTS) : null,
     test: !live, mode: live ? "live" : "test", customerTextSent: false });
 }
 
@@ -4639,7 +4765,7 @@ Deno.serve(async (req: Request) => {
         birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
         birthWelcomeConfigured: true, birthWelcomeTestConfigured: true,
         birthGiftCardConfigured: true, birthBabyCodeConfigured: true,
-        birthParentFriendConfigured: true,
+        birthParentFriendConfigured: true, birthFriend5Configured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),

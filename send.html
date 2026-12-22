@@ -467,6 +467,13 @@ function renderResults(list){
       }
       giftMode=null;
       resetChoiceOptions();
+      if (window.__presetGiftMode) {
+        // Birth friend thanks screen: choice already made there.
+        const mode = window.__presetGiftMode; window.__presetGiftMode = "";
+        $("groupChoice").href="group.html?v=20261222j#sel="+encodeURIComponent(c.selectionToken);
+        if (mode === "group") { $("groupChoice").click(); return; }
+        if (mode === "single") { $("singleChoice").click(); return; }
+      }
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
       $("groupChoice").href="group.html?v=20261222j#sel="+encodeURIComponent(c.selectionToken);
@@ -1123,6 +1130,29 @@ function applyGiftCarry(c){
 }
 showResumeManual();
 const giftCarry=readGiftCarry();
+// Birth friend thanks screen prefill (Mike Dec 22 2026):
+// send.html?gift=group|single&find=<parents cell>&from=<friend>&fromCell=<friend cell>
+// (or findName=<parents names>). Search runs by itself; friend taps
+// the right account and lands in the choice they already picked.
+(function(){
+  const q=new URLSearchParams(location.search);
+  const gift=q.get("gift"), find=(q.get("find")||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,""),
+        findName=(q.get("findName")||"").trim();
+  if(gift!=="group"&&gift!=="single")return;
+  window.__presetGiftMode=gift;
+  const from=(q.get("from")||"").trim(), fromCell=(q.get("fromCell")||"").replace(/\D/g,"");
+  if(from){$("fromName").value=from;$("buyerName").value=from;}
+  if(fromCell.length===10)$("buyerPhone").value=fromCell;
+  $("message").value="Mazal Tov on your baby";
+  const el=$("done"); el.style.display="block";
+  el.textContent=(gift==="group"?"Start a group gift":"Send a gift")+
+    " for the new parents — tap the right account below.";
+  if(find.length===10){$("cell").value=find;search({cell:find},$("searchCellBtn"));}
+  else if(findName){$("cellSearch").classList.add("hidden");
+    $("nameSearch").classList.remove("hidden");$("custName").value=findName;
+    if(findName.split(/\s+/).filter(x=>x.length>=2).length>=2)
+      search({name:findName},$("searchNameBtn"));}
+})();
 // Friend carried back from group gifting (#sel=token fragment):
 // mistake button on group.html. Pre-pick, single steps open, saved
 // amount/name/cell/message prefilled, continue at pay step.
