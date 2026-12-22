@@ -1,5 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central — Group Gifting Gift Certificate</title>
 <style>
@@ -196,7 +200,7 @@ function show(view){
 function giveByYourselfHref(){
   // Same recipient when we still have their selection token (send.html
   // reads #sel=); otherwise the plain single-gift flow.
-  return "send.html"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");}
+  return "send.html?v=20261221"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");}
 function err(t,field,showGiveYourselfButton){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
   m.textContent="";m.style.display=t?"block":"none";
   if(t){m.appendChild(document.createTextNode(t));
@@ -360,14 +364,14 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html");
+  history.replaceState(null,"","group.html?v=20261221");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261221"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{

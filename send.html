@@ -1,6 +1,10 @@
 <!doctype html>
 <html lang="en">
 <head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baby Central — Send Gift Certificate</title>
@@ -147,7 +151,7 @@ input,textarea,button,section{scroll-margin-bottom:260px}
     <p id="choiceFor" style="font-weight:700;margin:0 0 6px"></p>
     <div class="choiceopts">
       <button type="button" id="singleChoice">Send gift myself<small>From you — you can add more people on the next step and pay once</small></button>
-      <a href="group.html" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
+      <a href="group.html?v=20261221" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
     </div>
   </section>
 
@@ -395,7 +399,7 @@ function resetChoiceOptions(){
 function renderResults(list){
   picked=null; if (!cart.length) giftMode=null;
   resetChoiceOptions();
-  $("groupChoice").href="group.html";
+  $("groupChoice").href="group.html?v=20261221";
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("recipientCellWrap").classList.add("hidden");
@@ -430,7 +434,7 @@ function renderResults(list){
       resetChoiceOptions();
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
-      $("groupChoice").href="group.html#sel="+encodeURIComponent(c.selectionToken);
+      $("groupChoice").href="group.html?v=20261221#sel="+encodeURIComponent(c.selectionToken);
       $("choiceStep").classList.remove("hidden");
       updatePay();
       $("choiceStep").scrollIntoView({behavior:"smooth"});
@@ -947,7 +951,7 @@ function sendAnotherGift(){
   $("cellSearch").classList.remove("hidden");
   $("nameSearch").classList.add("hidden");
   resetChoiceOptions();
-  $("groupChoice").href="group.html";
+  $("groupChoice").href="group.html?v=20261221";
   $("choiceFor").textContent="";
   $("confirmText").textContent="This is the right customer.";
   [...$("amounts").children].forEach(b=>
@@ -1076,7 +1080,7 @@ function showDone(d){
     $("confirmText").textContent="This is the right customer: "+picked.displayName+
       (picked.phoneLast4?(" (cell ending "+picked.phoneLast4+")"):"")+".";
     $("choiceFor").textContent="For "+picked.displayName+" — choose one:";
-    $("groupChoice").href="group.html#sel="+encodeURIComponent(sel);
+    $("groupChoice").href="group.html?v=20261221#sel="+encodeURIComponent(sel);
     $("choiceStep").classList.remove("hidden");
     giftMode="single";
     $("singleChoice").classList.add("picked");
