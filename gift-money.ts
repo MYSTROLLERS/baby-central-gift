@@ -34,7 +34,8 @@
 //   staff-registries | staff-registry-detail |
 //   staff-registry-archive | staff-registry-unarchive |
 //   daily-summary (cron secret header, 6:30 PM NY collected total) |
-//   return-alert-check / return-alert-enable (cron secret, Mike Dec 22 2026) |
+//   return-alert-check / return-alert-enable / return-alert-report-email |
+//   (cron secret, Mike Dec 22 2026; report = last-60-days list to Mike only) |
 //   muse-pending-texts | muse-mark-text-sent (Muse signature headers:
 //   Muse sends waiting recipient texts in Ikeono, Mike Dec 21 2026)
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
@@ -3852,6 +3853,83 @@ const returnCursorDecode = (s: any) => {
     return cur;
   } catch { return null; }
 };
+
+// Report-email accumulation (Mike Dec 22 2026): the 60-day report
+// recomputes from a chunked dry run; alerts ride back to the caller
+// in an opaque report token between chunks and are sanitized +
+// deduped by saleId on every hop, so a tampered token can only
+// garble Mike's own report, never aim it elsewhere (recipient is
+// hardcoded in returnAlertReportEmail, cron secret required).
+const returnReportStr = (v: any, max: number) =>
+  String(v ?? "").trim().replace(/\s+/g, " ").slice(0, max);
+const returnReportAlert = (a: any) => ({
+  saleId: returnReportStr(a?.saleId, 40),
+  kind: a?.kind === "manual-no-original" ? "manual-no-original" : "over-21-days",
+  maxAgeDays: Number.isFinite(Number(a?.maxAgeDays)) && a?.maxAgeDays !== null
+    ? Math.max(0, Math.floor(Number(a.maxAgeDays))) : null,
+  manual: a?.manual === true,
+  returnTicket: returnReportStr(a?.returnTicket, 40),
+  returnDate: returnReportStr(a?.returnDate, 10),
+  refundCents: Math.max(0, Math.floor(Number(a?.refundCents) || 0)),
+  employee: returnReportStr(a?.employee, 120),
+  customer: returnReportStr(a?.customer, 120),
+  lines: (Array.isArray(a?.lines) ? a.lines : []).slice(0, 20).map((l: any) => ({
+    item: returnReportStr(l?.item, 160) || "Item",
+    qty: Math.max(0, Number(l?.qty) || 0),
+    refundCents: Math.max(0, Math.floor(Number(l?.refundCents) || 0)),
+    ageDays: Number.isFinite(Number(l?.ageDays)) && l?.ageDays !== null
+      ? Math.max(0, Math.floor(Number(l.ageDays))) : null,
+    originalTicket: returnReportStr(l?.originalTicket, 40),
+    originalDate: returnReportStr(l?.originalDate, 10),
+  })),
+});
+const returnReportMerge = (prior: any[], fresh: any[]) => {
+  const byId = new Map();
+  for (const a of [...(prior ?? []), ...(fresh ?? [])]) {
+    const cleanA = returnReportAlert(a);
+    if (cleanA.saleId && !byId.has(cleanA.saleId)) byId.set(cleanA.saleId, cleanA);
+  }
+  return [...byId.values()].slice(0, 200)
+    .sort((x, y) => x.returnDate.localeCompare(y.returnDate) ||
+      x.saleId.localeCompare(y.saleId));
+};
+const returnReportEncode = (state: any) => {
+  const bytes = new TextEncoder().encode(JSON.stringify({
+    v: 1, alerts: returnReportMerge(state?.alerts ?? [], []),
+    scanned: Math.max(0, Math.floor(Number(state?.scanned) || 0)),
+    returns: Math.max(0, Math.floor(Number(state?.returns) || 0)),
+  }));
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+const returnReportDecode = (t: any) => {
+  try {
+    if (typeof t !== "string" || !t || t.length > 1_000_000) return null;
+    const bin = atob(t.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const state = JSON.parse(new TextDecoder().decode(bytes));
+    if (!state || state.v !== 1 || !Array.isArray(state.alerts)) return null;
+    return { alerts: returnReportMerge(state.alerts, []),
+      scanned: Math.max(0, Math.floor(Number(state.scanned) || 0)),
+      returns: Math.max(0, Math.floor(Number(state.returns) || 0)) };
+  } catch { return null; }
+};
+const returnReportMoney = (cents: number) =>
+  `$${(cents / 100).toFixed(2)}`;
+const returnReportLine = (a: any) => {
+  const age = a.kind === "manual-no-original"
+    ? "manual, no original linked"
+    : `${a.maxAgeDays} days old`;
+  const items = a.lines.map((l: any) =>
+    `${l.item} x${l.qty} (${returnReportMoney(l.refundCents)}` +
+    (l.ageDays !== null ? `, bought ${l.originalDate}` : ", no original") + ")")
+    .join("; ");
+  return `${a.returnDate} | ${a.customer || "Not attached"} | ` +
+    `${returnReportMoney(a.refundCents)} | ${age} | ` +
+    `employee ${a.employee || "Unknown"} | ${items}`;
+};
 // RETURN_ALERT_PURE_END
 const RETURN_ALERT_EMAILS = (env("RETURN_ALERT_EMAILS") ||
   [...GIFT_NOTIFY_EMAILS, "mike@mystrollers.com"].join(","))
@@ -4137,6 +4215,74 @@ async function returnAlertEnable(req: Request) {
   if (error) return fail(req, GENERIC, 500);
   return json(req, { ok: true, enabled: true,
     note: "Only returns from now on will alert." });
+}
+
+// Last-60-days report email (Mike Dec 22 2026: "Whats the users for
+// each, Send me an email"). Cron secret only, recipient hardcoded to
+// Mike only — any to/cc in the body is ignored. Recomputes fresh
+// from a chunked dry run (daysBack fixed at 60, no dedupe rows, no
+// watermark/cursor state touched, live alert untouched): caller
+// loops {action:"return-alert-report-email"} passing back
+// nextCursor + report token until done=true; the final chunk sends
+// ONE email listing every over-21-day / manual return with date,
+// customer, amount, age, employee, and items. Blackout fail-closed:
+// no chunk runs and no email sends on Shabbat/holiday.
+async function returnAlertReportEmail(req: Request, b: any) {
+  const given = req.headers.get("x-gift-cron-secret") ?? "";
+  if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
+    return fail(req, GENERIC, 403);
+  let blackout = true;
+  try { blackout = await dailySummaryBlackout(new Date()); }
+  catch (e) { console.error("gift-money return-report blackout check failed", String(e).slice(0, 160)); }
+  if (blackout) return json(req, { ok: true, done: false,
+    skipped: "Shabbat/holiday blackout", emailed: false });
+  const prior = b?.report ? returnReportDecode(b.report) : null;
+  if (b?.report && !prior) return fail(req, GENERIC, 400);
+  const chunkRes = await returnAlertCheck(req,
+    { dryRun: true, daysBack: 60, cursor: b?.cursor, chunk: b?.chunk });
+  const data: any = await chunkRes.json().catch(() => null);
+  if (!data?.ok) return json(req, data ?? { error: GENERIC }, chunkRes.status);
+  const alerts = returnReportMerge(prior?.alerts ?? [], data.alerts ?? []);
+  const scanned = (prior?.scanned ?? 0) + (Number(data.scanned) || 0);
+  const returns = (prior?.returns ?? 0) + (Number(data.returns) || 0);
+  if (!data.done) return json(req, { ok: true, done: false,
+    partial: data.partial ?? null, nextCursor: data.nextCursor,
+    report: returnReportEncode({ alerts, scanned, returns }),
+    scanned, returns, wouldAlert: alerts.length, emailed: false });
+  const totalCents = alerts.reduce((t: number, a: any) => t + a.refundCents, 0);
+  const over21 = alerts.filter((a: any) => a.kind === "over-21-days");
+  const manual = alerts.filter((a: any) => a.kind === "manual-no-original");
+  const headline = `Returns over 21 days — last 60 days: ${alerts.length} returns, ${money(totalCents)}`;
+  const summary = `${over21.length} over the 21-day policy` +
+    (manual.length ? `, ${manual.length} manual with no original sale linked` : "") +
+    `. Scanned ${scanned} sales, ${returns} returns total.`;
+  const text = `${headline}\n${summary}\n\n` +
+    (alerts.length ? alerts.map(returnReportLine).join("\n")
+      : "No returns over 21 days in the last 60 days.");
+  const html = `<h2>${escHtml(headline)}</h2><p>${escHtml(summary)}</p>` +
+    (alerts.length
+      ? `<table><tr><th>Return date</th><th>Customer</th><th>Refund</th>` +
+        `<th>Age</th><th>Employee</th><th>Items</th></tr>` +
+        alerts.map((a: any) => `<tr><td>${escHtml(a.returnDate)}</td>` +
+          `<td>${escHtml(a.customer || "Not attached")}</td>` +
+          `<td>${escHtml(money(a.refundCents))}</td>` +
+          `<td>${escHtml(a.kind === "manual-no-original"
+            ? "manual, no original linked" : `${a.maxAgeDays} days`)}</td>` +
+          `<td>${escHtml(a.employee || "Unknown")}</td>` +
+          `<td>${escHtml(a.lines.map((l: any) =>
+            `${l.item} x${l.qty} (${money(l.refundCents)}` +
+            (l.ageDays !== null ? `, bought ${l.originalDate}` : ", no original") +
+            ")").join("; "))}</td></tr>`).join("") + `</table>`
+      : `<p>No returns over 21 days in the last 60 days.</p>`);
+  const sent = await sendResend({ from: GIFT_EMAIL_FROM,
+    to: ["mike@mystrollers.com"],
+    subject: `Baby Central ${headline}`, text, html });
+  if (!sent) console.error("gift-money return-report email failed");
+  return json(req, { ok: sent, done: true, emailed: sent,
+    to: "mike@mystrollers.com", daysBack: 60, scanned, returns,
+    wouldAlert: alerts.length, over21: over21.length,
+    manual: manual.length, totalCents,
+    alerts: alerts.slice(0, 50) }, sent ? 200 : 502);
 }
 
 // ---------- daily 6:30 PM collected-total email (Mike Dec 20 2026) ----------
@@ -5554,6 +5700,7 @@ Deno.serve(async (req: Request) => {
       case "daily-summary": return await dailySummary(req, b);
       case "return-alert-check": return await returnAlertCheck(req, b);
       case "return-alert-enable": return await returnAlertEnable(req);
+      case "return-alert-report-email": return await returnAlertReportEmail(req, b);
       case "birth-notify": return await birthNotify(req, b, ip);
       case "staff-birth-list": return await staffBirthList(req, b, ip);
       case "staff-birth-approve": return await staffBirthApprove(req, b, ip);
