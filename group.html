@@ -230,7 +230,7 @@ async function giveByYourself(btn){
     try{const d=await api("group-single-token",{code:groupCode});token=d.selectionToken||"";}
     catch(e){token="";}
   }else token=selectionToken;
-  location.href="send.html?v=20261222e"+(token?"#sel="+encodeURIComponent(token):"");
+  location.href="send.html?v=20261222f"+(token?"#sel="+encodeURIComponent(token):"");
 }
 // Mike Dec 22 2026 (group-clear v3, approved sample): allowed chip-in
 // max is remaining-$10 before anyone has paid (leave at least $10 for
@@ -240,6 +240,15 @@ function chipMaxCents(){
   if(!group)return Infinity;
   const rem=group.remainingCents??Math.max(0,(group.goalCents||0)-(group.collectedCents||0));
   return group.paidContributorCount>0?rem:Math.max(0,rem-1000);
+}
+// On group load / entering chip-in, default amount must not exceed the
+// allowed max: $25 goal -> $15 in the box, $40 goal -> $30 (Mike photo
+// Dec 22 2026: box showed $25 with every preset greyed). Sync the box
+// too, even if a stale/typed value is sitting in it. Typing over the
+// max after load is NOT clamped here — that attempt gets the warning.
+function clampChipToMax(){
+  const maxChip=chipMaxCents();
+  if(maxChip>=1000&&chip*100>maxChip){chip=maxChip/100;$("chipCustom").value=chip;}
 }
 function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
   m.textContent="";m.style.display=t?"block":"none";
@@ -404,8 +413,7 @@ function renderGroup(){
     (group.pendingCount?'<p class="hint center">'+group.pendingCount+" payment(s) waiting for staff to check.</p>":"");
   const link=location.origin+location.pathname+"?g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
-  const maxChip=chipMaxCents();
-  if(maxChip>=1000&&chip*100>maxChip&&!$("chipCustom").value)chip=maxChip/100;
+  clampChipToMax();
   renderAmounts();
   $("chipTitle").textContent="Chip In — "+group.title;
   $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+group.remaining+" to go";
@@ -423,7 +431,7 @@ $("copyLinkBtn").onclick=async()=>{
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
-$("goChipBtn").onclick=()=>{err("");ok("");renderAmounts();show("Chip");};
+$("goChipBtn").onclick=()=>{err("");ok("");clampChipToMax();renderAmounts();show("Chip");};
 $("anotherNoBtn").onclick=()=>{anotherDismissedFor=groupCode;$("anotherGroup").classList.add("hidden");};
 $("createAnotherBtn").onclick=()=>{
   err("");ok("");
@@ -434,14 +442,14 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261222e");
+  history.replaceState(null,"","group.html?v=20261222f");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html?v=20261222e"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261222f"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
