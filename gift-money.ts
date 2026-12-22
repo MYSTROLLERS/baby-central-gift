@@ -4042,7 +4042,9 @@ const BIRTH_COUPON_EXPIRY_DAYS = 90;
 const birthCouponCents = (kind: string) => kind === "twins" ? 2000 : 1000;
 const birthGiftCardCode = () =>
   "BABY-" + Math.random().toString(36).slice(2, 8).toUpperCase();
-const birthExpiryLabel = (iso: string) => {
+// Human dates MM-DD-YYYY everywhere staff/parents see them (Mike
+// Dec 22 2026); DB/API keep ISO YYYY-MM-DD.
+const birthDateLabel = (iso: string) => {
   const d = new Date(iso);
   return `${String(d.getUTCMonth() + 1).padStart(2, "0")}-` +
     `${String(d.getUTCDate()).padStart(2, "0")}-${d.getUTCFullYear()}`;
@@ -4134,7 +4136,7 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
   const amount = cents / 100;
   if (!customerId || !/^BABY-[A-Z0-9]{6}$/.test(code))
     throw new LsError("birth-setup", 0, "missing matched customer or BABY code");
-  const expiry = birthExpiryLabel(row.coupon_expires_at ??
+  const expiry = birthDateLabel(row.coupon_expires_at ??
     new Date(Date.now() + BIRTH_COUPON_EXPIRY_DAYS * 86400_000).toISOString());
   const rule = `Birth Welcome ${money(cents)} gift card - purchase $100 or more - expires ${expiry}`;
   let cardId = clean(row.ls_credit_account_id, 20);
@@ -4215,7 +4217,7 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
       `gift card balance is ${balance}, expected 0 or ${-amount} - needs staff/Muse`);
   }
   const noteOk = await appendBirthCustomerNote(customerId,
-    `[${birthExpiryLabel(new Date().toISOString())}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
+    `[${birthDateLabel(new Date().toISOString())}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
     code);
   return { noteOk };
 }
@@ -4445,7 +4447,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
     if (sameBaby) duplicateWarning =
       `Same baby already approved (${sameBaby.coupon_code}) - no second gift card.`;
     else if (earlier) duplicateWarning =
-      `Same cell got a welcome gift card before (${earlier.birth_date}) - another baby is allowed, staff check.`;
+      `Same cell got a welcome gift card before (${birthDateLabel(earlier.birth_date)}) - another baby is allowed, staff check.`;
     const { error: qErr } = await db.from("birth_announcements").insert({
       public_code: code, mode: live ? "live" : "test", parent_name: parent,
       cell, baby_name: baby, kind, birth_date: birthDate,
@@ -4464,7 +4466,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
   if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
     const rows: [string, string][] = [
       [live ? "Submission" : "TEST submission", code], ["Parents", parent], ["Cell", cell],
-      ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", kind], ["Birth date", birthDate],
+      ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", kind], ["Birth date", birthDateLabel(birthDate)],
       ["Babies TV board", tvOk ? "YES" : "No"],
       ["I am the parent", parentOk ? "YES" : "Not checked"],
       ["WhatsApp Channel post", waOk ? "YES - may post announcement (no phone number)" : "No"],
