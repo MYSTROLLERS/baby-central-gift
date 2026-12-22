@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Baby Central Texting — TEST</title>
+<script src="config.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+body{background:#fff7fa;color:#26324a}
+.stripes{height:12px;background:repeating-linear-gradient(90deg,#f7a8c4 0 90px,#8ec9e8 90px 180px,#f9e08a 180px 270px,#a8dfc3 270px 360px)}
+header{display:flex;gap:14px;align-items:center;padding:14px 20px;background:#fff;border-bottom:2px solid #f3dbe6;flex-wrap:wrap}
+.logo{width:52px;height:52px;border-radius:14px;background:#c2437f;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px}
+h1{font-size:24px}.sub{color:#777;font-size:14px}
+.badge{background:#f9e08a;color:#6b5510;font-weight:800;padding:6px 12px;border-radius:99px;font-size:13px}
+.badge.live{background:#dcfce7;color:#14532d}
+.cost{margin-left:auto;background:#eef7f1;border:2px solid #a8dfc3;border-radius:14px;padding:8px 16px;text-align:right}
+.cost b{font-size:20px;color:#1d7a4a}.cost span{display:block;font-size:12px;color:#555}
+.tabs{display:flex;gap:8px;padding:12px 20px 0;flex-wrap:wrap}
+.tabs button{padding:11px 18px;border-radius:12px;border:2px solid #f0b9d1;background:#fff;font-size:16px;font-weight:800;cursor:pointer}
+.tabs button.on{background:#c2437f;color:#fff}
+main{display:grid;grid-template-columns:340px 1fr 340px;gap:0;height:calc(100vh - 150px)}
+.col{overflow-y:auto;padding:16px}
+#listCol{background:#fff;border-right:2px solid #f3dbe6}
+#sideCol{background:#fff;border-left:2px solid #f3dbe6}
+.search{width:100%;padding:13px 16px;border:2px solid #e5c9d6;border-radius:14px;font-size:16px;margin-bottom:12px}
+.newbtn{width:100%;padding:14px;border:0;border-radius:14px;background:#c2437f;color:#fff;font-size:17px;font-weight:800;cursor:pointer;margin-bottom:14px}
+.convo{padding:13px;border-radius:14px;cursor:pointer;border:2px solid transparent;margin-bottom:6px}
+.convo:hover,.convo.active{background:#fdf0f5}.convo.active{border-color:#f0b9d1}
+.convo .top{display:flex;justify-content:space-between}.convo p{color:#666;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.unread{background:#c2437f;color:#fff;border-radius:99px;min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;padding:0 6px}
+.tag{font-size:11px;font-weight:800;padding:2px 8px;border-radius:99px;background:#e3f1fa;color:#14507a}
+.tag.stop{background:#ffe4e6;color:#9f1239}.tag.gift{background:#fdeef4;color:#93315f}
+#threadCol{display:flex;flex-direction:column}
+.custhead{padding:14px 20px;background:#fff;border-bottom:2px solid #f3dbe6;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.avatar{width:46px;height:46px;border-radius:50%;background:#8ec9e8;color:#14507a;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:18px}
+.custhead span{color:#777;font-size:14px;display:block}
+#msgs{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:6px}
+.msg{max-width:72%;padding:12px 16px;border-radius:20px;font-size:16px;line-height:1.4;white-space:pre-wrap;word-break:break-word}
+.msg.in{background:#fff;border:2px solid #eee;align-self:flex-start;border-bottom-left-radius:6px}
+.msg.out{background:#c2437f;color:#fff;align-self:flex-end;border-bottom-right-radius:6px}
+.msg.sim{background:#fffaf0;border:2px dashed #f0c94e;color:#6b5510;align-self:flex-end}
+.msg.blocked{background:#fdecec;border:2px solid #f3b8b8;color:#8a1f1f;align-self:flex-end}
+.who{font-size:12px;color:#999;align-self:flex-end}.who.l{align-self:flex-start}
+.replybar{padding:14px;background:#fff;border-top:2px solid #f3dbe6;display:flex;gap:10px}
+.replybar textarea{flex:1;padding:13px;border:2px solid #e5c9d6;border-radius:14px;font-size:16px;resize:none;height:56px}
+.send{padding:0 24px;border:0;border-radius:14px;background:#c2437f;color:#fff;font-size:17px;font-weight:800;cursor:pointer}
+.send:disabled{opacity:.5}
+h3{font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:#c2437f;margin:18px 0 10px}h3:first-child{margin-top:0}
+.tpl{display:block;width:100%;text-align:left;padding:12px 14px;margin-bottom:8px;background:#fdf0f5;border:2px solid #f0b9d1;border-radius:12px;font-size:15px;cursor:pointer}
+.qitem{background:#fffaf0;border:2px solid #f9e08a;border-radius:14px;padding:12px;margin-bottom:10px;font-size:14px;line-height:1.45}
+.qitem button{margin-top:8px;padding:10px 16px;border:0;border-radius:10px;background:#2e9e62;color:#fff;font-weight:800;cursor:pointer}
+.qitem button:disabled{opacity:.5}
+.note{font-size:13px;color:#777;line-height:1.5}
+.msgbar{display:none;margin:12px 20px 0;padding:12px;border-radius:12px;font-weight:700}
+.msgbar.err{display:block;background:#fdecec;color:#8a1f1f}.msgbar.ok{display:block;background:#eefaf2;color:#14532d}
+.modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);align-items:center;justify-content:center;z-index:9}
+.modal.open{display:flex}.card{background:#fff;border-radius:20px;padding:24px;width:min(460px,92vw);max-height:92vh;overflow:auto}
+.card h2{margin-bottom:14px}.card input,.card textarea,.card select{width:100%;padding:13px;border:2px solid #e5c9d6;border-radius:12px;font-size:16px;margin-bottom:12px}
+.card .row{display:flex;gap:10px}.card button{flex:1;padding:14px;border-radius:12px;border:0;font-size:16px;font-weight:800;cursor:pointer}
+.cancel{background:#eee}.go{background:#c2437f;color:#fff}
+.check{display:flex;gap:10px;align-items:center;font-weight:700;margin-bottom:12px}.check input{width:22px;height:22px;margin:0}
+@media(max-width:1000px){main{grid-template-columns:1fr;height:auto}#threadCol{min-height:70vh}#sideCol{border-left:0}.cost{margin-left:0}}
+</style></head><body>
+<div class="stripes"></div>
+<header>
+ <div class="logo">BC</div>
+ <div><h1>Baby Central Texting</h1><div class="sub" id="fromLine">Test number first — store number swaps in later</div></div>
+ <span class="badge" id="modeBadge">TEST MODE — no real texts sent</span>
+ <div class="cost"><b id="costBig">$0.00</b><span id="costSub">est. carrier cost this session<br>Ikeono now: $79.00/month</span></div>
+</header>
+<div class="tabs" id="tabs">
+ <button data-tab="inbox" class="on">Inbox</button>
+ <button data-tab="gift">Gift queue <span id="giftCount"></span></button>
+ <button data-tab="special">Special orders <span id="specialCount"></span></button>
+ <button data-tab="optout">Opted out (STOP)</button>
+</div>
+<div class="msgbar" id="msgbar"></div>
+<main>
+ <section class="col" id="listCol">
+  <input class="search" id="search" placeholder="Search name or phone…">
+  <button class="newbtn" id="newBtn">+ New Text</button>
+  <div id="list"></div>
+ </section>
+ <section id="threadCol">
+  <div class="custhead"><div class="avatar" id="av">?</div>
+   <div><b id="cname">Pick a conversation</b><span id="cphone"></span></div>
+   <span id="ctags"></span></div>
+  <div id="msgs"></div>
+  <div class="replybar">
+   <textarea id="reply" placeholder="Type a text…"></textarea>
+   <button class="send" id="sendBtn">Send</button>
+  </div>
+  <div class="note" style="padding:0 14px 12px" id="segNote"></div>
+ </section>
+ <aside class="col" id="sideCol">
+  <h3>Quick replies</h3><div id="tpls"></div>
+  <h3>How it works</h3>
+  <p class="note">Same staff login as the staff page. Gift texts wait here for a staff tap — nothing auto-sends. Special orders: mark Ready, tap Send. STOP = never text again until START. In test mode every send is simulated and logged, nobody gets a real text.</p>
+ </aside>
+</main>
+
+<div class="modal" id="loginModal"><div class="card">
+ <h2>Staff login</h2><p class="note" style="margin-bottom:12px">Same username + password as the Baby Central staff page.</p>
+ <input id="liUser" placeholder="Username" autocomplete="username">
+ <input id="liPass" type="password" placeholder="Password" autocomplete="current-password">
+ <div class="row"><button class="go" id="liGo">Log in</button></div>
+</div></div>
+
+<div class="modal" id="newModal"><div class="card">
+ <h2>New Text</h2>
+ <input id="ntName" placeholder="Customer name">
+ <input id="ntPhone" placeholder="Cell number (10 digits)" inputmode="tel">
+ <textarea id="ntBody" placeholder="Message"></textarea>
+ <div class="row"><button class="cancel" data-close="newModal">Cancel</button>
+ <button class="go" id="ntGo">Send</button></div>
+</div></div>
+
+<div class="modal" id="specialModal"><div class="card">
+ <h2>Add special order</h2>
+ <input id="spName" placeholder="Customer name">
+ <input id="spPhone" placeholder="Cell number (10 digits)" inputmode="tel">
+ <input id="spItem" placeholder="Item (e.g. UPPAbaby Vista V3, Bryce)">
+ <input id="spPo" placeholder="PO # (optional)">
+ <label class="check"><input type="checkbox" id="spDont"> Don't inform customer</label>
+ <div class="row"><button class="cancel" data-close="specialModal">Cancel</button>
+ <button class="go" id="spGo">Save</button></div>
+</div></div>
+
+<script>
+const $=(id)=>document.getElementById(id);
+const DEMO=new URLSearchParams(location.search).has("demo");
+const SESSION_KEY="bc_gift_staff_session_v1"; // SAME staff login as staff.html
+const CFG=window.GIFT_CONFIG||{apiBase:""};
+let staffToken="",tab="inbox",current=null,contacts=[],queue=[],special=[],optouts=[],sessionCents=0;
+const esc=(s)=>String(s??"").replace(/[&<>\"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const digits=(s)=>String(s??"").replace(/\D/g,"");
+const fmt=(p)=>{const d=digits(p).slice(-10);return d.length===10?d.slice(0,3)+"-"+d.slice(3,6)+"-"+d.slice(6):p;};
+function show(kind,text){const m=$("msgbar");m.className="msgbar "+kind;m.textContent=text||"";}
+function segments(s){if(!s)return 0;const gsm=/^[\x20-\x7E\n\r]*$/.test(s);
+  return gsm?(s.length<=160?1:Math.ceil(s.length/153)):(s.length<=70?1:Math.ceil(s.length/67));}
+const TPLS=[
+ ["Store hours","Hi! Baby Central hours: Sun 11:30-5, Mon-Thu 10-6, Fri 10-2, Sat closed. 2436 McDonald Ave, Brooklyn."],
+ ["Order ready","Hi! This is Baby Central. Your order is ready for pickup at 2436 McDonald Ave, Brooklyn. Questions? Call 718-372-2229."],
+ ["Registry help","Hi! This is Baby Central. Book a free registry consult: calendly.com/babycentral — or call 718-372-2229."],
+ ["Thank you","Thank you for shopping at Baby Central! Reply here if you need anything."]];
+$("tpls").innerHTML=TPLS.map((t,i)=>`<button class="tpl" data-tpl="${i}"><b>${esc(t[0])}</b>${esc(t[1])}</button>`).join("");
+document.querySelectorAll("[data-tpl]").forEach(b=>b.onclick=()=>{$("reply").value=TPLS[+b.dataset.tpl][1];segNote();$("reply").focus();});
+function segNote(){const s=$("reply").value,n=segments(s);
+  $("segNote").textContent=s?`${s.length} characters · ${n} segment${n>1?"s":""} · est. ${(n*0.85).toFixed(2)}¢ on Telnyx`:"";}
+$("reply").addEventListener("input",segNote);
+
+/* ---------- demo data (mock only, 555 numbers, nothing saved) ---------- */
+let demo=null;
+function demoData(){ if(demo)return demo; const now=Date.now();
+ demo={contacts:[
+  {phone:"9175550101",name:"Demo Customer A",unread_count:2,opt_out:false,tags:["registry"],last:"Is the Vista in stock in Bryce?",assigned_to:"Staff"},
+  {phone:"7185550102",name:"Demo Customer B",unread_count:0,opt_out:false,tags:["gift"],last:"Thank you so much!"},
+  {phone:"3475550103",name:"Demo Customer C",unread_count:1,opt_out:false,tags:["special"],last:"Any update on my glider?"},
+  {phone:"9175550104",name:"Demo Customer D",unread_count:0,opt_out:true,tags:[],last:"STOP"}],
+ threads:{
+  "9175550101":[{direction:"in",body:"Hi, is the UPPAbaby Vista V3 in stock in Bryce?",status:"received",created_at:now-36e5},
+   {direction:"in",body:"Also do you deliver to Flatbush?",status:"received",created_at:now-35e5}],
+  "7185550102":[{direction:"out",body:"Hey Demo, please confirm you received this message. This is Baby Central. You received a $52 gift certificate to your account from Aunt Rosa.",status:"simulated",source:"gift",staff_name:"Mike",created_at:now-864e5},
+   {direction:"in",body:"Thank you so much!",status:"received",created_at:now-86e5}],
+  "3475550103":[{direction:"in",body:"Any update on my glider?",status:"received",created_at:now-72e5}],
+  "9175550104":[{direction:"in",body:"STOP",status:"received",created_at:now-1728e5}]},
+ queue:[{id:"q1",kind:"gift",phone:"9175550105",customer_name:"Demo Customer E",
+   body:"Hey Demo, please confirm you received this message. This is Baby Central. You received a $75 gift certificate to your account from Mom."}],
+ special:[{id:"s1",customer_name:"Demo Customer C",phone:"3475550103",item_name:"Best Chairs Calli Glider, Oat",po_number:"10397",status:"ready",dont_inform:false},
+  {id:"s2",customer_name:"Demo Customer F",phone:"7185550106",item_name:"Valco Trend Infinity Wheel Packs",po_number:"10047",status:"waiting",dont_inform:false},
+  {id:"s3",customer_name:"Private Customer",phone:"9175550107",item_name:"Crib",status:"ready",dont_inform:true}]};
+ return demo;}
+
+async function api(action,body){
+ if(DEMO)return demoApi(action,body||{});
+ const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({action,staffToken,...(body||{})})});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok||d.ok===false)throw new Error(d.error||d.blocked||("Something went wrong (HTTP "+r.status+")."));
+ return d;}
+function demoApi(action,b){const d=demoData();
+ const head={testMode:true,provider:"test",fromNumber:"+17185550100",configReason:"demo"};
+ switch(action){
+  case "staff-text-inbox":return Promise.resolve({ok:true,...head,contacts:d.contacts});
+  case "staff-text-thread":return Promise.resolve({ok:true,...head,
+    contact:d.contacts.find(c=>c.phone===b.phone)||{phone:b.phone,name:b.name||""},
+    messages:d.threads[b.phone]||[]});
+  case "staff-text-send":{const c=d.contacts.find(x=>x.phone===b.phone);
+    if(c&&c.opt_out)return Promise.resolve({ok:false,blocked:"customer texted STOP (opted out)"});
+    (d.threads[b.phone]=d.threads[b.phone]||[]).push({direction:"out",body:b.body,status:"simulated",staff_name:"Mike",created_at:Date.now()});
+    return Promise.resolve({ok:true,...head,simulated:true,status:"simulated"});}
+  case "staff-text-gift-queue":return Promise.resolve({ok:true,...head,queue:d.queue});
+  case "staff-text-queue-send":return Promise.resolve({ok:true,...head,simulated:true,status:"simulated"});
+  case "staff-text-special-list":return Promise.resolve({ok:true,...head,special:d.special,
+    ready:d.special.filter(r=>r.status==="ready"&&!r.dont_inform)});
+  case "staff-text-special-save":d.special.push({id:"s"+Date.now(),customer_name:b.customerName,
+    phone:b.phone,item_name:b.itemName,po_number:b.poNumber,status:"waiting",dont_inform:b.dontInform});
+    return Promise.resolve({ok:true});
+  case "staff-text-special-send":return Promise.resolve({ok:true,...head,simulated:true,status:"simulated"});
+  case "staff-text-optouts":return Promise.resolve({ok:true,...head,optouts:d.contacts.filter(c=>c.opt_out)});
+  case "staff-text-read":return Promise.resolve({ok:true});
+  default:return Promise.resolve({ok:true,...head});}}
+
+function setMode(d){ if(!d)return;
+ const live=d.testMode===false;
+ $("modeBadge").textContent=live?("LIVE — sending from "+fmt(d.fromNumber||""))
+   :"TEST MODE — no real texts sent";
+ $("modeBadge").className="badge"+(live?" live":"");
+ if(d.fromNumber)$("fromLine").textContent=(live?"Sending from ":"Test number ")+fmt(d.fromNumber)+" · store number swaps in later, same inbox";}
+function bumpCost(body){sessionCents+=segments(body)*0.85;
+ $("costBig").textContent="$"+(sessionCents/100).toFixed(2);}
+
+async function load(){
+ try{
+  const [inb,gq,sp,oo]=await Promise.all([api("staff-text-inbox"),api("staff-text-gift-queue"),
+    api("staff-text-special-list"),api("staff-text-optouts")]);
+  setMode(inb);contacts=inb.contacts||[];queue=gq.queue||[];
+  special=sp.special||[];optouts=oo.optouts||[];
+  $("giftCount").textContent=queue.length?"("+queue.length+")":"";
+  const ready=special.filter(r=>r.status==="ready"&&!r.contacted_at&&!r.dont_inform&&!r.opt_out);
+  $("specialCount").textContent=ready.length?"("+ready.length+" ready)":"";
+  renderList();
+ }catch(e){show("err",e.message);}}
+function renderList(){
+ const q=$("search").value.toLowerCase();
+ let html="";
+ if(tab==="inbox"){
+  html=contacts.filter(c=>!q||(c.name||"").toLowerCase().includes(q)||c.phone.includes(digits(q)))
+   .map(c=>`<div class="convo ${current===c.phone?"active":""}" data-phone="${c.phone}">
+    <div class="top"><b>${esc(c.name||fmt(c.phone))}</b>${c.unread_count?`<span class="unread">${c.unread_count}</span>`:""}</div>
+    <p>${esc(c.last||fmt(c.phone))}</p>
+    ${(c.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join(" ")}
+    ${c.opt_out?'<span class="tag stop">STOP — opted out</span>':""}</div>`).join("")
+   ||'<p class="note">No conversations yet.</p>';
+ }else if(tab==="gift"){
+  html=queue.map(x=>`<div class="qitem"><b>${esc(x.customer_name||"")}</b> · ${fmt(x.phone)}<br>${esc(x.body)}<br>
+   <button data-queue="${x.id}">Send gift text</button></div>`).join("")
+   ||'<p class="note">No gift texts waiting. Paid + deposited gifts land here automatically.</p>';
+ }else if(tab==="special"){
+  html=`<button class="newbtn" id="addSpecial">+ Add special order</button>`+special.map(r=>{
+   const ready=r.status==="ready"&&!r.contacted_at&&!r.dont_inform&&!r.opt_out;
+   return `<div class="qitem"><b>${esc(r.customer_name)}</b> · ${fmt(r.phone||"")}<br>${esc(r.item_name)}${r.po_number?" · PO "+esc(r.po_number):""}<br>
+   Status: <b>${esc(r.status)}</b>${r.dont_inform?' · <span class="tag stop">Don\'t inform</span>':""}${r.opt_out?' · <span class="tag stop">STOP</span>':""}<br>
+   ${ready?`<button data-special="${r.id}">Text: ready for pickup</button>`:""}
+   ${r.status==="waiting"?`<button data-ready="${r.id}">Mark ready</button>`:""}</div>`;}).join("");
+ }else{
+  html=optouts.map(c=>`<div class="convo" data-phone="${c.phone}"><b>${esc(c.name||fmt(c.phone))}</b>
+   <p>${fmt(c.phone)} — texted STOP. No texts until they reply START.</p></div>`).join("")
+   ||'<p class="note">Nobody has opted out.</p>';
+ }
+ $("list").innerHTML=html;
+ document.querySelectorAll("[data-phone]").forEach(el=>el.onclick=()=>openThread(el.dataset.phone));
+ document.querySelectorAll("[data-queue]").forEach(el=>el.onclick=()=>sendQueue(el));
+ document.querySelectorAll("[data-special]").forEach(el=>el.onclick=()=>sendSpecial(el));
+ document.querySelectorAll("[data-ready]").forEach(el=>el.onclick=()=>markReady(el));
+ const add=$("addSpecial");if(add)add.onclick=()=>$("specialModal").classList.add("open");}
+async function openThread(phone){
+ current=phone;renderList();
+ try{const d=await api("staff-text-thread",{phone});setMode(d);
+  const c=d.contact||{phone};
+  $("av").textContent=(c.name||"?").trim()[0]||"?";
+  $("cname").textContent=c.name||fmt(phone);
+  $("cphone").textContent=fmt(phone)+(c.assigned_to?" · assigned to "+c.assigned_to:"");
+  $("ctags").innerHTML=(c.opt_out?'<span class="tag stop">STOP — opted out</span>':"")+
+    (c.dont_inform?' <span class="tag stop">Don\'t inform</span>':"");
+  $("sendBtn").disabled=!!c.opt_out;
+  $("msgs").innerHTML=(d.messages||[]).map(m=>{
+   const cls=m.direction==="in"?"in":m.status==="simulated"?"sim":m.status==="blocked"?"blocked":"out";
+   const who=m.direction==="in"?"Customer":(m.staff_name||"Baby Central")+
+     (m.status==="simulated"?" · TEST, not really sent":m.status==="blocked"?" · BLOCKED":"");
+   return `<div class="msg ${cls}">${esc(m.body)}</div><div class="who ${m.direction==="in"?"l":""}">${esc(who)}</div>`;}).join("");
+  $("msgs").scrollTop=$("msgs").scrollHeight;
+  api("staff-text-read",{phone}).catch(()=>{});
+ }catch(e){show("err",e.message);}}
+$("sendBtn").onclick=async()=>{
+ if(!current)return show("err","Pick a conversation first.");
+ const body=$("reply").value.trim();if(!body)return;
+ $("sendBtn").disabled=true;
+ try{const d=await api("staff-text-send",{phone:current,body});setMode(d);
+  if(d.blocked)show("err","Blocked: "+d.blocked);
+  else{show("ok",d.simulated?"Test send logged — nobody got a real text.":"Text sent.");bumpCost(body);$("reply").value="";segNote();}
+  await openThread(current);await load();
+ }catch(e){show("err",e.message);}finally{$("sendBtn").disabled=false;}};
+async function sendQueue(el){el.disabled=true;
+ try{const d=await api("staff-text-queue-send",{queueId:el.dataset.queue});setMode(d);
+  show(d.blocked?"err":"ok",d.blocked?("Blocked: "+d.blocked):
+   d.simulated?"Test send logged. Real gift text still waiting for go-live.":"Gift text sent.");
+  await load();}catch(e){show("err",e.message);el.disabled=false;}}
+async function sendSpecial(el){el.disabled=true;
+ try{const d=await api("staff-text-special-send",{id:el.dataset.special});setMode(d);
+  show(d.blocked?"err":"ok",d.blocked?("Blocked: "+d.blocked):
+   d.simulated?"Test send logged — customer not really texted.":"Ready text sent.");
+  await load();}catch(e){show("err",e.message);el.disabled=false;}}
+async function markReady(el){const r=special.find(x=>x.id===el.dataset.ready);if(!r)return;
+ try{await api("staff-text-special-save",{id:r.id,customerName:r.customer_name,phone:r.phone,
+  itemName:r.item_name,poNumber:r.po_number,status:"ready",dontInform:r.dont_inform});
+  await load();}catch(e){show("err",e.message);}}
+$("tabs").addEventListener("click",(e)=>{const b=e.target.closest("[data-tab]");if(!b)return;
+ tab=b.dataset.tab;document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));renderList();});
+$("search").addEventListener("input",renderList);
+$("newBtn").onclick=()=>$("newModal").classList.add("open");
+document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>$(b.dataset.close).classList.remove("open"));
+$("ntGo").onclick=async()=>{const phone=digits($("ntPhone").value).slice(-10);
+ if(phone.length!==10)return show("err","Enter a 10-digit cell number.");
+ try{const d=await api("staff-text-send",{phone,name:$("ntName").value,body:$("ntBody").value});
+  $("newModal").classList.remove("open");await load();await openThread(phone);
+  show("ok",d.simulated?"Test send logged — nobody got a real text.":"Text sent.");
+ }catch(e){show("err",e.message);}};
+$("spGo").onclick=async()=>{
+ try{await api("staff-text-special-save",{customerName:$("spName").value,
+  phone:digits($("spPhone").value).slice(-10),itemName:$("spItem").value,
+  poNumber:$("spPo").value,dontInform:$("spDont").checked,status:"waiting"});
+  $("specialModal").classList.remove("open");await load();show("ok","Special order saved.");
+ }catch(e){show("err",e.message);}};
+$("liGo").onclick=async()=>{
+ try{const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({action:"staff-login",username:$("liUser").value.trim().toLowerCase(),password:$("liPass").value})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.staffToken)throw new Error(d.error||"Wrong username or password.");
+  staffToken=d.staffToken;
+  try{localStorage.setItem(SESSION_KEY,JSON.stringify({staffToken:d.staffToken,
+   expiresAt:d.expiresAt,employeeName:d.employeeName,role:d.role}));}catch(e){}
+  $("loginModal").classList.remove("open");load();
+ }catch(e){show("err",e.message);}};
+/* boot: demo, or reuse the staff-page session (same login) */
+if(DEMO){$("modeBadge").textContent="DEMO — mock data, nothing saved";load().then(()=>openThread("9175550101"));}
+else{try{const s=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");
+  if(s&&s.staffToken&&new Date(s.expiresAt).getTime()>Date.now()){staffToken=s.staffToken;load();}
+  else $("loginModal").classList.add("open");}catch(e){$("loginModal").classList.add("open");}}
+</script></body></html>

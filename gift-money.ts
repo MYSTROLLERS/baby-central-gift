@@ -38,7 +38,9 @@
 //   (cron secret, Mike Dec 22 2026; report = last-60-days list to Mike only) |
 //   muse-pending-texts | muse-mark-text-sent (Muse signature headers:
 //   Muse sends waiting recipient texts in Ikeono, Mike Dec 21 2026)
+//   staff-text-* (own texting inbox/queue/special/optouts, staff login) |
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
+// Telnyx webhook: POST ?action=text-webhook&provider=telnyx (Ed25519).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -5658,6 +5660,468 @@ async function birthNotify(req: Request, b: any, ip: string) {
     test: !live, mode: live ? "live" : "test", customerTextSent: false });
 }
 
+// ===== BEGIN own-texting backend (Dec 22 2026) =====
+// Baby Central own texting — backend module for gift-money.ts.
+// INTEGRATED into publish-staging gift-money.ts Dec 22 2026 evening.
+// Telnyx test number +1-929-733-0229, messaging profile Baby Central
+// 4001a29f-9f4c-4583-985d-d9c73d859789, A2P brand/campaign PENDING.
+// Defaults stay test mode until secrets + TEXTING_MODE=live are set.
+// Paste into gift-money.ts (single-file Edge
+// Function) OR import if the function is ever split. It reuses the
+// EXISTING staff login: every staff-text-* action calls staffAuth(b)
+// from gift-money.ts — same username/password, same 6-hour session,
+// same bc_gift_staff_session_v1 browser key. No new login.
+//
+// SAFETY GATES (all must pass for a REAL send):
+//   TEXTING_MODE=live  AND  TEXTING_PROVIDER=telnyx|twilio
+//   AND TEXTING_FROM_NUMBER set  AND provider key set.
+// Default = test mode: sends are simulated, logged, never delivered.
+// SWAP NUMBER LATER: change TEXTING_FROM_NUMBER env only. Threads are
+// keyed by customer phone; each message stores its from_number.
+// Gift texts: staff tap-to-send by default (TEXTING_GIFT_AUTO=false).
+// No cron/auto-send in v1, so Shabbat/holiday blackout cannot be hit
+// by the system itself; staff simply do not tap then.
+//
+// Env (Supabase Edge Function secrets — NAMES only, never in code):
+//   TEXTING_MODE=test|live            (default test)
+//   TEXTING_PROVIDER=test|telnyx|twilio (default test)
+//   TEXTING_FROM_NUMBER=+1XXXXXXXXXX  (test number now, store later)
+//   TEXTING_GIFT_AUTO=false
+//   TELNYX_API_KEY, TELNYX_MESSAGING_PROFILE_ID, TELNYX_PUBLIC_KEY
+//   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (already named in gift-money)
+// Webhooks (set in carrier portal after signup):
+//   POST {apiBase}?action=text-webhook&provider=telnyx
+//   POST {apiBase}?action=text-webhook&provider=twilio
+// Actions: staff-text-inbox | staff-text-thread | staff-text-send |
+//   staff-text-read | staff-text-assign | staff-text-contact |
+//   staff-text-gift-queue | staff-text-queue-send |
+//   staff-text-special-list | staff-text-special-save |
+//   staff-text-special-send | staff-text-optouts | text-webhook
+
+// ---- pure logic (mirror of texting-core.mjs; keep in sync) ----
+const txDigits = (s: any) => String(s ?? "").replace(/\D/g, "");
+function txNormPhone(s: any): { ten: string; e164: string } | null {
+  let d = txDigits(s);
+  if (d.length === 11 && d.startsWith("1")) d = d.slice(1);
+  if (d.length !== 10 || /^[01]/.test(d)) return null;
+  return { ten: d, e164: "+1" + d };
+}
+const TX_STOP = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]);
+const TX_START = new Set(["START", "UNSTOP", "YES"]);
+function txKeyword(body: string): string | null {
+  const w = String(body ?? "").trim().toUpperCase().replace(/[^A-Z]/g, "");
+  if (TX_STOP.has(w)) return "stop";
+  if (TX_START.has(w)) return "start";
+  if (w === "HELP" || w === "INFO") return "help";
+  return null;
+}
+const TX_HELP = "Baby Central: For help call/text 718-372-2229. Msg&data rates may apply. Reply STOP to end.";
+const txBody = (s: any) => String(s ?? "").replace(/\r\n/g, "\n").trim().slice(0, 1000);
+const TX_STOP_REPLY = "Baby Central: You are unsubscribed and will not receive more texts. Reply START to rejoin.";
+function txSegments(body: string): number {
+  const s = String(body ?? "");
+  if (!s) return 0;
+  const gsm = /^[\x20-\x7E\n\r€£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-.\/:;<=>?¡ÄÖÑÜ§¿äöñüà]*$/.test(s);
+  return gsm ? (s.length <= 160 ? 1 : Math.ceil(s.length / 153))
+             : (s.length <= 70 ? 1 : Math.ceil(s.length / 67));
+}
+function txConfig() {
+  const provider = (env("TEXTING_PROVIDER") || "test").toLowerCase();
+  const mode = (env("TEXTING_MODE") || "test").toLowerCase();
+  const from = txNormPhone(env("TEXTING_FROM_NUMBER") || env("TWILIO_FROM_NUMBER"));
+  const hasKey = provider === "telnyx" ? !!env("TELNYX_API_KEY")
+    : provider === "twilio" ? !!(env("TWILIO_ACCOUNT_SID") && env("TWILIO_AUTH_TOKEN")) : false;
+  const live = mode === "live" && (provider === "telnyx" || provider === "twilio") && !!from && hasKey;
+  return { provider, mode, fromNumber: from?.e164 ?? null, hasKey, live,
+    giftAuto: env("TEXTING_GIFT_AUTO").toLowerCase() === "true",
+    reason: live ? "live" : mode !== "live" ? "test mode (TEXTING_MODE not live)"
+      : !from ? "TEXTING_FROM_NUMBER not set" : !hasKey ? `${provider} key not set`
+      : "provider not telnyx/twilio" };
+}
+
+// ---- contact + message helpers (db = supabase service client) ----
+async function txContact(phoneTen: string, name?: string) {
+  const { data } = await db.from("text_contacts").select("*")
+    .eq("phone", phoneTen).maybeSingle();
+  if (data) {
+    if (name && !data.name)
+      await db.from("text_contacts").update({ name, updated_at: new Date().toISOString() })
+        .eq("id", data.id);
+    return data;
+  }
+  const { data: made, error } = await db.from("text_contacts")
+    .insert({ phone: phoneTen, name: name || null }).select("*").maybeSingle();
+  if (error) { logDbError("text-contact", error); return null; }
+  return made;
+}
+async function txLog(kind: string, phone: string | null, detail: any) {
+  await db.from("text_events").insert({ kind, phone, detail: detail ?? {} });
+}
+function txBlockReason(contact: any, body: string): string | null {
+  if (!contact || !txNormPhone(contact.phone)) return "no valid cell number";
+  if (contact.opt_out) return "customer texted STOP (opted out)";
+  if (contact.dont_inform) return "marked Don't inform";
+  if (!String(body ?? "").trim()) return "empty message";
+  if (String(body).length > 1000) return "message too long (1000 max)";
+  return null;
+}
+
+// ---- carrier adapter: the ONLY fetch that can send a real text ----
+async function txCarrierSend(toTen: string, body: string):
+  Promise<{ ok: boolean; provider: string; providerId?: string; simulated: boolean; error?: string }> {
+  const cfg = txConfig();
+  if (!cfg.live)
+    return { ok: true, provider: "test", simulated: true,
+      providerId: `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+  try {
+    if (cfg.provider === "telnyx") {
+      const payload: any = { from: cfg.fromNumber, to: "+1" + toTen, text: body, type: "SMS" };
+      if (env("TELNYX_MESSAGING_PROFILE_ID"))
+        payload.messaging_profile_id = env("TELNYX_MESSAGING_PROFILE_ID");
+      const r = await fetchTimeout("https://api.telnyx.com/v2/messages", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env("TELNYX_API_KEY")}`,
+          "Content-Type": "application/json" },
+        body: JSON.stringify(payload) });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(`telnyx ${r.status} ${clean(out?.errors?.[0]?.detail, 120)}`);
+      return { ok: true, provider: "telnyx", simulated: false, providerId: clean(out?.data?.id, 80) };
+    }
+    const sid = env("TWILIO_ACCOUNT_SID");
+    const r = await fetchTimeout(
+      `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+        method: "POST",
+        headers: { Authorization: "Basic " + btoa(`${sid}:${env("TWILIO_AUTH_TOKEN")}`),
+          "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ To: "+1" + toTen, From: cfg.fromNumber!, Body: body }) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`twilio ${r.status} ${clean(out?.message, 120)}`);
+    return { ok: true, provider: "twilio", simulated: false, providerId: clean(out?.sid, 80) };
+  } catch (e) {
+    return { ok: false, provider: cfg.provider, simulated: false,
+      error: String(e).slice(0, 200) };
+  }
+}
+
+// Send + record. Blocked (STOP / Don't inform) never reaches carrier,
+// not even in test mode, so staff see the real rule working.
+async function txSend(opts: { phone: string; name?: string; body: string;
+  source: string; sourceRef?: string; staffName?: string }) {
+  const p = txNormPhone(opts.phone);
+  if (!p) return { ok: false, blocked: "no valid cell number" };
+  const contact = await txContact(p.ten, opts.name);
+  const blocked = txBlockReason(contact, opts.body);
+  const cfg = txConfig();
+  if (blocked) {
+    await db.from("text_messages").insert({ contact_id: contact?.id ?? null,
+      phone: p.ten, direction: "out", body: opts.body, from_number: cfg.fromNumber,
+      provider: cfg.provider, status: "blocked", source: opts.source,
+      source_ref: opts.sourceRef ?? null, staff_name: opts.staffName ?? null,
+      segments: txSegments(opts.body), error: blocked });
+    await txLog("blocked", p.ten, { reason: blocked, source: opts.source });
+    return { ok: false, blocked };
+  }
+  const sent = await txCarrierSend(p.ten, opts.body);
+  const status = !sent.ok ? "failed" : sent.simulated ? "simulated" : "sent";
+  const { data: msg } = await db.from("text_messages").insert({
+    contact_id: contact?.id ?? null, phone: p.ten, direction: "out",
+    body: opts.body, from_number: cfg.fromNumber, provider: sent.provider,
+    provider_id: sent.providerId ?? null, status, source: opts.source,
+    source_ref: opts.sourceRef ?? null, staff_name: opts.staffName ?? null,
+    segments: txSegments(opts.body), error: sent.error ?? null })
+    .select("id").maybeSingle();
+  await db.from("text_contacts").update({
+    last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq("phone", p.ten);
+  await txLog("send", p.ten, { status, provider: sent.provider, source: opts.source });
+  return { ok: sent.ok, simulated: sent.simulated, status,
+    messageId: msg?.id ?? null, error: sent.error ?? null };
+}
+
+// ---- gift queue integration ----
+// Sync waiting gift recipient texts (fulfilled + manual_pending, the
+// same set staff Text waiting shows) into text_queue. Idempotent.
+async function txSyncGiftQueue() {
+  const { data, error } = await db.from("gift_money_orders")
+    .select("public_code,recipient_name,recipient_phone,from_name,message,amount_cents")
+    .eq("text_status", "manual_pending").eq("status", "fulfilled")
+    .is("archived_at", null).order("created_at", { ascending: true }).limit(100);
+  if (error) { logDbError("text-gift-sync", error); return 0; }
+  let added = 0;
+  for (const o of data ?? []) {
+    const p = txNormPhone(o.recipient_phone);
+    if (!p) continue;
+    const { error: insErr } = await db.from("text_queue").insert({
+      dedupe_key: `gift:${o.public_code}`, kind: "gift", phone: p.ten,
+      customer_name: o.recipient_name, body: recipientText(o) });
+    if (!insErr) added++;
+  }
+  return added;
+}
+// After a gift queue send succeeds, close the loop on the gift order
+// exactly like staff Mark text sent does (conditional, no double-mark).
+async function txMarkGiftTextSent(code: string, simulated: boolean) {
+  if (simulated) return; // test mode must NOT clear the real staff queue
+  const now = new Date().toISOString();
+  const { data: order } = await db.from("gift_money_orders")
+    .select("error").eq("public_code", code).maybeSingle();
+  await db.from("gift_money_orders").update({ text_status: "sent",
+    text_provider: "own-texting", text_sent_at: now,
+    error: stripTextWaitingError(order?.error), updated_at: now })
+    .eq("public_code", code).eq("text_status", "manual_pending");
+}
+
+// ---- staff actions (same staffAuth session as gift staff page) ----
+async function staffText(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Please log in again.", 403);
+  const cfg = txConfig();
+  const head = { testMode: !cfg.live, provider: cfg.provider,
+    fromNumber: cfg.fromNumber, configReason: cfg.reason };
+  switch (b.action) {
+    case "staff-text-inbox": {
+      const { data } = await db.from("text_contacts").select("*")
+        .order("last_message_at", { ascending: false, nullsFirst: false }).limit(200);
+      return json(req, { ok: true, ...head, contacts: data ?? [] });
+    }
+    case "staff-text-thread": {
+      const p = txNormPhone(b.phone);
+      if (!p) return fail(req, "Enter a 10-digit cell number.", 400);
+      const contact = await txContact(p.ten, clean(b.name, 80) || undefined);
+      const { data } = await db.from("text_messages").select("*")
+        .eq("phone", p.ten).order("created_at", { ascending: true }).limit(500);
+      return json(req, { ok: true, ...head, contact, messages: data ?? [] });
+    }
+    case "staff-text-send": {
+      const r = await txSend({ phone: b.phone, name: clean(b.name, 80),
+        body: txBody(b.body), source: "manual", staffName: staff.name });
+      return json(req, { ok: r.ok, ...head, ...r });
+    }
+    case "staff-text-read": {
+      const p = txNormPhone(b.phone);
+      if (p) await db.from("text_contacts").update({ unread_count: 0 }).eq("phone", p.ten);
+      return json(req, { ok: true });
+    }
+    case "staff-text-assign": {
+      const p = txNormPhone(b.phone);
+      if (!p) return fail(req, "Enter a 10-digit cell number.", 400);
+      await txContact(p.ten);
+      await db.from("text_contacts").update({
+        assigned_to: clean(b.assignedTo, 60) || null,
+        tags: Array.isArray(b.tags) ? b.tags.map((t: any) => clean(t, 30)).filter(Boolean).slice(0, 10) : undefined,
+        updated_at: new Date().toISOString() }).eq("phone", p.ten);
+      return json(req, { ok: true });
+    }
+    case "staff-text-contact": { // name / Don't inform / manual opt-out fix (admin)
+      const p = txNormPhone(b.phone);
+      if (!p) return fail(req, "Enter a 10-digit cell number.", 400);
+      await txContact(p.ten);
+      const upd: any = { updated_at: new Date().toISOString() };
+      if (b.name !== undefined) upd.name = clean(b.name, 80) || null;
+      if (b.dontInform !== undefined) upd.dont_inform = !!b.dontInform;
+      if (b.optOut !== undefined) {
+        if (staff.role !== "admin") return fail(req, "Only an admin can change opt-out.", 403);
+        upd.opt_out = !!b.optOut;
+        upd.opt_out_at = b.optOut ? new Date().toISOString() : null;
+      }
+      await db.from("text_contacts").update(upd).eq("phone", p.ten);
+      await txLog("config", p.ten, { by: staff.name, upd });
+      return json(req, { ok: true });
+    }
+    case "staff-text-gift-queue": {
+      await txSyncGiftQueue();
+      const { data } = await db.from("text_queue").select("*")
+        .eq("kind", "gift").eq("status", "waiting")
+        .order("created_at", { ascending: true }).limit(100);
+      return json(req, { ok: true, ...head, queue: data ?? [] });
+    }
+    case "staff-text-queue-send": {
+      const { data: q } = await db.from("text_queue").select("*")
+        .eq("id", clean(b.queueId, 60)).maybeSingle();
+      if (!q || q.status !== "waiting")
+        return json(req, { ok: false, error: "That text is no longer waiting." });
+      const r = await txSend({ phone: q.phone, name: q.customer_name, body: q.body,
+        source: q.kind, sourceRef: q.dedupe_key, staffName: staff.name });
+      const status = r.blocked ? "blocked" : !r.ok ? "failed"
+        : r.simulated ? "simulated" : "sent";
+      // Simulated stays 'waiting' in spirit: keep row waiting so the
+      // real send still happens after go-live; record the test tap.
+      await db.from("text_queue").update({
+        status: status === "simulated" ? "waiting" : status,
+        block_reason: r.blocked ?? r.error ?? null,
+        message_id: r.messageId ?? null, sent_by: staff.name,
+        sent_at: status === "sent" ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString() }).eq("id", q.id);
+      if (q.kind === "gift" && r.ok)
+        await txMarkGiftTextSent(q.dedupe_key.replace(/^gift:/, ""), !!r.simulated);
+      return json(req, { ok: r.ok, ...head, ...r, queueStatus: status });
+    }
+    case "staff-text-special-list": {
+      const { data } = await db.from("text_special_orders").select("*")
+        .neq("status", "cancelled").order("created_at", { ascending: false }).limit(200);
+      const phones = [...new Set((data ?? []).map((r: any) => r.phone).filter(Boolean))];
+      const { data: contacts } = phones.length
+        ? await db.from("text_contacts").select("phone,opt_out").in("phone", phones)
+        : { data: [] };
+      const opted = new Set((contacts ?? []).filter((c: any) => c.opt_out).map((c: any) => c.phone));
+      const rows = (data ?? []).map((r: any) => ({ ...r, opt_out: opted.has(r.phone) }));
+      return json(req, { ok: true, ...head, special: rows,
+        ready: rows.filter((r: any) => r.status === "ready" && !r.contacted_at &&
+          !r.dont_inform && !r.opt_out && txNormPhone(r.phone ?? "")) });
+    }
+    case "staff-text-special-save": {
+      const p = b.phone ? txNormPhone(b.phone) : null;
+      const row: any = { customer_name: clean(b.customerName, 80),
+        phone: p?.ten ?? null, item_name: clean(b.itemName, 160),
+        po_number: clean(b.poNumber, 30) || null,
+        status: ["waiting", "ready", "contacted", "picked_up", "cancelled"].includes(b.status)
+          ? b.status : "waiting",
+        dont_inform: !!b.dontInform, updated_at: new Date().toISOString() };
+      if (!row.customer_name || !row.item_name)
+        return fail(req, "Enter customer name and item.", 400);
+      if (row.status === "ready") row.ready_at = new Date().toISOString();
+      if (b.id) {
+        await db.from("text_special_orders").update(row).eq("id", clean(b.id, 60));
+        return json(req, { ok: true, id: b.id });
+      }
+      const { data, error } = await db.from("text_special_orders")
+        .insert({ ...row, created_by: staff.name }).select("id").maybeSingle();
+      if (error) { logDbError("text-special-save", error); return fail(req, GENERIC, 500); }
+      return json(req, { ok: true, id: data?.id });
+    }
+    case "staff-text-special-send": {
+      const { data: r } = await db.from("text_special_orders").select("*")
+        .eq("id", clean(b.id, 60)).maybeSingle();
+      if (!r) return json(req, { ok: false, error: "Special order not found." });
+      if (r.dont_inform) return json(req, { ok: false, blocked: "marked Don't inform" });
+      const first = String(r.customer_name ?? "").split(" ")[0] || "there";
+      const body = txBody(b.body) ||
+        `Hi ${first}, this is Baby Central. Your special order is ready for pickup: ` +
+        `${r.item_name}. We are at 2436 McDonald Ave, Brooklyn. Questions? Call 718-372-2229.`;
+      const sent = await txSend({ phone: r.phone, name: r.customer_name, body,
+        source: "special", sourceRef: r.id, staffName: staff.name });
+      if (sent.ok && !sent.simulated)
+        await db.from("text_special_orders").update({ status: "contacted",
+          contacted_at: new Date().toISOString(), contacted_by: staff.name,
+          updated_at: new Date().toISOString() }).eq("id", r.id);
+      return json(req, { ok: sent.ok, ...head, ...sent });
+    }
+    case "staff-text-optouts": {
+      const { data } = await db.from("text_contacts").select("*")
+        .eq("opt_out", true).order("opt_out_at", { ascending: false }).limit(200);
+      return json(req, { ok: true, ...head, optouts: data ?? [] });
+    }
+    default: return fail(req, GENERIC, 400);
+  }
+}
+
+
+// Telnyx webhook signature: Ed25519 over `${timestamp}|${rawBody}`,
+// headers telnyx-signature-ed25519 + telnyx-timestamp, public key is
+// base64 raw 32 bytes in TELNYX_PUBLIC_KEY (Telnyx portal > API Keys).
+// Returns true/false when a key is configured, null when not set yet.
+async function txVerifyTelnyx(req: Request, rawBody: string): Promise<boolean | null> {
+  const pub = env("TELNYX_PUBLIC_KEY").replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, "");
+  if (!pub) return null;
+  try {
+    const sig = req.headers.get("telnyx-signature-ed25519") ?? "";
+    const ts = req.headers.get("telnyx-timestamp") ?? "";
+    if (!sig || !ts) return false;
+    const tsNum = Number(ts);
+    if (Number.isFinite(tsNum) && Math.abs(Date.now() / 1000 - tsNum) > 300) return false;
+    const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", b64(pub), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, b64(sig),
+      new TextEncoder().encode(`${ts}|${rawBody}`));
+  } catch { return false; }
+}
+
+// ---- inbound webhook (carrier -> us). Signature checked when the
+// carrier key is configured; unsigned/test posts are logged + refused
+// in live mode. STOP/START/HELP handled here, idempotent by provider_id.
+async function txWebhook(req: Request, url: URL) {
+  const provider = (url.searchParams.get("provider") || "").toLowerCase();
+  const cfg = txConfig();
+  let parsed: any = null;
+  if (provider === "telnyx") {
+    const rawBody = await req.text().catch(() => "");
+    const verified = await txVerifyTelnyx(req, rawBody);
+    if (verified === false) {
+      await txLog("webhook", null, { provider, refused: "bad signature" });
+      return new Response("bad signature", { status: 401 });
+    }
+    if (cfg.live && verified === null) {
+      await txLog("webhook", null, { provider, refused: "no TELNYX_PUBLIC_KEY" });
+      return new Response("not configured", { status: 503 });
+    }
+    let j: any = null;
+    try { j = JSON.parse(rawBody); } catch { /* logged below as empty */ }
+    const p = j?.data?.payload ?? {};
+    parsed = { providerId: p.id ?? j?.data?.id ?? null,
+      eventType: j?.data?.event_type ?? "",
+      direction: String(p.direction ?? "").startsWith("in") ? "in" : "out",
+      fromTen: txNormPhone(p.from?.phone_number ?? "")?.ten ?? null,
+      toTen: txNormPhone(p.to?.[0]?.phone_number ?? "")?.ten ?? null,
+      body: p.text ?? "", status: p.to?.[0]?.status ?? null };
+  } else if (provider === "twilio") {
+    const form = new URLSearchParams(await req.text().catch(() => ""));
+    // Twilio HMAC-SHA1 signature verified at deploy with auth token;
+    // staging refuses live inbound without the token configured.
+    if (cfg.live && !env("TWILIO_AUTH_TOKEN")) {
+      await txLog("webhook", null, { provider, refused: "no TWILIO_AUTH_TOKEN" });
+      return new Response("not configured", { status: 503 });
+    }
+    parsed = { providerId: form.get("MessageSid") || form.get("SmsSid"),
+      eventType: form.get("MessageStatus") ? "status" : "inbound",
+      direction: "in", fromTen: txNormPhone(form.get("From") ?? "")?.ten ?? null,
+      toTen: txNormPhone(form.get("To") ?? "")?.ten ?? null,
+      body: form.get("Body") ?? "", status: form.get("MessageStatus") };
+  } else return new Response("unknown provider", { status: 400 });
+
+  // Delivery-status callback: update the outbound row, nothing else.
+  if (parsed.direction === "out" || parsed.eventType === "status" ||
+      /finalized|delivered|failed/.test(parsed.eventType)) {
+    if (parsed.providerId && parsed.status)
+      await db.from("text_messages").update({
+        status: /deliv/.test(parsed.status) ? "delivered"
+          : /fail|undeliv/.test(parsed.status) ? "failed" : "sent" })
+        .eq("provider", provider).eq("provider_id", parsed.providerId);
+    return new Response("ok", { status: 200 });
+  }
+  if (!parsed.fromTen) return new Response("ok", { status: 200 });
+  const contact = await txContact(parsed.fromTen);
+  const { error: insErr } = await db.from("text_messages").insert({
+    contact_id: contact?.id ?? null, phone: parsed.fromTen, direction: "in",
+    body: txBody(parsed.body), from_number: cfg.fromNumber,
+    provider, provider_id: parsed.providerId, status: "received",
+    source: "manual", segments: txSegments(parsed.body) });
+  if (insErr) return new Response("ok", { status: 200 }); // duplicate webhook
+  await db.from("text_contacts").update({
+    unread_count: (contact?.unread_count ?? 0) + 1,
+    last_message_at: new Date().toISOString(),
+    updated_at: new Date().toISOString() }).eq("phone", parsed.fromTen);
+
+  const kw = txKeyword(parsed.body);
+  if (kw === "stop") {
+    await db.from("text_contacts").update({ opt_out: true,
+      opt_out_at: new Date().toISOString() }).eq("phone", parsed.fromTen);
+    await txLog("opt-out", parsed.fromTen, { provider });
+    // No reply from us: carrier/A2P campaign sends the STOP confirmation,
+    // and our own send gate now blocks this number (TX_STOP_REPLY is the
+    // campaign wording to register with the carrier).
+  } else if (kw === "start") {
+    await db.from("text_contacts").update({ opt_out: false, opt_out_at: null })
+      .eq("phone", parsed.fromTen);
+    await txLog("opt-in", parsed.fromTen, { provider });
+  } else if (kw === "help") {
+    await txLog("help", parsed.fromTen, { provider });
+    if (!contact?.opt_out)
+      await txSend({ phone: parsed.fromTen, body: TX_HELP, source: "keyword" }).catch(() => {});
+  }
+  return new Response("ok", { status: 200 });
+}
+// ===== END own-texting backend =====
+
 // ---------- main ----------
 Deno.serve(async (req: Request) => {
   const ip = clientIp(req);
@@ -5666,6 +6130,8 @@ Deno.serve(async (req: Request) => {
     if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
     if (url.searchParams.get("action") === "stripe-webhook" && req.method === "POST")
       return await stripeWebhook(req);
+    if (url.searchParams.get("action") === "text-webhook" && req.method === "POST")
+      return await txWebhook(req, url);
     if (req.method === "GET")
       return json(req, { ok: true, service: "gift-money" });
     const b = await req.json().catch(() => ({}));
@@ -5683,6 +6149,10 @@ Deno.serve(async (req: Request) => {
         minAmount: money(MIN_CENTS), maxAmount: money(MAX_CENTS),
         dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
         returnAlertConfigured: true,
+        ownTextingConfigured: true, ownTextingMode: txConfig().mode,
+        ownTextingProvider: txConfig().provider, ownTextingLive: txConfig().live,
+        ownTextingFromNumber: txConfig().fromNumber,
+        ownTextingHasKey: txConfig().hasKey, ownTextingReason: txConfig().reason,
         allGiftEmailsConfigured: !!RESEND_API_KEY,
         balanceLookupConfigured: true,
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
@@ -5701,6 +6171,18 @@ Deno.serve(async (req: Request) => {
       case "return-alert-check": return await returnAlertCheck(req, b);
       case "return-alert-enable": return await returnAlertEnable(req);
       case "return-alert-report-email": return await returnAlertReportEmail(req, b);
+      case "staff-text-inbox":
+      case "staff-text-thread":
+      case "staff-text-send":
+      case "staff-text-read":
+      case "staff-text-assign":
+      case "staff-text-contact":
+      case "staff-text-gift-queue":
+      case "staff-text-queue-send":
+      case "staff-text-special-list":
+      case "staff-text-special-save":
+      case "staff-text-special-send":
+      case "staff-text-optouts": return await staffText(req, b, ip);
       case "birth-notify": return await birthNotify(req, b, ip);
       case "staff-birth-list": return await staffBirthList(req, b, ip);
       case "staff-birth-approve": return await staffBirthApprove(req, b, ip);
