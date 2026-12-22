@@ -152,7 +152,7 @@ input,textarea,button,section{scroll-margin-bottom:260px}
     <p id="choiceFor" style="font-weight:700;margin:0 0 6px"></p>
     <div class="choiceopts">
       <button type="button" id="singleChoice">Send gift myself<small>From you — you can add more people on the next step and pay once</small></button>
-      <a href="group.html?v=20261222j" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
+      <a href="group.html?v=20261222z" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
     </div>
   </section>
 
@@ -269,6 +269,7 @@ function readPendingManual(){try{const r=sessionStorage.getItem(PENDING_MANUAL_K
 function clearPendingManual(){try{sessionStorage.removeItem(PENDING_MANUAL_KEY);}catch(e){}
   const el=$("resumeManual");if(el)el.style.display="none";}
 function showResumeManual(){const c=readPendingManual();if(!c)return;
+  unpaidOrder={code:c.code,multi:!!c.multi,method:c.paymentMethod,snapshot:null};
   const el=$("resumeManual");el.innerHTML="";el.style.display="block";
   const p=document.createElement("p");p.style.margin="0 0 10px";
   p.textContent="You started a "+(c.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment of "+
@@ -286,9 +287,14 @@ function showResumeManual(){const c=readPendingManual();if(!c)return;
     }catch(e){showErr(e.message);b.disabled=false;}};
   const x=document.createElement("button");x.type="button";x.className="linkbtn";
   x.textContent="I did not pay — remove this";
-  x.onclick=()=>clearPendingManual();
+  x.onclick=()=>{unpaidOrder=null;clearPendingManual();};
   el.append(p,b,x);}
-let cart = [], multiScreen = null, editingGift = null, stripeJs = null, stripeElements = null, cardIntent = null, cardSnapshot = null;
+let cart = [], multiScreen = null, editingGift = null, stripeJs = null, stripeElements = null, stripeElement = null, cardIntent = null, cardSnapshot = null;
+// Unpaid order already created for this gift (Mike Dec 22 2026 pay-
+// switch fix): switching Venmo/Zelle/card after tapping Continue
+// must supersede it via replaceCode, not dead-end on the consumed
+// single-use search token.
+let unpaidOrder = null; // {code, multi, method, snapshot}
 const money = (c) => "$" + (c % 100 ? (c/100).toFixed(2) : c/100);
 function clearFieldErrors(){ document.querySelectorAll(".field-error").forEach(el=>{
   el.classList.remove("field-error"); el.removeAttribute("aria-invalid"); }); }
@@ -434,7 +440,7 @@ function resetChoiceOptions(){
 function renderResults(list){
   picked=null; if (!cart.length) giftMode=null;
   resetChoiceOptions();
-  $("groupChoice").href="group.html?v=20261222j";
+  $("groupChoice").href="group.html?v=20261222z";
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("recipientCellWrap").classList.add("hidden");
@@ -470,13 +476,13 @@ function renderResults(list){
       if (window.__presetGiftMode) {
         // Birth friend thanks screen: choice already made there.
         const mode = window.__presetGiftMode; window.__presetGiftMode = "";
-        $("groupChoice").href="group.html?v=20261222j#sel="+encodeURIComponent(c.selectionToken);
+        $("groupChoice").href="group.html?v=20261222z#sel="+encodeURIComponent(c.selectionToken);
         if (mode === "group") { $("groupChoice").click(); return; }
         if (mode === "single") { $("singleChoice").click(); return; }
       }
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
-      $("groupChoice").href="group.html?v=20261222j#sel="+encodeURIComponent(c.selectionToken);
+      $("groupChoice").href="group.html?v=20261222z#sel="+encodeURIComponent(c.selectionToken);
       $("choiceStep").classList.remove("hidden");
       updatePay();
       $("choiceStep").scrollIntoView({behavior:"smooth"});
@@ -788,7 +794,8 @@ function currentCardSnapshot(){
 }
 function discardCardIntent(){
   cardIntent=null; cardSnapshot=null; stripeElements=null;
-  $("cardBox").classList.add("hidden"); $("paymentElement").innerHTML="";
+  if (stripeElement) { try{ stripeElement.destroy(); }catch(e){} stripeElement=null; }
+  $("paymentElement").innerHTML="";
   $("cardErr").style.display="none"; $("cardErr").textContent="";
 }
 function syncPayMethodUI(){
@@ -798,7 +805,13 @@ function syncPayMethodUI(){
     return;
   }
   if (cardIntent && cardSnapshot!==currentCardSnapshot()) discardCardIntent();
-  if (cardIntent) $("cardBox").classList.remove("hidden");
+  // Card picked: box always visible. Before the intent mounts it
+  // shows a placeholder so tapping Card never looks like "nothing
+  // coming up" (Mike Dec 22 2026).
+  $("cardBox").classList.remove("hidden");
+  if (!cardIntent) $("paymentElement").innerHTML=
+    "<p class=\"hint\" style=\"margin:0\">Tap the pink Pay button below — "+
+    "the card boxes open right here.</p>";
 }
 [...$("payOptions").children].forEach((b)=>{
   b.onclick=()=>{ payMethod=b.dataset.method;
@@ -831,6 +844,12 @@ function updatePay(){
 updatePay();
 $("payBtn").onclick=async()=>{
   showErr("");
+  // Same method, same gift, order already created: just show the
+  // same QR screen again — never create a duplicate / burn a token.
+  if (payMethod!=="card" && unpaidOrder && !!unpaidOrder.multi === (giftMode==="multi")
+      && unpaidOrder.method===payMethod
+      && unpaidOrder.snapshot===currentCardSnapshot() && manualOrder
+      && manualOrder.code===unpaidOrder.code) { showManualPay(manualOrder); return; }
   if (payMethod==="card" && cardIntent) {
     if (cardSnapshot!==currentCardSnapshot()) discardCardIntent();
     else return confirmCardPay();
@@ -868,6 +887,7 @@ $("payBtn").onclick=async()=>{
   try {
     if (giftMode==="multi") {
       const d=await api("create-multi-checkout",{
+        ...(unpaidOrder&&unpaidOrder.multi?{replaceCode:unpaidOrder.code}:{}),
         paymentMethod:payMethod,buyerName:payload.buyerName,
         buyerPhone:payload.buyerPhone,buyerEmail:payload.buyerEmail,
         gifts:cart.map(g=>({selectionToken:g.selectionToken,
@@ -876,11 +896,13 @@ $("payBtn").onclick=async()=>{
       if (payMethod!=="card") { showManualPay({...d,multi:true}); return; }
       await mountCardPay(d); return;
     }
+    const replace = (unpaidOrder&&!unpaidOrder.multi)
+      ? {replaceCode:unpaidOrder.code} : {};
     if (payMethod!=="card") {
-      const d=await api("create-manual",{...payload,paymentMethod:payMethod});
+      const d=await api("create-manual",{...payload,...replace,paymentMethod:payMethod});
       showManualPay(d); return;
     }
-    const d=await api("create-payment-intent",payload);
+    const d=await api("create-payment-intent",{...payload,...replace});
     await mountCardPay(d);
   } catch(e){ const f=/check the box/i.test(e.message)?"confirmLabel"
     :/your name/i.test(e.message)?"buyerName"
@@ -894,6 +916,8 @@ $("payBtn").onclick=async()=>{
 // ---- embedded card pay (Payment Element, no email) ----
 async function mountCardPay(d){
   cardIntent=d; cardSnapshot=currentCardSnapshot();
+  unpaidOrder={code:d.code,multi:giftMode==="multi",method:"card",
+    snapshot:cardSnapshot};
   $("cardBox").classList.remove("hidden");
   const btn=$("payBtn"); btn.disabled=false;
   if (!window.Stripe || !d.publishableKey || !d.clientSecret) {
@@ -907,8 +931,10 @@ async function mountCardPay(d){
     appearance:{theme:"stripe",variables:{
       fontFamily:'-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif',
       fontSizeBase:"16px"}}});
-  const el=stripeElements.create("payment",{wallets:{applePay:"auto",googlePay:"auto"}});
-  el.mount("#paymentElement");
+  if (stripeElement) { try{ stripeElement.destroy(); }catch(e){} }
+  $("paymentElement").innerHTML="";
+  stripeElement=stripeElements.create("payment",{wallets:{applePay:"auto",googlePay:"auto"}});
+  stripeElement.mount("#paymentElement");
   updatePay(); $("cardBox").scrollIntoView({behavior:"smooth"});
 }
 async function confirmCardPay(){
@@ -977,9 +1003,10 @@ function showMultiDone(d){
 // "Send another gift" on the thank-you screen (Mike, Dec 20 2026):
 // back to Step 1 fresh — clear friend, amount, buyer, message, payment.
 function sendAnotherGift(){
-  picked=null; giftMode=null; manualOrder=null; payMethod="card";
+  picked=null; giftMode=null; manualOrder=null; unpaidOrder=null; payMethod="card";
   cart=[]; multiScreen=null; editingGift=null; cardIntent=null; cardSnapshot=null; stripeElements=null;
-  $("cardBox").classList.add("hidden"); $("paymentElement").innerHTML="";
+  if (stripeElement) { try{ stripeElement.destroy(); }catch(e){} stripeElement=null; }
+  $("paymentElement").innerHTML="";
   $("addGiftBtn").classList.add("hidden");
   $("addMoreWrap").classList.add("hidden");
   renderCart();
@@ -993,7 +1020,7 @@ function sendAnotherGift(){
   $("cellSearch").classList.remove("hidden");
   $("nameSearch").classList.add("hidden");
   resetChoiceOptions();
-  $("groupChoice").href="group.html?v=20261222j";
+  $("groupChoice").href="group.html?v=20261222z";
   $("choiceFor").textContent="";
   $("confirmText").textContent="This is the right customer.";
   [...$("amounts").children].forEach(b=>
@@ -1032,6 +1059,9 @@ function appendAnotherGiftButton(el){
 }
 function showManualPay(d){
   manualOrder=d;savePendingManual(d,$("buyerPhone").value.trim());
+  unpaidOrder={code:d.code,multi:!!d.multi,method:d.paymentMethod,
+    snapshot:currentCardSnapshot()};
+  $("payBtn").disabled=false;
   $("manualTitle").textContent="Pay with "+(d.paymentMethod==="venmo"?"Venmo":"Zelle");
   $("manualAmount").textContent="Send "+d.paymentAmount;
   $("manualQr").src=d.paymentMethod==="venmo"?"venmo-qr.png":"zelle-qr.png";
@@ -1070,7 +1100,7 @@ $("iPaidBtn").onclick=async()=>{
   try{
     await api(manualOrder.multi?"multi-claim":"manual-claim",
       {code:manualOrder.code,buyerPhone:$("buyerPhone").value.trim()});
-    clearPendingManual();
+    clearPendingManual(); unpaidOrder=null; manualOrder=null;
     giftScreen("done","replace"); // Back skips the QR screen, goes to form
     $("manualPay").classList.add("hidden");
     const el=$("done"); el.style.display="block"; el.innerHTML="";
@@ -1178,7 +1208,7 @@ const giftCarry=readGiftCarry();
     $("confirmText").textContent="This is the right customer: "+picked.displayName+
       (picked.phoneLast4?(" (cell ending "+picked.phoneLast4+")"):"")+".";
     $("choiceFor").textContent="For "+picked.displayName+" — choose one:";
-    $("groupChoice").href="group.html?v=20261222j#sel="+encodeURIComponent(sel);
+    $("groupChoice").href="group.html?v=20261222z#sel="+encodeURIComponent(sel);
     $("choiceStep").classList.remove("hidden");
     giftMode="single";
     $("singleChoice").classList.add("picked");

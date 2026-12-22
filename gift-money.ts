@@ -809,13 +809,37 @@ async function createOrder(req: Request, b: any, ip: string, method: string) {
     return fail(req, `Please choose an amount from ${money(MIN_CENTS)} to ${money(MAX_CENTS)}. For more, call Baby Central at 718-372-2229.`);
   if (b.confirmRecipient !== true)
     return fail(req, "Please check the box that this is the right customer.");
-  const [rlIp, rlPhone] = await Promise.all([
-    rateLimited(`gift-checkout:${ip}`, 10), rateLimited(`gift-checkout:${buyerPhone}`, 5)]);
-  if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+  // Pay-method switch (Mike Dec 22 2026): buyer already created an
+  // UNPAID order (e.g. tapped Continue with Venmo), went Back and
+  // picked Zelle/card. The search token is already consumed, so
+  // supersede that unpaid order instead of dead-ending. Same buyer
+  // cell + still pending_payment only; a claimed/paid order can
+  // never be replaced (no double gift).
+  const replaceCode = clean(b.replaceCode, 20).toUpperCase();
+  let replaceOrder: any = null;
+  if (/^GM-[A-Z0-9]{4,6}$/.test(replaceCode)) {
+    const { data: old } = await db.from("gift_money_orders").select("*")
+      .eq("public_code", replaceCode).maybeSingle();
+    if (old && old.buyer_phone === buyerPhone && !old.checkout_id) {
+      if (old.status !== "pending_payment")
+        return fail(req, "That gift is already started. Please call Baby Central at 718-372-2229 and we will help.", 409);
+      replaceOrder = old;
+    }
+  }
+  if (!replaceOrder) {
+    const [rlIp, rlPhone] = await Promise.all([
+      rateLimited(`gift-checkout:${ip}`, 10), rateLimited(`gift-checkout:${buyerPhone}`, 5)]);
+    if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+  }
 
-  // Consume the single-use selection token.
+  // Consume the single-use selection token (not needed on replace:
+  // recipient comes from the unpaid order being superseded).
   const token = clean(b.selectionToken, 80);
-  const sel = await resolveSelectionToken(token);
+  const sel = replaceOrder
+    ? { customer_id: replaceOrder.recipient_customer_id,
+        recipient_name: replaceOrder.recipient_name,
+        recipient_phone: replaceOrder.recipient_phone }
+    : await resolveSelectionToken(token);
   if (!sel) return fail(req, SEARCH_EXPIRED_MSG, 410);
   // Recipient cell: Lightspeed cell wins; buyer may supply one only
   // when none is on file (money still goes to the account either way).
@@ -842,7 +866,21 @@ async function createOrder(req: Request, b: any, ip: string, method: string) {
     fee_cents: paymentAmountCents - amountCents,
   }).select("*").single();
   if (insErr || !order) { logDbError("order-insert", insErr); return fail(req, GENERIC, 500); }
-  await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
+  if (replaceOrder) {
+    // Supersede the old unpaid order so staff never see two live
+    // orders for one gift. Conditional: if it got claimed/paid in
+    // the meantime, leave it and flag the new one for staff.
+    const { data: killed } = await db.from("gift_money_orders")
+      .update({ status: "expired", updated_at: new Date().toISOString(),
+        error: `Superseded by ${code} (buyer switched payment method)` })
+      .eq("id", replaceOrder.id).eq("status", "pending_payment")
+      .select("id").maybeSingle();
+    await audit("gift-pay-switch", `gift:${code}`,
+      { from: replaceOrder.payment_method, to: method, replaced: replaceCode,
+        superseded: !!killed });
+  } else {
+    await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
+  }
   return { order, sel, code, amountCents, fromName, buyerName, buyerEmail, buyerPhone };
 }
 
@@ -1045,16 +1083,38 @@ async function createMultiCheckout(req: Request, b: any, ip: string) {
   const gifts = Array.isArray(b.gifts) ? b.gifts : [];
   if (gifts.length < 1 || gifts.length > MAX_MULTI_GIFTS)
     return fail(req, `Please add between 1 and ${MAX_MULTI_GIFTS} gifts.`);
-  const [rlIp, rlPhone] = await Promise.all([
-    rateLimited(`gift-checkout:${ip}`, 10), rateLimited(`gift-checkout:${buyerPhone}`, 5)]);
-  if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+  // Pay-method switch for a multi checkout (Mike Dec 22 2026): same
+  // rule as single — supersede the UNPAID checkout, recipients come
+  // from its orders, consumed tokens are not needed again.
+  const replaceCode = clean(b.replaceCode, 20).toUpperCase();
+  let replaceCheckout: any = null, replaceOrders: any[] = [];
+  if (/^GC-[A-Z0-9]{4,6}$/.test(replaceCode)) {
+    const { data: old } = await db.from("gift_checkouts").select("*")
+      .eq("public_code", replaceCode).maybeSingle();
+    if (old && old.buyer_phone === buyerPhone) {
+      if (old.status !== "pending_payment")
+        return fail(req, "That gift is already started. Please call Baby Central at 718-372-2229 and we will help.", 409);
+      const { data: olds } = await db.from("gift_money_orders").select("*")
+        .eq("checkout_id", old.id).order("created_at");
+      if ((olds ?? []).length === gifts.length) {
+        replaceCheckout = old; replaceOrders = olds ?? [];
+      }
+    }
+  }
+  if (!replaceCheckout) {
+    const [rlIp, rlPhone] = await Promise.all([
+      rateLimited(`gift-checkout:${ip}`, 10), rateLimited(`gift-checkout:${buyerPhone}`, 5)]);
+    if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+  }
 
   // Validate every gift + token BEFORE creating anything, so a bad
   // gift never leaves a half-built checkout. Tokens are single-use
   // and consumed only after all checks pass.
   const rows: any[] = [];
   const perRecipient = new Map<string, number>();
+  let giftIndex = 0;
   for (const g of gifts) {
+    const replaceRow = replaceCheckout ? replaceOrders[giftIndex++] : null;
     const amountCents = Math.round(Number(g?.amountCents) || 0);
     const fromName = clean(g?.fromName, 80) || buyerName;
     if (amountCents < MIN_CENTS || amountCents > MAX_CENTS)
@@ -1062,7 +1122,11 @@ async function createMultiCheckout(req: Request, b: any, ip: string) {
     if (g?.confirmRecipient !== true)
       return fail(req, "Please check the box that these are the right customers.");
     const token = clean(g?.selectionToken, 80);
-    const sel = await resolveSelectionToken(token);
+    const sel = replaceRow
+      ? { customer_id: replaceRow.recipient_customer_id,
+          recipient_name: replaceRow.recipient_name,
+          recipient_phone: replaceRow.recipient_phone }
+      : await resolveSelectionToken(token);
     if (!sel) return fail(req, SEARCH_EXPIRED_MSG, 410);
     let recipientPhone = digits(sel.recipient_phone);
     let phoneSource = "lightspeed";
@@ -1104,9 +1168,22 @@ async function createMultiCheckout(req: Request, b: any, ip: string) {
       checkout_id: checkout.id, checkout_code: code,
     }).select("*").single();
     if (insErr || !order) { logDbError("multi-order-insert", insErr); return fail(req, GENERIC, 500); }
-    await db.from("gift_search_tokens")
-      .update({ used_at: new Date().toISOString() }).eq("token", r.token);
+    if (!replaceCheckout)
+      await db.from("gift_search_tokens")
+        .update({ used_at: new Date().toISOString() }).eq("token", r.token);
     orders.push(order);
+  }
+  if (replaceCheckout) {
+    await db.from("gift_checkouts")
+      .update({ status: "expired", updated_at: new Date().toISOString() })
+      .eq("id", replaceCheckout.id).eq("status", "pending_payment");
+    await db.from("gift_money_orders")
+      .update({ status: "expired", updated_at: new Date().toISOString(),
+        error: `Superseded by ${code} (buyer switched payment method)` })
+      .eq("checkout_id", replaceCheckout.id).eq("status", "pending_payment");
+    await audit("gift-pay-switch", `gift:${code}`,
+      { from: replaceCheckout.payment_method, to: payMethod,
+        replaced: replaceCode, multi: true });
   }
   await audit("gift-multi-created", `gift:${code}`,
     { method: payMethod, gifts: orders.length, totalCents });
