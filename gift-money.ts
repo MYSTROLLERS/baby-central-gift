@@ -28,6 +28,8 @@
 //   staff-group-confirm | staff-group-not-seen |
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
+//   staff-birth-list | staff-birth-approve | staff-birth-reject |
+//   staff-birth-redeem (birth welcome coupon, Mike Dec 22 2026)
 //   staff-registries | staff-registry-detail |
 //   staff-registry-archive | staff-registry-unarchive |
 //   daily-summary (cron secret header, 6:30 PM NY collected total) |
@@ -4021,6 +4023,228 @@ async function museMarkTextSent(req: Request, b: any) {
 }
 
 
+
+// ---------- birth welcome coupon (Mike Dec 22 2026) ----------
+// Parent fills birth announcement -> staff approve first -> coupon
+// credit $10 (twins $20), ONE time, purchase >= $100, expires 90 days
+// after approval. Coupon credit, NOT account balance: balance cannot
+// enforce the $100 minimum. Name + cell must match the Lightspeed
+// account or the coupon is held (needs_staff) -- someone else entering
+// the form must not collect the parents' coupon. Another baby later
+// (different birth date) may get another coupon; the same baby twice
+// is blocked (unique index + approve check). TEST mode rows are
+// isolated (mode in every query/index): test approve/redeem touch no
+// Lightspeed money and send no text.
+const BIRTH_COUPON_MIN_CENTS = 10000; // purchase >= $100, twins too
+const BIRTH_COUPON_EXPIRY_DAYS = 90;
+const birthCouponCents = (kind: string) => kind === "twins" ? 2000 : 1000;
+// Parent name typed on the form vs Lightspeed account name: at least
+// one name token (len>=3) from the form must appear in the account
+// name (couples write both names; account may hold only one).
+function birthNameMatches(parentName: string, accountName: string): boolean {
+  const acct = normalizeName(accountName).split(" ").filter(Boolean);
+  return normalizeName(parentName).split(" ")
+    .filter((t) => t.length >= 3).some((t) => acct.includes(t));
+}
+// Redeem gate, pure so tests can run it: returns "" if redeemable,
+// else the staff-facing reason. Sale total is what staff type from
+// the register BEFORE adding the -$10/-$20 coupon item.
+function birthRedeemBlock(row: any, saleCents: number, nowMs: number): string {
+  if (!row || !row.coupon_code) return "No coupon on this announcement.";
+  if (row.coupon_status === "redeemed") return "Coupon already used.";
+  if (row.coupon_status === "expired" ||
+      (row.coupon_expires_at && new Date(row.coupon_expires_at).getTime() < nowMs))
+    return "Coupon expired (90 days after approval).";
+  if (row.status !== "approved" || row.coupon_status !== "active")
+    return "Coupon is not active.";
+  if (!(saleCents >= (row.coupon_min_cents ?? BIRTH_COUPON_MIN_CENTS)))
+    return `Purchase must be $100 or more to use this coupon (sale entered: ${money(Math.max(0, saleCents || 0))}).`;
+  return "";
+}
+// Read-only Lightspeed match by exact cell (same proven last-4 query
+// + exact verify as gift search). Never writes to Lightspeed.
+async function birthMatchAccount(parentName: string, cell: string) {
+  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
+  const exact = (rows: any[]) => rows.filter((c) =>
+    customerPhones(c).some((ph: any) => phoneDigits(ph.number) === cell));
+  const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
+    .map((f) => `${base}${f}=${likePattern(`%${cell.slice(-4)}%`)}`);
+  const fetched = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 8);
+  const matches = exact(fetched.customers);
+  if (!matches.length)
+    return { matchStatus: (fetched.failures || fetched.truncated) ? "unchecked" : "no_account",
+      customerId: null as string | null, matchedName: "" };
+  const named = matches.filter((c) => birthNameMatches(parentName, fullName(c)));
+  if (!named.length)
+    return { matchStatus: "name_mismatch", customerId: null, matchedName: fullName(matches[0]) };
+  return { matchStatus: named.length > 1 ? "multiple" : "matched",
+    customerId: String(named[0].customerID), matchedName: fullName(named[0]) };
+}
+const birthStaffView = (r: any) => ({
+  code: r.public_code, mode: r.mode, status: r.status,
+  parentName: r.parent_name, cellLast4: String(r.cell ?? "").slice(-4),
+  babyName: r.baby_name, kind: r.kind, birthDate: r.birth_date,
+  parentConfirm: !!r.parent_confirm, tvPermission: !!r.tv_permission,
+  whatsappPermission: !!r.whatsapp_permission, welcomeText: !!r.welcome_text,
+  photoAttached: !!r.photo_attached, matchStatus: r.match_status,
+  matchedName: r.matched_name, duplicateWarning: r.duplicate_warning,
+  couponCode: r.coupon_code, coupon: r.coupon_cents ? money(r.coupon_cents) : null,
+  couponCents: r.coupon_cents, couponMin: money(r.coupon_min_cents ?? BIRTH_COUPON_MIN_CENTS),
+  couponStatus: r.coupon_status, couponExpiresAt: r.coupon_expires_at,
+  redeemedAt: r.redeemed_at, redeemedBy: r.redeemed_by,
+  redeemedSale: r.redeemed_sale_cents ? money(r.redeemed_sale_cents) : null,
+  decidedBy: r.decided_by, decidedAt: r.decided_at,
+  rejectReason: r.reject_reason, error: r.error, createdAt: r.created_at,
+});
+async function staffBirthList(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const mode = b.mode === "live" ? "live" : "test";
+  const { data, error } = await db.from("birth_announcements").select("*")
+    .eq("mode", mode).order("created_at", { ascending: false }).limit(100);
+  if (error) { logDbError("staff-birth-list", error);
+    return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
+  const rows = data ?? [];
+  const rank = (r: any) => r.status === "pending" || r.status === "needs_staff" ? 0 : 1;
+  rows.sort((a: any, c: any) => rank(a) - rank(c) ||
+    String(c.created_at).localeCompare(String(a.created_at)));
+  return json(req, { ok: true, mode,
+    waiting: rows.filter((r: any) => rank(r) === 0).length,
+    announcements: rows.map(birthStaffView) });
+}
+async function staffBirthApprove(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  const { data: row, error: findErr } = await db.from("birth_announcements")
+    .select("*").eq("public_code", code).maybeSingle();
+  if (findErr) { logDbError("staff-birth-approve-find", findErr);
+    return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
+  if (!row) return fail(req, "Announcement not found.", 404);
+  if (row.status === "approved")
+    return json(req, { ok: true, already: true, announcement: birthStaffView(row),
+      message: `Already approved. Coupon ${row.coupon_code}.` });
+  if (row.status === "rejected") return fail(req, "This announcement was rejected.", 409);
+  if (!row.parent_confirm)
+    return fail(req, "Held: form did not confirm 'I am the parent'. Call the parents before approving.", 409);
+  // Same baby already approved (same mode+cell+birth date+kind)?
+  const { data: dup } = await db.from("birth_announcements").select("public_code,coupon_code")
+    .eq("mode", row.mode).eq("cell", row.cell).eq("birth_date", row.birth_date)
+    .eq("kind", row.kind).eq("status", "approved").neq("public_code", code).maybeSingle();
+  if (dup) return fail(req,
+    `Duplicate: this baby already got coupon ${dup.coupon_code} (${dup.public_code}). No second coupon.`, 409);
+  // Live: name + cell must match a Lightspeed account, else HOLD.
+  // Test: no Lightspeed write ever; match is shown as TEST only.
+  let match = { matchStatus: row.match_status, customerId: row.matched_customer_id,
+    matchedName: row.matched_name };
+  if (row.mode === "live") {
+    match = await birthMatchAccount(row.parent_name, row.cell);
+    if (!["matched", "multiple"].includes(match.matchStatus)) {
+      await db.from("birth_announcements").update({ status: "needs_staff",
+        match_status: match.matchStatus, matched_name: match.matchedName,
+        error: match.matchStatus === "no_account"
+          ? "Held: no Lightspeed account with this cell. Add the parents, then approve."
+          : match.matchStatus === "name_mismatch"
+          ? "Held: cell belongs to a different name in Lightspeed. Call the parents to confirm."
+          : "Held: could not check Lightspeed. Try approve again in a minute.",
+        updated_at: new Date().toISOString() }).eq("public_code", code);
+      return fail(req, match.matchStatus === "no_account"
+        ? "Held: no account with this cell. Add the parents to Lightspeed, then approve."
+        : match.matchStatus === "name_mismatch"
+        ? "Held: this cell is under a different name. Call the parents before approving."
+        : "Held: Lightspeed check failed. Try again in a minute.", 409);
+    }
+  }
+  const now = new Date();
+  const couponCents = birthCouponCents(row.kind);
+  // Conditional claim pending/needs_staff -> approved: double-tap or
+  // two staff mint exactly one coupon.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const coupon = "BW-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+    const { data: updated, error } = await db.from("birth_announcements").update({
+      status: "approved", match_status: row.mode === "live" ? match.matchStatus : "test",
+      matched_customer_id: match.customerId, matched_name: match.matchedName,
+      coupon_code: coupon, coupon_cents: couponCents,
+      coupon_min_cents: BIRTH_COUPON_MIN_CENTS, coupon_status: "active",
+      coupon_expires_at: new Date(now.getTime() + BIRTH_COUPON_EXPIRY_DAYS * 86400_000).toISOString(),
+      decided_by: staff.name, decided_at: now.toISOString(), error: null,
+      updated_at: now.toISOString(),
+    }).eq("public_code", code).in("status", ["pending", "needs_staff"])
+      .select("*").maybeSingle();
+    if (!error && updated) {
+      await audit("birth-welcome-approved", `birth:${code}`,
+        { by: staff.name, mode: row.mode, coupon, couponCents });
+      return json(req, { ok: true, announcement: birthStaffView(updated),
+        message: `${row.mode === "test" ? "TEST coupon" : "Coupon"} ${coupon}: ${money(couponCents)} off a purchase of $100 or more, expires in 90 days. ` +
+          (row.mode === "test" ? "Test only - nothing deposited, no text sent."
+            : "Text the parents their coupon code (staff send manually).") });
+    }
+    if (error && !/duplicate|unique/i.test(error.message ?? "")) {
+      logDbError("staff-birth-approve", error); return fail(req, GENERIC, 500);
+    }
+    if (!error && !updated) break; // lost the claim race
+  }
+  const { data: again } = await db.from("birth_announcements").select("*")
+    .eq("public_code", code).maybeSingle();
+  if (again?.status === "approved")
+    return json(req, { ok: true, already: true, announcement: birthStaffView(again),
+      message: `Already approved. Coupon ${again.coupon_code}.` });
+  return fail(req, "Could not approve. Refresh the queue and try again.", 409);
+}
+async function staffBirthReject(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const code = clean(b.code, 20).toUpperCase();
+  const reason = clean(b.reason, 120) || "Rejected by staff";
+  const now = new Date().toISOString();
+  const { data: updated, error } = await db.from("birth_announcements").update({
+    status: "rejected", reject_reason: reason, decided_by: staff.name,
+    decided_at: now, updated_at: now,
+  }).eq("public_code", code).in("status", ["pending", "needs_staff"])
+    .select("*").maybeSingle();
+  if (error) { logDbError("staff-birth-reject", error); return fail(req, GENERIC, 500); }
+  if (!updated) return fail(req, "Not waiting for approval (already decided?).", 409);
+  await audit("birth-welcome-rejected", `birth:${code}`, { by: staff.name, reason });
+  return json(req, { ok: true, announcement: birthStaffView(updated),
+    message: "Rejected. No coupon, nothing sent to the parents." });
+}
+async function staffBirthRedeem(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const coupon = clean(b.couponCode, 20).toUpperCase();
+  const saleCents = Math.round(Number(b.saleTotalCents) ||
+    (Number(b.saleTotal) ? Number(b.saleTotal) * 100 : 0));
+  if (!coupon) return fail(req, "Enter the coupon code (BW-...).");
+  const { data: row, error: findErr } = await db.from("birth_announcements")
+    .select("*").eq("coupon_code", coupon).maybeSingle();
+  if (findErr) { logDbError("staff-birth-redeem-find", findErr);
+    return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
+  if (!row) return fail(req, "Coupon not found. Check the code.", 404);
+  const block = birthRedeemBlock(row, saleCents, Date.now());
+  if (block) {
+    if (/expired/i.test(block) && row.coupon_status === "active")
+      await db.from("birth_announcements").update({ coupon_status: "expired",
+        updated_at: new Date().toISOString() }).eq("coupon_code", coupon);
+    return fail(req, block, 409);
+  }
+  const now = new Date().toISOString();
+  const { data: updated, error } = await db.from("birth_announcements").update({
+    coupon_status: "redeemed", redeemed_at: now, redeemed_by: staff.name,
+    redeemed_sale_cents: saleCents, updated_at: now,
+  }).eq("coupon_code", coupon).eq("coupon_status", "active")
+    .select("*").maybeSingle();
+  if (error) { logDbError("staff-birth-redeem", error); return fail(req, GENERIC, 500); }
+  if (!updated) return fail(req, "Coupon already used.", 409);
+  await audit("birth-welcome-redeemed", `birth:${row.public_code}`,
+    { by: staff.name, mode: row.mode, coupon, saleCents });
+  return json(req, { ok: true, announcement: birthStaffView(updated),
+    message: `${row.mode === "test" ? "TEST coupon" : "Coupon"} ${coupon} used: take ${money(row.coupon_cents)} off this ${money(saleCents)} sale ` +
+      `(add the Lightspeed coupon item -$${(row.coupon_cents / 100).toFixed(0)}). One-time coupon is now closed.` });
+}
+
 // ---------- birth announcement (Mike Dec 21 2026) ----------
 // Live page gift.mystrollers.com/birth.html sends mode:"live";
 // birth-test.html sends mode:"test" (default when mode is missing, so
@@ -4039,6 +4263,8 @@ async function birthNotify(req: Request, b: any, ip: string) {
   const birthDate = clean(b?.birthDate, 10);
   const tvOk = b?.tvPermission === true;
   const textOk = b?.welcomeText === true;
+  const parentOk = b?.parentConfirm === true;
+  const waOk = b?.whatsappPermission === true;
   const live = b?.mode === "live";
   if (!parent) return fail(req, "Please enter parents' names.");
   if (cell.length !== 10) return fail(req, "Please enter a 10-digit cell number.");
@@ -4046,6 +4272,11 @@ async function birthNotify(req: Request, b: any, ip: string) {
     return fail(req, "Please choose Boy, Girl, or Twins.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || isNaN(Date.parse(birthDate)))
     return fail(req, "Please enter birth date.");
+  // Welcome coupon is for the parents only (Mike Dec 22). The test
+  // page always sends this; live enforces it once the live page is
+  // updated with the checkbox (old live page sends nothing).
+  if (!live && !parentOk)
+    return fail(req, "Please check 'I am the parent' - the welcome coupon is for the parents.");
   let photo: { filename: string; content: string } | null = null;
   const rawPhoto = String(b?.photoBase64 ?? "");
   if (rawPhoto) {
@@ -4056,7 +4287,35 @@ async function birthNotify(req: Request, b: any, ip: string) {
   const code = "BN-" + Math.random().toString(36).slice(2, 8).toUpperCase();
   const detail = { code, test: !live, mode: live ? "live" : "test", parentName: parent, cell, babyName: baby,
     kind, birthDate, tvPermission: tvOk, welcomeText: textOk,
+    parentConfirm: parentOk, whatsappPermission: waOk,
     photoAttached: !!photo, submittedAt: new Date().toISOString() };
+  // Welcome-coupon queue row (Dec 22). If the migration has not run
+  // yet, the announcement still lands in audit + staff email exactly
+  // as before; only the staff queue waits for the table.
+  let queued = false, duplicateWarning = "";
+  {
+    const { data: prior } = await db.from("birth_announcements")
+      .select("public_code,birth_date,kind,status,coupon_code")
+      .eq("mode", live ? "live" : "test").eq("cell", cell)
+      .order("created_at", { ascending: false }).limit(10);
+    const sameBaby = (prior ?? []).find((r: any) =>
+      r.birth_date === birthDate && r.kind === kind && r.status === "approved");
+    const earlier = (prior ?? []).find((r: any) => r.status === "approved");
+    if (sameBaby) duplicateWarning =
+      `Same baby already approved (${sameBaby.coupon_code}) - no second coupon.`;
+    else if (earlier) duplicateWarning =
+      `Same cell got a welcome coupon before (${earlier.birth_date}) - another baby is allowed, staff check.`;
+    const { error: qErr } = await db.from("birth_announcements").insert({
+      public_code: code, mode: live ? "live" : "test", parent_name: parent,
+      cell, baby_name: baby, kind, birth_date: birthDate,
+      parent_confirm: parentOk, tv_permission: tvOk,
+      whatsapp_permission: waOk, welcome_text: textOk,
+      photo_attached: !!photo, status: "pending",
+      match_status: live ? "unchecked" : "test",
+      duplicate_warning: duplicateWarning,
+    });
+    if (qErr) logDbError("birth-welcome-queue", qErr); else queued = true;
+  }
   const { error } = await db.from("kiosk_audit")
     .insert({ event: live ? "birth-notify" : "birth-notify-test", rate_key: `birth-notify:${ip}`, detail });
   if (error) { logDbError("birth-notify-store", error); return fail(req, GENERIC, 500); }
@@ -4066,6 +4325,10 @@ async function birthNotify(req: Request, b: any, ip: string) {
       [live ? "Submission" : "TEST submission", code], ["Parents", parent], ["Cell", cell],
       ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", kind], ["Birth date", birthDate],
       ["Babies TV board", tvOk ? "YES" : "No"],
+      ["I am the parent", parentOk ? "YES" : "Not checked"],
+      ["WhatsApp Channel post", waOk ? "YES - may post announcement (no phone number)" : "No"],
+      ["Welcome coupon", `${money(birthCouponCents(kind))} coupon after staff approval, purchase $100+, 90 days` +
+        (duplicateWarning ? ` | WARNING: ${duplicateWarning}` : "")],
       ["Welcome text opt-in", textOk ? (live ? "YES - staff: text congratulations + welcome gift (no automatic text sent)" : "YES (do not text yet - test)") : "No"],
       ["Photo", photo ? "Attached" : "None"],
     ];
@@ -4079,6 +4342,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
       ...(photo ? { attachments: [photo] } : {}) });
   }
   return json(req, { ok: true, code, stored: true, staffEmailed: emailed,
+    queued, welcomeCoupon: money(birthCouponCents(kind)),
     test: !live, mode: live ? "live" : "test", customerTextSent: false });
 }
 
@@ -4111,12 +4375,17 @@ Deno.serve(async (req: Request) => {
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
         multiGiftConfigured: true,
         birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
+        birthWelcomeConfigured: true, birthWelcomeTestConfigured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
       case "birth-notify": return await birthNotify(req, b, ip);
+      case "staff-birth-list": return await staffBirthList(req, b, ip);
+      case "staff-birth-approve": return await staffBirthApprove(req, b, ip);
+      case "staff-birth-reject": return await staffBirthReject(req, b, ip);
+      case "staff-birth-redeem": return await staffBirthRedeem(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);
       case "sample-emails": return await sampleEmails(req, b);

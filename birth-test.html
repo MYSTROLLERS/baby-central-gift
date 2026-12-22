@@ -29,6 +29,10 @@
   .check input{width:28px;height:28px;flex:0 0 28px;margin-top:2px;accent-color:#e85d92}
   .check span{font-size:17px;line-height:1.4;font-weight:600}
   .send{display:block;width:100%;margin-top:24px;font-size:22px;font-weight:900;padding:19px;border:0;border-radius:16px;background:#e85d92;color:#fff;cursor:pointer;box-shadow:0 8px 20px rgba(232,93,146,.35)}
+  .gift{border:2px dashed #e85d92;background:#fff7fa;border-radius:16px;padding:16px;margin:4px 0 6px;text-align:center}
+  .gift b{font-size:20px;color:#26324a}.gift p{font-size:15px;color:#5b6b87;line-height:1.45;margin-top:6px}
+  .wa{display:block;text-align:center;background:#25d366;color:#063b2a;font-size:19px;font-weight:900;padding:17px;border-radius:16px;text-decoration:none;margin-top:20px}
+  .couponbox{background:#eefaf2;border:2px solid #a8dfc5;border-radius:16px;padding:16px;margin-top:18px;font-size:17px;line-height:1.5;color:#14532d}
   .small{text-align:center;color:#5b6b87;font-size:14px;margin-top:14px;line-height:1.45}
   #thanks{display:none;text-align:center;padding:14px 4px 4px}
   #thanks .big{font-size:56px;margin:6px 0}
@@ -48,6 +52,9 @@
       <h1>We Had Our Baby! 🎉</h1>
       <p class="sub">Tell Baby Central your happy news.<br>We would love to celebrate with you!</p>
       <div class="dots">🩷💙💛💚</div>
+      <div class="gift"><b>🎁 Tell us your baby arrived, get a $10 welcome coupon!</b>
+      <p>Twins get $20. Coupon is for the parents, one time, on a purchase of $100 or more.
+      Staff check first, then send your coupon code. Good for 90 days.</p></div>
       <label for="parent">Parents' names</label>
       <input id="parent" type="text" placeholder="Both parents' names" autocomplete="name">
       <label for="cell">Cell number</label>
@@ -64,15 +71,20 @@
       <input id="date" type="date">
       <label>Baby photo</label>
       <div class="photo"><b>📷 Add a baby photo (optional)</b><br><input id="photo" type="file" accept="image/*" style="margin-top:10px;font-size:16px;max-width:100%"><div id="photoName" style="margin-top:8px"></div></div>
+      <label class="check"><input id="parentConfirm" type="checkbox"><span><b>I am the parent.</b> The welcome coupon goes to the parents only, matched by name + cell number.</span></label>
       <label class="check"><input id="tv" type="checkbox" checked><span>Put our baby on the Babies TV board in the store</span></label>
-      <label class="check"><input id="welcome" type="checkbox" checked><span>Text me congratulations + a welcome gift</span></label>
+      <label class="check" style="background:#f0fdf4;border-color:#a8dfc5"><input id="whatsapp" type="checkbox"><span>Yes — post our baby announcement on the Baby Central WhatsApp Channel<br><small style="color:#5b6b87">Only if checked. Names + photo only. Your phone number is never shown.</small></span></label>
+      <label class="check"><input id="welcome" type="checkbox" checked><span>Text me congratulations + my welcome coupon code</span></label>
       <div id="err" style="display:none;background:#ffe3e3;border:2px solid #e85d5d;color:#7a1f1f;border-radius:14px;padding:14px 16px;margin-top:18px;font-size:17px;font-weight:700"></div><button class="send" id="sendBtn" onclick="sendIt()">Send Our Happy News 💌</button>
-      <p class="small">TEST: this sends a test announcement to Baby Central staff only. No text is sent to you.</p>
+      <p class="small">Coupon is added after staff approval — usually same day the store is open.<br>TEST: this sends a test announcement to Baby Central staff only. No text is sent to you, no real coupon.</p>
     </div>
     <div id="thanks">
       <div class="big">🎉👶🎉</div>
       <h2>Congratulations!</h2>
       <p>We got your happy news.<br>Our staff has been notified.<br>We are so happy for your family! 🩷💙</p>
+      <div class="couponbox"><b>Your welcome coupon:</b> staff will check and send your coupon code by text.
+      Use it one time on a purchase of $100 or more, within 90 days.</div>
+      <a class="wa" href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow Baby Central Babies on WhatsApp</a>
       <button class="again" onclick="back()">← Back to the form</button>
       <p class="small">TEST submission received by Baby Central staff.</p>
     </div>
@@ -94,10 +106,11 @@ async function sendIt(){
   if(cell.length!==10)return showErr('Please enter a 10-digit cell number.');
   if(!kind)return showErr('Please choose Boy, Girl, or Twins.');
   if(!date)return showErr('Please enter birth date.');
+  if(!document.getElementById('parentConfirm').checked)return showErr('Please check "I am the parent" - the welcome coupon is for the parents.');
   var btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Sending...';
   try{
     var photo=await photoBase64();
-    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'test',parentName:parent,cell:cell,babyName:baby,kind:kind,birthDate:date,tvPermission:document.getElementById('tv').checked,welcomeText:document.getElementById('welcome').checked,photoBase64:photo})});
+    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'test',parentName:parent,cell:cell,babyName:baby,kind:kind,birthDate:date,tvPermission:document.getElementById('tv').checked,welcomeText:document.getElementById('welcome').checked,parentConfirm:document.getElementById('parentConfirm').checked,whatsappPermission:document.getElementById('whatsapp').checked,photoBase64:photo})});
     var out=await r.json().catch(function(){return{}});
     if(!r.ok||!out.ok)throw new Error(out.error||'Something went wrong. Please call Baby Central at 718-372-2229.');
     document.getElementById('form').style.display='none';document.getElementById('thanks').style.display='block';window.scrollTo(0,0);
