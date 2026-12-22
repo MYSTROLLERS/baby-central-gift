@@ -4076,7 +4076,7 @@ async function birthMatchAccount(parentName: string, cell: string) {
 }
 const birthStaffView = (r: any) => ({
   code: r.public_code, mode: r.mode, status: r.status,
-  parentName: r.parent_name, cellLast4: String(r.cell ?? "").slice(-4),
+  parentName: r.parent_name, cell: r.cell, cellLast4: String(r.cell ?? "").slice(-4),
   babyName: r.baby_name, kind: r.kind, birthDate: r.birth_date,
   parentConfirm: !!r.parent_confirm, tvPermission: !!r.tv_permission,
   whatsappPermission: !!r.whatsapp_permission, welcomeText: !!r.welcome_text,

@@ -1,12 +1,11 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<meta http-equiv="Pragma" content="no-cache">
-<meta http-equiv="Expires" content="0">
-
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<!-- BABY gift card, birth date MM-DD-YYYY v=20261222m -->
 <title>We Had Our Baby! — Baby Central</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
@@ -20,7 +19,7 @@
   .sub{text-align:center;font-size:19px;color:#5b6b87;margin:10px 0 6px;line-height:1.35}
   .dots{text-align:center;font-size:20px;letter-spacing:8px;margin:8px 0 18px}
   label{display:block;font-size:17px;font-weight:700;margin:18px 0 8px}
-  input[type=text],input[type=tel],input[type=date]{width:100%;font-size:19px;padding:16px;border:2px solid #d9e2ef;border-radius:14px;background:#fbfdff;color:#26324a}
+  input[type=text],input[type=tel]{width:100%;font-size:19px;padding:16px;border:2px solid #d9e2ef;border-radius:14px;background:#fbfdff;color:#26324a}
   input:focus{outline:3px solid #7fc8e8;border-color:#7fc8e8}
   .choices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
   .choice{font-size:18px;font-weight:800;padding:16px 6px;border:2px solid #d9e2ef;border-radius:14px;background:#fbfdff;color:#26324a;cursor:pointer;min-height:60px}
@@ -32,6 +31,10 @@
   .check input{width:28px;height:28px;flex:0 0 28px;margin-top:2px;accent-color:#e85d92}
   .check span{font-size:17px;line-height:1.4;font-weight:600}
   .send{display:block;width:100%;margin-top:24px;font-size:22px;font-weight:900;padding:19px;border:0;border-radius:16px;background:#e85d92;color:#fff;cursor:pointer;box-shadow:0 8px 20px rgba(232,93,146,.35)}
+  .gift{border:2px dashed #e85d92;background:#fff7fa;border-radius:16px;padding:16px;margin:4px 0 6px;text-align:center}
+  .gift b{font-size:20px;color:#26324a}.gift p{font-size:15px;color:#5b6b87;line-height:1.45;margin-top:6px}
+  .wa{display:block;text-align:center;background:#25d366;color:#063b2a;font-size:19px;font-weight:900;padding:17px;border-radius:16px;text-decoration:none;margin-top:20px}
+  .couponbox{background:#eefaf2;border:2px solid #a8dfc5;border-radius:16px;padding:16px;margin-top:18px;font-size:17px;line-height:1.5;color:#14532d}
   .small{text-align:center;color:#5b6b87;font-size:14px;margin-top:14px;line-height:1.45}
   #thanks{display:none;text-align:center;padding:14px 4px 4px}
   #thanks .big{font-size:56px;margin:6px 0}
@@ -50,6 +53,9 @@
       <h1>We Had Our Baby! 🎉</h1>
       <p class="sub">Tell Baby Central your happy news.<br>We would love to celebrate with you!</p>
       <div class="dots">🩷💙💛💚</div>
+      <div class="gift"><b>🎁 Tell us your baby arrived, get a $10 welcome gift card!</b>
+      <p>Twins get $20. Gift card is for the parents. Use it on a purchase of $100 or more.
+      Staff check first, then send your BABY gift card code. Good for 90 days.</p></div>
       <label for="parent">Parents' names</label>
       <input id="parent" type="text" placeholder="Both parents' names" autocomplete="name">
       <label for="cell">Cell number</label>
@@ -63,20 +69,26 @@
         <button type="button" class="choice twins" data-kind="twins" onclick="pick(this)">👶👶 Twins</button>
       </div>
       <label for="date">Birth date</label>
-      <input id="date" type="date">
+      <input id="date" type="text" placeholder="MM-DD-YYYY" inputmode="numeric" autocomplete="bday" maxlength="10" pattern="[0-9]{2}-[0-9]{2}-[0-9]{4}" aria-describedby="dateHint">
+      <p id="dateHint" style="color:#5b6b87;font-size:15px;margin-top:7px">Example: 12-24-2026</p>
       <label>Baby photo</label>
       <div class="photo"><b>📷 Add a baby photo (optional)</b><br><input id="photo" type="file" accept="image/*" style="margin-top:10px;font-size:16px;max-width:100%"><div id="photoName" style="margin-top:8px"></div></div>
+      <label class="check"><input id="parentConfirm" type="checkbox"><span><b>I am the parent.</b> The welcome gift card goes to the parents only, matched by name + cell number.</span></label>
       <label class="check"><input id="tv" type="checkbox" checked><span>Put our baby on the Babies TV board in the store</span></label>
-      <label class="check"><input id="welcome" type="checkbox" checked><span>Text me congratulations + a welcome gift</span></label>
+      <label class="check" style="background:#f0fdf4;border-color:#a8dfc5"><input id="whatsapp" type="checkbox"><span>Yes — post our baby announcement on the Baby Central WhatsApp Channel<br><small style="color:#5b6b87">Only if checked. Names + photo only. Your phone number is never shown.</small></span></label>
+      <label class="check"><input id="welcome" type="checkbox" checked><span>Text me congratulations + my BABY gift card code</span></label>
       <div id="err" style="display:none;background:#ffe3e3;border:2px solid #e85d5d;color:#7a1f1f;border-radius:14px;padding:14px 16px;margin-top:18px;font-size:17px;font-weight:700"></div><button class="send" id="sendBtn" onclick="sendIt()">Send Our Happy News 💌</button>
-      <p class="small">Baby Central staff will be notified right away.</p>
+      <p class="small">Gift card is made after staff approval — usually same day the store is open.</p>
     </div>
     <div id="thanks">
       <div class="big">🎉👶🎉</div>
       <h2>Congratulations!</h2>
       <p>We got your happy news.<br>Our staff has been notified.<br>We are so happy for your family! 🩷💙</p>
+      <div class="couponbox"><b>Your welcome gift card:</b> staff will check and send your
+      <b>BABY-XXXXXX</b> gift card code by text. Use it like a gift card on a purchase
+      of $100 or more, within 90 days.</div>
+      <a class="wa" href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow Baby Central Babies on WhatsApp</a>
       <button class="again" onclick="back()">← Back to the form</button>
-      <p class="small">Thank you for sharing your happy news with Baby Central.</p>
     </div>
   </div>
 </div>
@@ -85,21 +97,45 @@
 var kind="";
 function pick(btn){document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');kind=btn.dataset.kind}
 function showErr(m){var e=document.getElementById('err');e.textContent=m;e.style.display='block';e.scrollIntoView({behavior:'smooth',block:'center'})}
+var PAGE_VERSION='20261222m';
+function formatBirthDate(value){
+  var raw=String(value||'').trim();
+  var iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(iso)return iso[2]+'-'+iso[3]+'-'+iso[1];
+  var digits=raw.replace(/\D/g,'').slice(0,8);
+  if(digits.length<=2)return digits;
+  if(digits.length<=4)return digits.slice(0,2)+'-'+digits.slice(2);
+  return digits.slice(0,2)+'-'+digits.slice(2,4)+'-'+digits.slice(4);
+}
+function parseBirthDate(value,now){
+  var m=String(value||'').trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if(!m)return{error:'Please enter birth date as MM-DD-YYYY. Example: 12-24-2026.'};
+  var month=Number(m[1]),day=Number(m[2]),year=Number(m[3]);
+  var d=new Date(year,month-1,day);
+  if(year<2000||d.getFullYear()!==year||d.getMonth()!==month-1||d.getDate()!==day)
+    return{error:'Please enter a real birth date as MM-DD-YYYY. Example: 12-24-2026.'};
+  var today=now?new Date(now):new Date();today.setHours(23,59,59,999);
+  if(d>today)return{error:'Birth date cannot be in the future. Please check the date.'};
+  return{iso:m[3]+'-'+m[1]+'-'+m[2]};
+}
+document.getElementById('date').addEventListener('input',function(){this.value=formatBirthDate(this.value)});
 document.getElementById('photo').addEventListener('change',function(){var f=this.files[0];document.getElementById('photoName').textContent=f?('Selected: '+f.name):''});
 function photoBase64(){return new Promise(function(resolve){var f=document.getElementById('photo').files[0];if(!f)return resolve("");var img=new Image();var url=URL.createObjectURL(f);img.onload=function(){var scale=Math.min(1,1200/Math.max(img.width,img.height));var c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);resolve(c.toDataURL('image/jpeg',0.82).split(',')[1]||"")};img.onerror=function(){resolve("")};img.src=url})}
 async function sendIt(){
   var parent=document.getElementById('parent').value.trim();
   var cell=document.getElementById('cell').value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
   var baby=document.getElementById('baby').value.trim();
-  var date=document.getElementById('date').value;
+  var parsedDate=parseBirthDate(document.getElementById('date').value);
+  var date=parsedDate.iso||'';
   if(!parent)return showErr('Please enter parents\' names.');
   if(cell.length!==10)return showErr('Please enter a 10-digit cell number.');
   if(!kind)return showErr('Please choose Boy, Girl, or Twins.');
-  if(!date)return showErr('Please enter birth date.');
+  if(!date)return showErr(parsedDate.error);
+  if(!document.getElementById('parentConfirm').checked)return showErr('Please check "I am the parent" - the welcome gift card is for the parents.');
   var btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Sending...';
   try{
     var photo=await photoBase64();
-    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'live',parentName:parent,cell:cell,babyName:baby,kind:kind,birthDate:date,tvPermission:document.getElementById('tv').checked,welcomeText:document.getElementById('welcome').checked,photoBase64:photo})});
+    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'live',parentName:parent,cell:cell,babyName:baby,kind:kind,birthDate:date,tvPermission:document.getElementById('tv').checked,welcomeText:document.getElementById('welcome').checked,parentConfirm:document.getElementById('parentConfirm').checked,whatsappPermission:document.getElementById('whatsapp').checked,photoBase64:photo})});
     var out=await r.json().catch(function(){return{}});
     if(!r.ok||!out.ok)throw new Error(out.error||'Something went wrong. Please call Baby Central at 718-372-2229.');
     document.getElementById('form').style.display='none';document.getElementById('thanks').style.display='block';window.scrollTo(0,0);

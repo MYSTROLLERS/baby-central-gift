@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en"><head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Birth Welcome Gift Card — Staff</title>
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222m -->
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+main{max-width:760px;margin:0 auto;padding:16px}
+.testbar{background:#26324a;color:#fff;font-weight:800;text-align:center;padding:11px;border-radius:12px;letter-spacing:.04em}
+h1{font-size:25px;margin:16px 0 4px}.sub{color:#5b6b87;line-height:1.45}
+.card{background:#fff;border:2px solid #f3d7e4;border-radius:18px;padding:16px;margin:14px 0}
+label{display:block;font-weight:700;margin:12px 0 6px}
+input{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;border-radius:12px}
+button{cursor:pointer;border:0;border-radius:12px;font-size:16px;font-weight:800;padding:14px 16px;background:#2e9e62;color:#fff}
+button.alt{background:#eef6fb;color:#14507a}button.warn{background:#fff;color:#b3261e;border:2px solid #e5a3a3}
+button.grey{background:#eee;color:#444}.hidden{display:none!important}
+.msg{border-radius:12px;padding:13px;margin:12px 0;display:none;line-height:1.45;font-weight:600}
+.msg.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f}
+.msg.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
+.badge{display:inline-block;border-radius:999px;padding:4px 11px;font-size:13px;font-weight:800;background:#eee}
+.badge.wait{background:#fff3cd}.badge.good{background:#d9f2e2}.badge.bad{background:#fdecec}.badge.hold{background:#ffe4c7}
+.pill{display:inline-block;background:#e85d92;color:#fff;border-radius:999px;padding:5px 13px;font-weight:800}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}.actions button{flex:1;min-width:160px}
+.note{border-radius:12px;padding:11px 13px;margin-top:10px;font-weight:700;line-height:1.45}
+.note.y{background:#fff8e6;border:1px solid #f0d48a;color:#7a5a00}
+.note.r{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f}
+.note.g{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
+.coupon{font-size:22px;font-weight:900;letter-spacing:.03em}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1}
+small{color:#666}
+</style></head><body>
+<div class="stripes"></div><main>
+<div class="testbar" style="background:#e85d92">LIVE — approve makes a REAL Lightspeed BABY gift card. Text the code to parents manually.</div>
+<h1>🎁 Birth Welcome Gift Card — Staff</h1>
+<p class="sub">Parent fills birth announcement → staff approve → <b>BABY-XXXXXX</b>
+Lightspeed gift card $10 (twins $20). <b>BABY code = purchase must be $100 or more.</b>
+Enter it like a normal gift card in the Lightspeed sale — no redeem step here.
+Expires <b>90 days</b> (staff rule). Name + cell must match or it is held.</p>
+<div id="msg" class="msg"></div>
+
+<section class="card" id="loginCard">
+  <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
+  <label>Password</label><input id="password" type="password" autocomplete="current-password">
+  <p><button id="loginBtn" style="width:100%">Log in</button></p>
+  <p><small>Same login as gift staff page. If you are logged in there, this page opens logged in.</small></p>
+</section>
+
+<section class="hidden" id="queueWrap">
+  <p><span class="pill" id="waitingPill">0 waiting</span>
+     <button class="alt" id="refreshBtn">Refresh queue</button>
+     <button class="grey" id="logoutBtn">Log out</button></p>
+  <div id="queue"></div>
+
+</section>
+</main><div class="stripes"></div>
+<script>
+var API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
+var staffToken="";
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s??"").replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function show(kind,text){var m=$("msg");m.className="msg "+kind;m.textContent=text;m.style.display="block";m.scrollIntoView({behavior:"smooth",block:"center"})}
+async function api(action,body){
+  var r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(Object.assign({action:action,staffToken:staffToken},body||{}))});
+  var d=await r.json().catch(function(){return{}});
+  if(!r.ok||d.ok===false)throw new Error(d.error||"Something went wrong.");
+  return d;
+}
+/* ---- render ---- */
+var PAGE_VERSION="20261222m";
+var SESSION_KEY="bc_gift_staff_session_v1";
+function saveSession(d){try{localStorage.setItem(SESSION_KEY,JSON.stringify({staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,role:d.role}))}catch(e){}}
+function fmtDate(v){
+  var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");
+}
+function fmtDatesInText(v){
+  return String(v||"").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,"$2-$3-$1");
+}
+function kindLabel(k){return k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
+function card(r){
+  var badge=r.status==="pending"?'<span class="badge wait">WAITING FOR APPROVAL</span>'
+    :r.status==="needs_staff"?'<span class="badge hold">HELD — CHECK NAME/CELL</span>'
+    :r.status==="approved"&&r.couponStatus==="redeemed"?'<span class="badge">GIFT CARD USED</span>'
+    :r.status==="approved"&&(r.couponStatus==="needs_staff"||r.couponStatus==="creating")?'<span class="badge hold">APPROVED — GIFT CARD NEEDS STAFF</span>'
+    :r.status==="approved"?'<span class="badge good">APPROVED — GIFT CARD READY</span>'
+    :'<span class="badge bad">REJECTED</span>';
+  var h='<section class="card"><p>'+badge+' <small>'+esc(r.code)+'</small></p>'
+    +'<p style="font-size:19px"><b>'+esc(r.parentName)+'</b> · cell '+esc(r.cell||('…'+r.cellLast4))+'</p>'
+    +'<p>Baby: <b>'+esc(r.babyName||"name not given")+'</b> · '+kindLabel(r.kind)
+    +' · born '+esc(fmtDate(r.birthDate))+'</p>'
+    +'<p><small>I am the parent: '+(r.parentConfirm?"YES":"NO")
+    +' · TV board: '+(r.tvPermission?"YES":"No")
+    +' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")
+    +' · Text gift card: '+(r.welcomeText?"YES":"No")
+    +' · Photo: '+(r.photoAttached?"attached to staff email":"none")+'</small></p>';
+  if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+'</div>';
+  if(r.error)h+='<div class="note r">'+esc(r.error)+'</div>';
+  if(r.status==="pending"||r.status==="needs_staff"||r.couponStatus==="needs_staff"){
+    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(r.kind==="twins"?"$20":"$10")+" gift card")+'</button>'
+      +'<button class="warn" onclick="rejectIt(\''+r.code+'\')">Reject</button></div>';
+  }
+  if(r.couponCode){
+    h+='<div class="note g"><span class="coupon">'+esc(r.couponCode)+'</span><br>'
+      +esc(r.coupon)+' Lightspeed gift card · BABY code = purchase $100 or more · enter like a gift card in the sale · expires '
+      +esc(fmtDate(r.couponExpiresAt))+' (staff rule)'
+      +(r.couponStatus==="redeemed"?'<br>Used on '+esc(r.redeemedSale||"")+' sale by '+esc(r.redeemedBy||""):"")
+      +'</div>';
+    if(r.couponStatus==="active"){
+      h+='<div class="actions"><button onclick="copyText(\''+r.code+'\')">Copy text for parents</button>'
+        +(r.whatsappPermission?'<button class="alt" onclick="copyWa(\''+r.code+'\')">Copy WhatsApp post</button>':"")
+        +'</div><p><small>Staff: text the BABY code to the parents yourself (no automatic text). WhatsApp post only if they checked YES.</small></p>';}
+  }
+  if(r.status==="rejected")h+='<p><small>Reason: '+esc(r.rejectReason||"")+'</small></p>';
+  return h+"</section>";
+}
+var lastRows=[];
+async function load(){
+  try{var d=await api("staff-birth-list",{mode:"live"});lastRows=d.announcements||[];
+    $("waitingPill").textContent=d.waiting+" waiting for approval";
+    $("queue").innerHTML=lastRows.length?lastRows.map(card).join("")
+      :'<section class="card">No birth announcements yet.</section>';
+  }catch(e){show("err",e.message)}
+}
+async function approve(code){try{var d=await api("staff-birth-approve",{code:code});
+  show("ok",d.message);await load();}catch(e){show("err",e.message);await load();}}
+async function rejectIt(code){var reason=prompt("Reject reason? (duplicate / not a customer / fake / other)","duplicate");
+  if(reason===null)return;
+  try{var d=await api("staff-birth-reject",{code:code,reason:reason});
+  show("ok",d.message);await load();}catch(e){show("err",e.message)}}
+function copyText(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
+  var first=String(r.parentName||"").split(" ")[0];
+  var text="Congratulations "+first+"! 🎉 Your Baby Central welcome gift card code is "+r.couponCode+" ("+r.coupon+"). Use it like a gift card on a purchase of $100 or more, within 90 days. Baby Central, 2436 McDonald Ave, 718-372-2229";
+  navigator.clipboard.writeText(text).then(function(){show("ok","Text copied. Paste it in the store texting app and send to "+(r.cell||"the parents")+".")},
+    function(){prompt("Copy this text for the parents:",text)});}
+function copyWa(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
+  var first=String(r.parentName||"").split(" ")[0];
+  var text="🎉 Mazal tov "+first+" on your new baby"+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
+  navigator.clipboard.writeText(text).then(function(){show("ok","WhatsApp post copied. Paste it in the Baby Central Babies Channel.")},
+    function(){prompt("Copy this WhatsApp post:",text)});}
+$("loginBtn").onclick=async function(){
+  try{var d=await api("staff-login",{username:$("username").value.trim(),password:$("password").value});
+    staffToken=d.staffToken;$("loginCard").classList.add("hidden");
+    $("queueWrap").classList.remove("hidden");saveSession(d);show("ok","Logged in as "+(d.employeeName||"staff")+". Live queue — approve makes a real gift card.");
+    await load();
+  }catch(e){show("err",e.message)}};
+$("refreshBtn").onclick=load;
+$("logoutBtn").onclick=function(){staffToken="";try{localStorage.removeItem(SESSION_KEY)}catch(e){}location.reload()};
+try{var saved=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");
+  if(saved&&saved.staffToken&&new Date(saved.expiresAt).getTime()>Date.now()){
+    staffToken=saved.staffToken;$("loginCard").classList.add("hidden");
+    $("queueWrap").classList.remove("hidden");load();}}catch(e){}
+</script></body></html>
