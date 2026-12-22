@@ -3797,7 +3797,7 @@ const RETURN_ALERT_EMAILS = (env("RETURN_ALERT_EMAILS") ||
 async function returnAlertSalesSince(sinceIso: string): Promise<any[]> {
   const sales: any[] = [];
   let path = `Sale.json?completed=true&voided=false&limit=100` +
-    `&updatetime=${encodeURIComponent(">," + sinceIso)}` +
+    `&updateTime=${encodeURIComponent(">," + sinceIso)}` +
     `&load_relations=${encodeURIComponent('["SaleLines"]')}`;
   for (let page = 0; page < 20 && path; page++) {
     const d = await ls(path, {}, "return-alert-sales");
@@ -3953,7 +3953,7 @@ async function returnAlertCheck(req: Request, b: any) {
   }
   if (!dryRun) {
     const maxUpdate = sales.reduce((m, s) =>
-      Math.max(m, new Date(s.updatetime ?? s.completeTime).getTime() || 0), 0);
+      Math.max(m, new Date(s.updateTime ?? s.completeTime).getTime() || 0), 0);
     const watermark = new Date(Math.max(maxUpdate, since.getTime())).toISOString();
     await db.from("return_alert_state").update({
       watermark, last_poll_at: now.toISOString(),
