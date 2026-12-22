@@ -52,7 +52,6 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <section class="card hidden" id="viewStart">
 <p class="step">Start a group gift</p>
 <p style="margin:0 0 6px"><button class="secondary" id="giveMyselfBtn" type="button">← Give by myself instead</button></p>
-<p class="hint center" style="margin:0 0 8px">Made a mistake? Go back and send one gift certificate from you only.</p>
 <div id="carriedFriend" class="hidden">
 <label>Group gift for</label>
 <div class="result picked" id="carriedFriendName"></div>
@@ -442,7 +441,7 @@ async function loadCarriedFriend(){
     $("cellSearch").classList.add("hidden");$("nameSearch").classList.add("hidden");
     $("recipientCellWrap").classList.toggle("hidden",!!d.customer.hasCell);
     if(!$("title").value&&pickedName)$("title").value=pickedName.split(" ")[0]+"'s Baby Gift";
-    ok("Friend carried over — no need to search again.");
+    ok("Group gift for your friend below.");
   }catch(e){err(e.message,"friendCell");}
   return true;
 }
