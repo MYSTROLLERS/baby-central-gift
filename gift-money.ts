@@ -4039,7 +4039,13 @@ async function museMarkTextSent(req: Request, b: any) {
 // Lightspeed, no text. DB columns keep coupon_* names (already live).
 const BIRTH_COUPON_MIN_CENTS = 10000; // staff rule: purchase >= $100
 const BIRTH_COUPON_EXPIRY_DAYS = 90;
-const birthCouponCents = (kind: string) => kind === "twins" ? 2000 : 1000;
+const birthIsTwins = (kind: string) => String(kind || "").startsWith("twins");
+const birthCouponCents = (kind: string) => birthIsTwins(kind) ? 2000 : 1000;
+const birthKindLabel = (kind: string) => ({
+  boy: "Boy", girl: "Girl", twins: "Twins",
+  twins_boys: "Twin boys", twins_girls: "Twin girls",
+  twins_boy_girl: "Twin boy + girl",
+} as Record<string, string>)[kind] || kind;
 // Mike Dec 22 2026: numbers after BABY- (BABY-123456). Existing
 // letter codes stay valid (validation below still accepts them).
 const birthGiftCardCode = () =>
@@ -4280,9 +4286,11 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
   if (!row.parent_confirm)
     return fail(req, "Held: form did not confirm 'I am the parent'. Call the parents before approving.", 409);
   // Same baby already approved (same mode+cell+birth date+kind)?
-  const { data: dup } = await db.from("birth_announcements").select("public_code,coupon_code")
+  const { data: dupRows } = await db.from("birth_announcements").select("public_code,coupon_code,kind")
     .eq("mode", row.mode).eq("cell", row.cell).eq("birth_date", row.birth_date)
-    .eq("kind", row.kind).eq("status", "approved").neq("public_code", code).maybeSingle();
+    .eq("status", "approved").neq("public_code", code);
+  const dup = (dupRows ?? []).find((r: any) => r.kind === row.kind ||
+    (birthIsTwins(r.kind) && birthIsTwins(row.kind)));
   if (dup) return fail(req,
     `Duplicate: this baby already got gift card ${dup.coupon_code} (${dup.public_code}). No second gift card.`, 409);
   // Live: name + cell must match a Lightspeed account, else HOLD.
@@ -4413,8 +4421,8 @@ async function birthNotify(req: Request, b: any, ip: string) {
   const live = b?.mode === "live";
   if (!parent) return fail(req, "Please enter parents' names.");
   if (cell.length !== 10) return fail(req, "Please enter a 10-digit cell number.");
-  if (!["boy", "girl", "twins"].includes(kind))
-    return fail(req, "Please choose Boy, Girl, or Twins.");
+  if (!["boy", "girl", "twins", "twins_boys", "twins_girls", "twins_boy_girl"].includes(kind))
+    return fail(req, "Please choose Boy, Girl, or Twins (twin boys, twin girls, or twin boy + girl).");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || isNaN(Date.parse(birthDate)))
     return fail(req, "Please enter birth date.");
   // Welcome coupon is for the parents only (Mike Dec 22). The test
@@ -4444,7 +4452,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
       .eq("mode", live ? "live" : "test").eq("cell", cell)
       .order("created_at", { ascending: false }).limit(10);
     const sameBaby = (prior ?? []).find((r: any) =>
-      r.birth_date === birthDate && r.kind === kind && r.status === "approved");
+      r.birth_date === birthDate && (r.kind === kind || (birthIsTwins(r.kind) && birthIsTwins(kind))) && r.status === "approved");
     const earlier = (prior ?? []).find((r: any) => r.status === "approved");
     if (sameBaby) duplicateWarning =
       `Same baby already approved (${sameBaby.coupon_code}) - no second gift card.`;
@@ -4468,7 +4476,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
   if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
     const rows: [string, string][] = [
       [live ? "Submission" : "TEST submission", code], ["Parents", parent], ["Cell", cell],
-      ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", kind], ["Birth date", birthDateLabel(birthDate)],
+      ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", birthKindLabel(kind)], ["Birth date", birthDateLabel(birthDate)],
       ["Babies TV board", tvOk ? "YES" : "No"],
       ["I am the parent", parentOk ? "YES" : "Not checked"],
       ["WhatsApp Channel post", waOk ? "YES - may post announcement (no phone number)" : "No"],

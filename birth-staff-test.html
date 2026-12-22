@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff TEST</title>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222o -->
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222r -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -45,7 +45,7 @@ Expires <b>90 days</b> (staff rule). Name + cell must match or it is held.</p>
   <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
   <label>Password</label><input id="password" type="password" autocomplete="current-password">
   <p><button id="loginBtn" style="width:100%">Log in</button></p>
-  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222o">Open demo with sample rows</a> (no login, nothing saved).</small></p>
+  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222r">Open demo with sample rows</a> (no login, nothing saved).</small></p>
 </section>
 
 <section class="hidden" id="queueWrap">
@@ -73,7 +73,7 @@ async function api(action,body){
 /* ---- demo rows (sample only, nothing saved) ---- */
 var demoRows=[
  {code:"BN-DEMO01",mode:"test",status:"pending",parentName:"Sarah Cohen",cellLast4:"1234",babyName:"Chana",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
- {code:"BN-DEMO02",mode:"test",status:"pending",parentName:"Rachel Levi",cellLast4:"5678",babyName:"",kind:"twins",birthDate:"2026-12-21",parentConfirm:true,tvPermission:false,whatsappPermission:false,welcomeText:true,photoAttached:false,matchStatus:"test",matchedName:"",duplicateWarning:"Same cell got a welcome gift card before (2025-06-01) - another baby is allowed, staff check.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
+ {code:"BN-DEMO02",mode:"test",status:"pending",parentName:"Rachel Levi",cellLast4:"5678",babyName:"",kind:"twins_boy_girl",birthDate:"2026-12-21",parentConfirm:true,tvPermission:false,whatsappPermission:false,welcomeText:true,photoAttached:false,matchStatus:"test",matchedName:"",duplicateWarning:"Same cell got a welcome gift card before (2025-06-01) - another baby is allowed, staff check.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
  {code:"BN-DEMO03",mode:"test",status:"needs_staff",parentName:"Someone Else",cellLast4:"9999",babyName:"Baby",kind:"boy",birthDate:"2026-12-19",parentConfirm:true,tvPermission:true,whatsappPermission:false,welcomeText:false,photoAttached:false,matchStatus:"name_mismatch",matchedName:"Different Name",duplicateWarning:"",error:"Held: cell belongs to a different name in Lightspeed. Call the parents to confirm.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
  {code:"BN-DEMO04",mode:"test",status:"approved",parentName:"Miriam Gold",cellLast4:"4321",babyName:"Yosef",kind:"boy",birthDate:"2026-12-15",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:"BABY-100010",coupon:"$10",couponCents:1000,couponMin:"$100",couponStatus:"active",couponExpiresAt:new Date(Date.now()+90*864e5).toISOString(),decidedBy:"Frieda",createdAt:new Date().toISOString()}
 ];
@@ -85,7 +85,7 @@ function demoApi(action,body){
   if(action==="staff-birth-approve"&&row){
     if(row.status==="needs_staff")return Promise.reject(new Error("Held: this cell is under a different name. Call the parents before approving."));
     row.status="approved";row.couponCode="BABY-"+String(100000+Math.floor(Math.random()*900000));
-    row.couponCents=row.kind==="twins"?2000:1000;row.coupon="$"+(row.couponCents/100);
+    row.couponCents=isTwins(row.kind)?2000:1000;row.coupon="$"+(row.couponCents/100);
     row.couponStatus="active";row.couponExpiresAt=new Date(Date.now()+90*864e5).toISOString();row.decidedBy="Demo";
     return Promise.resolve({ok:true,announcement:row,message:"TEST gift card "+row.couponCode+": "+row.coupon+" Lightspeed gift card, purchase $100 or more, expires in 90 days. Test only - no real gift card made, no text sent."});
   }
@@ -94,7 +94,7 @@ function demoApi(action,body){
   return Promise.reject(new Error("Demo: unknown action"));
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222o";
+var PAGE_VERSION="20261222r";
 function fmtDate(v){
   var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");
@@ -102,7 +102,9 @@ function fmtDate(v){
 function fmtDatesInText(v){
   return String(v||"").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,"$2-$3-$1");
 }
-function kindLabel(k){return k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
+function isTwins(k){return String(k||"").indexOf("twins")===0}
+function kindLabel(k){return k==="twins_boys"?"💙💙 Twin boys ($20)":k==="twins_girls"?"🩷🩷 Twin girls ($20)":k==="twins_boy_girl"?"💙🩷 Twin boy + girl ($20)":k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
+function kindWa(k){return k==="twins_boys"?"twin boys":k==="twins_girls"?"twin girls":k==="twins_boy_girl"?"twin boy and girl":k==="twins"?"twins":k==="girl"?"baby girl":"baby boy"}
 function card(r){
   var badge=r.status==="pending"?'<span class="badge wait">WAITING FOR APPROVAL</span>'
     :r.status==="needs_staff"?'<span class="badge hold">HELD — CHECK NAME/CELL</span>'
@@ -122,7 +124,7 @@ function card(r){
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+'</div>';
   if(r.error)h+='<div class="note r">'+esc(r.error)+'</div>';
   if(r.status==="pending"||r.status==="needs_staff"||r.couponStatus==="needs_staff"){
-    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(r.kind==="twins"?"$20":"$10")+" gift card")+'</button>'
+    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(isTwins(r.kind)?"$20":"$10")+" gift card")+'</button>'
       +'<button class="warn" onclick="rejectIt(\''+r.code+'\')">Reject</button></div>';
   }
   if(r.couponCode){
@@ -153,7 +155,7 @@ async function rejectIt(code){var reason=prompt("Reject reason? (duplicate / not
   show("ok",d.message);await load();}catch(e){show("err",e.message)}}
 function copyWa(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
   var first=String(r.parentName||"").split(" ")[0];
-  var text="🎉 Mazal tov "+first+" on your new baby"+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
+  var text="🎉 Mazal tov "+first+" on your "+kindWa(r.kind)+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
   navigator.clipboard.writeText(text).then(function(){show("ok","WhatsApp post copied. Paste it in the Baby Central Babies Channel.")},
     function(){prompt("Copy this WhatsApp post:",text)});}
 $("loginBtn").onclick=async function(){

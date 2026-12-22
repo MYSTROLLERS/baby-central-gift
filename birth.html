@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<!-- BABY gift card, birth date MM-DD-YYYY v=20261222q -->
+<!-- BABY gift card, birth date MM-DD-YYYY v=20261222r -->
 <title>We Had Our Baby! — Baby Central</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
@@ -24,6 +24,9 @@
   .choices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
   .choice{font-size:18px;font-weight:800;padding:16px 6px;border:2px solid #d9e2ef;border-radius:14px;background:#fbfdff;color:#26324a;cursor:pointer;min-height:60px}
   .choice.boy{border-color:#7fc8e8}.choice.girl{border-color:#f7a8c4}.choice.twins{border-color:#f0c94e}
+  .subchoices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
+  .choice.sub{font-size:15px;padding:14px 4px;min-height:56px}
+  .choice.twins-boys{border-color:#7fc8e8}.choice.twins-girls{border-color:#f7a8c4}.choice.twins-boy-girl{border-color:#f0c94e}
   .choice.on{background:#26324a;color:#fff;border-color:#26324a}
   .heart{display:inline-block;position:relative;width:15px;height:15px;margin:0 9px 2px 3px;transform:rotate(45deg);vertical-align:middle;border-radius:2px}
   .heart:before,.heart:after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:inherit}
@@ -75,6 +78,11 @@
         <button type="button" class="choice girl" data-kind="girl" onclick="pick(this)"><span class="heart pink" aria-hidden="true"></span>Girl</button>
         <button type="button" class="choice twins" data-kind="twins" onclick="pick(this)"><span class="heart sm pink" aria-hidden="true"></span><span class="heart sm blue" aria-hidden="true"></span>Twins</button>
       </div>
+      <div class="subchoices" id="twinChoices" style="display:none">
+        <button type="button" class="choice sub twins-boys" data-kind="twins_boys" onclick="pick(this)"><span class="heart sm blue" aria-hidden="true"></span><span class="heart sm blue" aria-hidden="true"></span>Twin boys</button>
+        <button type="button" class="choice sub twins-girls" data-kind="twins_girls" onclick="pick(this)"><span class="heart sm pink" aria-hidden="true"></span><span class="heart sm pink" aria-hidden="true"></span>Twin girls</button>
+        <button type="button" class="choice sub twins-boy-girl" data-kind="twins_boy_girl" onclick="pick(this)"><span class="heart sm blue" aria-hidden="true"></span><span class="heart sm pink" aria-hidden="true"></span>Twin boy + girl</button>
+      </div>
       <label for="date">Birth date</label>
       <input id="date" type="text" placeholder="MM-DD-YYYY" inputmode="numeric" autocomplete="bday" maxlength="10" pattern="[0-9]{2}-[0-9]{2}-[0-9]{4}" aria-describedby="dateHint">
       <p id="dateHint" style="color:#5b6b87;font-size:15px;margin-top:7px">Example: 12-24-2026</p>
@@ -101,10 +109,17 @@
 </div>
 <div class="stripes"></div>
 <script>
-var kind="";
-function pick(btn){document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');kind=btn.dataset.kind}
+var kind="";var twinsOpen=false;
+function pick(btn){var k=btn.dataset.kind;var sub=document.getElementById('twinChoices');
+ if(k==='twins'){twinsOpen=true;kind="";sub.style.display='grid';
+  document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');return}
+ if(k.indexOf('twins_')===0){twinsOpen=true;kind=k;sub.style.display='grid';
+  document.querySelectorAll('.choice.sub').forEach(function(b){b.classList.remove('on')});
+  document.querySelector('.choice.twins').classList.add('on');btn.classList.add('on');return}
+ twinsOpen=false;kind=k;sub.style.display='none';
+ document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on')}
 function showErr(m){var e=document.getElementById('err');e.textContent=m;e.style.display='block';e.scrollIntoView({behavior:'smooth',block:'center'})}
-var PAGE_VERSION='20261222q';
+var PAGE_VERSION='20261222r';
 function formatBirthDate(value){
   var raw=String(value||'').trim();
   var iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -136,7 +151,7 @@ async function sendIt(){
   var date=parsedDate.iso||'';
   if(!parent)return showErr('Please enter parents\' names.');
   if(cell.length!==10)return showErr('Please enter a 10-digit cell number.');
-  if(!kind)return showErr('Please choose Boy, Girl, or Twins.');
+  if(!kind)return showErr(twinsOpen?'Please choose Twin boys, Twin girls, or Twin boy + girl.':'Please choose Boy, Girl, or Twins.');
   if(!date)return showErr(parsedDate.error);
   if(!document.getElementById('parentConfirm').checked)return showErr('Please check "I am the parent" - the welcome gift card is for the parents.');
   var btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Sending...';

@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff — Boxes (Test)</title>
-<!-- Staff boxes test v=20261222o. Sample approved by Mike Dec 22 2026.
+<!-- Staff boxes test v=20261222r. Sample approved by Mike Dec 22 2026.
      TEST page, REAL data: same staff login/session and same backend
      actions as staff.html / birth-staff.html. Old staff page untouched. -->
 <style>
@@ -189,7 +189,7 @@ function demoData(){
      whatsappPermission:true,welcomeText:true,photoAttached:false,duplicateWarning:"",error:"",
      couponCode:null,coupon:null,couponStatus:null,couponExpiresAt:null,createdAt:now},
     {code:"BN-DEMO02",status:"approved",parentName:"Levy family",cell:"9175557777",cellLast4:"7777",
-     babyName:"",kind:"twins",birthDate:"2026-12-18",parentConfirm:true,tvPermission:true,
+     babyName:"",kind:"twins_girls",birthDate:"2026-12-18",parentConfirm:true,tvPermission:true,
      whatsappPermission:false,welcomeText:true,photoAttached:false,duplicateWarning:"",error:"",
      couponCode:"BABY-100020",coupon:"$20",couponStatus:"active",couponExpiresAt:"2027-03-18",createdAt:now}],
    registries:[{code:"DEMO01",parents:"Allison Y.",dueDate:"2026-12-25",archived:false,
@@ -229,7 +229,7 @@ function demoApi(action,body){
     if(g.id===body.groupId&&action==="staff-group-archive")g.archived=true;}
   const b=D.births.find(x=>x.code===body.code);
   if(b&&action==="staff-birth-approve"){b.status="approved";b.couponStatus="active";
-    b.coupon=b.kind==="twins"?"$20":"$10";b.couponCode=b.kind==="twins"?"BABY-100020":"BABY-100010";
+    b.coupon=String(b.kind).indexOf("twins")===0?"$20":"$10";b.couponCode=String(b.kind).indexOf("twins")===0?"BABY-100020":"BABY-100010";
     b.couponExpiresAt="2027-03-22";}
   if(b&&action==="staff-birth-reject"){b.status="rejected";b.rejectReason=body.reason||"";}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
@@ -395,14 +395,15 @@ function groupCard(g){
   return h;
 }
 function birthCard(r){
-  const amt=r.kind==="twins"?"$20":"$10";
+  const amt=String(r.kind||"").indexOf("twins")===0?"$20":"$10";
+  const kindLabel={twins_boys:"twin boys 💙💙",twins_girls:"twin girls 🩷🩷",twins_boy_girl:"twin boy + girl 💙🩷",twins:"twins",girl:"girl 🩷",boy:"boy 💙"}[r.kind]||esc(r.kind);
   const badge=r.status==="pending"?'<span class="badge b-wait">WAITING FOR APPROVE</span>'
     :r.status==="needs_staff"||r.couponStatus==="needs_staff"?'<span class="badge b-need">HELD — CHECK NAME/CELL</span>'
     :r.status==="approved"?'<span class="badge b-ok">APPROVED — CARD READY ✓</span>'
     :'<span class="badge b-need">REJECTED</span>';
   let h='<div class="card"><div class="row1"><span class="name">👶 '+esc(r.parentName)+
     '</span><span class="amt">'+amt+'</span></div>'+
-    '<div class="meta">Baby '+(r.kind==="twins"?"twins":esc(r.kind))+
+    '<div class="meta">Baby '+kindLabel+
     (r.babyName?" "+esc(r.babyName):"")+' · born '+esc(fmtDate(r.birthDate))+
     ' · cell '+esc(r.cell||("…"+r.cellLast4))+
     '<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO")+
@@ -425,7 +426,7 @@ function birthCard(r){
       const first=String(r.parentName||"").split(" ")[0];
       const text="Congratulations "+first+"! 🎉 Your Baby Central welcome gift card code is "+
         r.couponCode+" ("+(r.coupon||amt)+"). Use it like a gift card on a purchase of $100 or more, within 90 days. Baby Central, 2436 McDonald Ave, 718-372-2229";
-      const wa="🎉 Mazal tov "+first+" on your new baby"+(r.babyName?" "+r.babyName:"")+
+      const wa="🎉 Mazal tov "+first+" on your "+({twins_boys:"twin boys",twins_girls:"twin girls",twins_boy_girl:"twin boy and girl",twins:"twins",girl:"baby girl",boy:"baby boy"}[r.kind]||"new baby")+(r.babyName?" "+r.babyName:"")+
         "! Welcome to the Baby Central family 🩷💙";
       h+='<div class="actions">'+copyBtn("Copy text for parents",text,
         "Text copied. Send it to "+(r.cell||"the parents")+" by hand.")+

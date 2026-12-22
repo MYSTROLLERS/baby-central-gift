@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff</title>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222o -->
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222r -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -70,7 +70,7 @@ async function api(action,body){
   return d;
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222o";
+var PAGE_VERSION="20261222r";
 var SESSION_KEY="bc_gift_staff_session_v1";
 function saveSession(d){try{localStorage.setItem(SESSION_KEY,JSON.stringify({staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,role:d.role}))}catch(e){}}
 function fmtDate(v){
@@ -80,7 +80,9 @@ function fmtDate(v){
 function fmtDatesInText(v){
   return String(v||"").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,"$2-$3-$1");
 }
-function kindLabel(k){return k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
+function isTwins(k){return String(k||"").indexOf("twins")===0}
+function kindLabel(k){return k==="twins_boys"?"💙💙 Twin boys ($20)":k==="twins_girls"?"🩷🩷 Twin girls ($20)":k==="twins_boy_girl"?"💙🩷 Twin boy + girl ($20)":k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
+function kindWa(k){return k==="twins_boys"?"twin boys":k==="twins_girls"?"twin girls":k==="twins_boy_girl"?"twin boy and girl":k==="twins"?"twins":k==="girl"?"baby girl":"baby boy"}
 function card(r){
   var badge=r.status==="pending"?'<span class="badge wait">WAITING FOR APPROVAL</span>'
     :r.status==="needs_staff"?'<span class="badge hold">HELD — CHECK NAME/CELL</span>'
@@ -100,7 +102,7 @@ function card(r){
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+'</div>';
   if(r.error)h+='<div class="note r">'+esc(r.error)+'</div>';
   if(r.status==="pending"||r.status==="needs_staff"||r.couponStatus==="needs_staff"){
-    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(r.kind==="twins"?"$20":"$10")+" gift card")+'</button>'
+    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(isTwins(r.kind)?"$20":"$10")+" gift card")+'</button>'
       +'<button class="warn" onclick="rejectIt(\''+r.code+'\')">Reject</button></div>';
   }
   if(r.couponCode){
@@ -138,7 +140,7 @@ function copyText(code){var r=lastRows.find(function(x){return x.code===code});i
     function(){prompt("Copy this text for the parents:",text)});}
 function copyWa(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
   var first=String(r.parentName||"").split(" ")[0];
-  var text="🎉 Mazal tov "+first+" on your new baby"+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
+  var text="🎉 Mazal tov "+first+" on your "+kindWa(r.kind)+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
   navigator.clipboard.writeText(text).then(function(){show("ok","WhatsApp post copied. Paste it in the Baby Central Babies Channel.")},
     function(){prompt("Copy this WhatsApp post:",text)});}
 $("loginBtn").onclick=async function(){
