@@ -65,7 +65,7 @@ input.bad{border-color:#c2437f;background:#fdf2f7}
 <div class="stripes"></div>
 <main>
   <h1>Gift Certificate — Staff (Old)</h1>
-  <p><a href="staff.html?v=20261222ab" style="font-weight:800">← New staff boxes page</a></p>
+  <p><a href="staff.html?v=20261222ad" style="font-weight:800">← New staff boxes page</a></p>
   <div id="msg" class="err"></div><div id="ok" class="ok"></div>
 
   <section class="card" id="pinCard">
@@ -220,7 +220,11 @@ function demoApi(action,body){
      contributions:[
       {id:"c1",code:"GC-AAA111",status:"paid",name:"Rachel",phone:"7185551111",email:"rachel@example.com",hasEmail:true,message:"Mazal Tov!",amount:"$100",paymentMethod:"stripe",paymentAmount:"$100",fee:"$0"},
       {id:"c2",code:"GC-BBB222",status:"manual_pending",name:"Miriam",phone:"7185552222",message:"",amount:"$50",paymentMethod:"venmo",paymentAmount:"$51.05",fee:"$1.05"}]}];
-    if(body&&body.showArchived)gs.push({id:"g2",code:"GG-OLD12345",status:"completed",archived:true,
+    gs.push({id:"g3",code:"GG-TEST0000",status:"open",archived:true,finalOrderId:null,title:"Test Group $0",
+      recipientName:"Test Recipient",recipientPhone:"9175550003",organizerName:"Test Buyer",
+      organizerPhone:"7185550003",goal:"$100",collected:"$0",
+      deadlineAt:new Date().toISOString(),error:"",contributions:[]});
+    gs.push({id:"g2",code:"GG-OLD12345",status:"completed",archived:true,
       title:"Old Baby Gift",recipientName:"Rachel Gold",recipientPhone:"9175555555",
       organizerName:"Dovid",organizerPhone:"7185551111",goal:"$250",collected:"$250",
       deadlineAt:new Date().toISOString(),error:"",contributions:[
@@ -475,14 +479,17 @@ function render(orders){
   if(lastGroups)renderGroups(lastGroups);
 }
 async function loadGroups(){
-  try{const d=await api("staff-groups",{showArchived:$("showArchivedGroups").checked});
+  try{const d=await api("staff-groups",{showArchived:true});
     renderGroups(d.groups||[]);}
   catch(e){if(/expired|Log in/.test(e.message))lockNow(e.message);else show("msg",e.message);}
 }
 $("groupsBtn").onclick=loadGroups;
-$("showArchivedGroups").onchange=loadGroups;
-function renderGroups(groups){
-  lastGroups=groups;
+$("showArchivedGroups").onchange=()=>{if(lastGroups)renderGroups(lastGroups);else loadGroups();};
+const groupCanArchive=(g)=>moneyNum(g.collected)<=0||g.status==="completed";
+const groupPendingDeposit=(g)=>moneyNum(g.collected)>0&&g.status!=="completed";
+function renderGroups(allGroups){
+  lastGroups=allGroups;
+  const groups=allGroups.filter(g=>$("showArchivedGroups").checked||!g.archived||groupPendingDeposit(g));
   const list=$("groupList");list.innerHTML="";
   if(!groups.length){list.innerHTML="<p><small>No group gifts"+
     ($("showArchivedGroups").checked?"":" (archived groups are hidden)")+".</small></p>";return;}
@@ -526,9 +533,11 @@ function renderGroups(groups){
     const archBtn=document.createElement("button");
     if(g.archived){archBtn.className="alt";archBtn.textContent="Unarchive group";
       archBtn.onclick=()=>groupAct("staff-group-unarchive",{groupId:g.id});}
-    else{archBtn.className="grey";archBtn.textContent="Archive group";
-      archBtn.onclick=()=>{if(confirm("Archive this group gift? It will be hidden unless Show archived groups is on, and it will be unable to take chip-ins until you unarchive it. Money already collected does not change."))
+    else if(groupCanArchive(g)){archBtn.className="grey";archBtn.textContent="Archive group";
+      archBtn.onclick=()=>{if(confirm("Archive this group gift? It will be hidden unless Show archived groups is on, and it will be unable to take chip-ins until you unarchive it."))
         groupAct("staff-group-archive",{groupId:g.id});};}
+    else{archBtn.className="grey";archBtn.textContent="Pending deposit — cannot archive";
+      archBtn.disabled=true;archBtn.title="Pending deposit — cannot archive";}
     linkActions.appendChild(archBtn);body.appendChild(linkActions);
     const linkText=document.createElement("p");
     linkText.innerHTML="<small></small>";

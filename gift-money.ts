@@ -2681,9 +2681,10 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
   if (action === "staff-group-archive" || action === "staff-group-unarchive") {
-    // Archiving hides the group on the staff page AND blocks new
-    // chip-ins (group-chip / manual claim check archived_at).
-    // Money already collected does not change; unarchive reopens.
+    // Archive rule (Mike Dec 22 2026): a $0 group can archive/hide;
+    // collected >$0 with no deposit yet CANNOT archive (pending
+    // deposit always shows, e.g. Muriel $150/$225); deposited /
+    // completed can archive. Archiving also blocks new chip-ins.
     const archiving = action === "staff-group-archive";
     const gid = clean(b.groupId, 60);
     const { data: group } = await db.from("gift_groups").select("*").eq("id", gid).maybeSingle();
@@ -2692,11 +2693,22 @@ async function staffGroupAction(req: Request, b: any, ip: string, action: string
       return json(req, { ok: true, message: "Already archived." });
     if (!archiving && !group.archived_at)
       return json(req, { ok: true, message: "Not archived." });
-    const { error } = await db.from("gift_groups").update({
+    if (archiving) {
+      const collected = groupCollected(await groupRows(gid));
+      const deposited = group.status === "completed" && !!group.final_order_id;
+      if (collected > 0 && !deposited)
+        return fail(req, `Pending deposit — cannot archive. This group has ${money(collected)} ` +
+          "collected and the deposit was not made yet. Close/deposit it first, then archive.", 409);
+    }
+    let q = db.from("gift_groups").update({
       archived_at: archiving ? new Date().toISOString() : null,
       archived_by: archiving ? staff.name : null,
       updated_at: new Date().toISOString(),
-    }).eq("id", gid);
+    }).eq("id", gid).eq("status", group.status);
+    q = archiving ? q.is("archived_at", null) : q.eq("archived_at", group.archived_at);
+    const { data: updated, error } = await q.select("id").maybeSingle();
+    if (!error && !updated)
+      return fail(req, "This group just changed. Load group gifts again and retry.", 409);
     if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
     await audit(archiving ? "gift-group-archived" : "gift-group-unarchived",
       `gift:${group.public_code}`, { by: staff.name, status: group.status });

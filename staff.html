@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<!-- Staff boxes LIVE v=20261222ac. Mike approved Dec 22 2026 ("much easier").
+<!-- Staff boxes LIVE v=20261222ad. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -92,7 +92,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="ordersList"></div></section>
 
 <section class="view" id="v-groups"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">👥 Group gifts</div><p class="vsub">One box per group. Money inside belongs to that group. Open groups always show, even if archived.</p>
+<div class="vtitle">👥 Group gifts</div><p class="vsub">One box per group. A group with money collected cannot be archived until the deposit is made — it always shows. $0 groups and deposited groups can be archived.</p>
 <label class="check"><input type="checkbox" id="showArchivedGroups"> Show archived</label>
 <div id="groupsList"></div></section>
 
@@ -200,7 +200,10 @@ function demoData(){
     {id:"g2",code:"GG-DEMO02",status:"completed",archived:false,finalOrderId:"3",title:"Muriel's Gift",
      recipientName:"Muriel B.",recipientPhone:"9175552210",organizerName:"Michelle B.",organizerPhone:"7185553333",
      goal:"$75",collected:"$75",deadlineAt:now,error:"",createdAt:now,
-     contributions:[{id:"c4",code:"GC-DEMO04",status:"paid",name:"Michelle B.",phone:"7185553333",message:"",amount:"$75",paymentMethod:"stripe",paymentAmount:"$75",fee:"$0"}]}],
+     contributions:[{id:"c4",code:"GC-DEMO04",status:"paid",name:"Michelle B.",phone:"7185553333",message:"",amount:"$75",paymentMethod:"stripe",paymentAmount:"$75",fee:"$0"}]},
+    {id:"g3",code:"GG-DEMO03",status:"open",archived:true,archivedBy:"Mike",finalOrderId:null,title:"Test Group $0",
+     recipientName:"Test Recipient",recipientPhone:"9175550003",organizerName:"Test Buyer",organizerPhone:"7185550003",
+     goal:"$100",collected:"$0",deadlineAt:now,error:"",createdAt:now,contributions:[]}],
    births:[
     {code:"BN-DEMO01",status:"pending",parentName:"Cohen family",cell:"9175554821",cellLast4:"4821",
      babyName:"",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,
@@ -258,7 +261,9 @@ function demoApi(action,body){
     if(c&&action==="staff-group-confirm")c.status="paid";
     if(c&&action==="staff-group-cancel")c.status="cancelled";
     if(g.id===body.groupId&&action==="staff-group-close")g.status="completed";
-    if(g.id===body.groupId&&action==="staff-group-archive")g.archived=true;
+    if(g.id===body.groupId&&action==="staff-group-archive"){
+      if(!groupCanArchive(g))return Promise.reject(new Error("Pending deposit — cannot archive. This group has "+g.collected+" collected and the deposit was not made yet."));
+      g.archived=true;}
     if(g.id===body.groupId&&action==="staff-group-unarchive")g.archived=false;}
   const b=D.births.find(x=>x.code===body.code);
   if(b&&action==="staff-birth-approve"&&body.target==="friend"){b.friendStatus="active";
@@ -313,7 +318,10 @@ $("showArchivedBirths").onchange=(e)=>{showArchivedBirths=e.target.checked;rende
 $("showArchivedGroups").onchange=(e)=>{showArchivedGroups=e.target.checked;renderAll();};
 /* ---------- load + counts ---------- */
 const singles=()=>DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived);
-const openGroups=()=>DATA.groups.filter(g=>g.status==="open");
+const groupCanArchive=(g)=>moneyNum(g.collected)<=0||g.status==="completed";
+const groupPendingDeposit=(g)=>moneyNum(g.collected)>0&&g.status!=="completed";
+const groupShown=(g)=>showArchivedGroups||!g.archived||groupPendingDeposit(g);
+const openGroups=()=>DATA.groups.filter(g=>["open","completing","needs_staff"].includes(g.status)&&groupShown(g));
 const orderActionNeeded=(o)=>["manual_pending","needs_staff","refund_flagged","paid","fulfilling"].includes(o.status)||(o.status==="fulfilled"&&["manual_pending","failed"].includes(o.textStatus))||o.noteStatus==="failed";
 const birthWaiting=(r)=>!r.archived&&(r.status==="pending"||r.status==="needs_staff"||r.status==="announcement_approved"||r.couponStatus==="needs_staff"||r.friendStatus==="needs_staff"||(r.submittedBy==="friend"&&r.status!=="rejected"&&(!r.friendCode||!r.couponCode)));
 const textWaiting=(o)=>o.status==="fulfilled"&&!o.archived&&
@@ -445,9 +453,11 @@ function groupCard(g){
       '" data-name="'+esc(g.recipientName)+'">Close — deposit '+esc(g.collected)+"</button>");
   if(g.archived)
     a.push('<button class="btn green" data-act="staff-group-unarchive" data-gid="'+esc(g.id)+'">Unarchive — show group</button>');
-  else
+  else if(groupCanArchive(g))
     a.push('<button class="btn grey" data-act="staff-group-archive" data-gid="'+esc(g.id)+
-      '" data-confirm="Archive this group? It cannot take chip-ins until unarchived. Money collected does not change.">Archive</button>');
+      '" data-confirm="Archive this group? It will be hidden unless Show archived is on, and it cannot take chip-ins until unarchived.">Archive</button>');
+  else
+    a.push('<button class="btn grey" disabled title="Pending deposit — cannot archive">Pending deposit — cannot archive</button>');
   h+='<div class="actions">'+a.join("")+"</div></div>";
   return h;
 }
@@ -577,7 +587,7 @@ function renderAll(){
   const ord=DATA.orders.filter(o=>o.paymentMethod!=="group"&&(showArchivedOrders||!o.archived));
   $("ordersList").innerHTML=ord.length?ord.map(orderCard).join("")
     :empty(showArchivedOrders?"No gift orders found.":"No gift orders found. Archived gifts are hidden.");
-  const groupsShown=DATA.groups.filter(g=>showArchivedGroups||!g.archived||g.status==="open");
+  const groupsShown=DATA.groups.filter(groupShown);
   $("groupsList").innerHTML=groupsShown.length?groupsShown.map(groupCard).join(""):empty("No group gifts.");
   const birthsShown=DATA.births.filter(r=>showArchivedBirths||!r.archived);
   $("birthList").innerHTML=birthsShown.length?birthsShown.map(birthCard).join(""):empty(showArchivedBirths?"No birth announcements yet.":"No birth announcements. Archived births are hidden.");
