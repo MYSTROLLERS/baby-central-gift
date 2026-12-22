@@ -27,6 +27,34 @@ input.bad{border-color:#c2437f;background:#fdf2f7}
 .balResult.good{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
 .balResult.owed{background:#fff8e6;border:1px solid #f0d48a;color:#7a5a00}
 .balResult .amt{font-size:26px;font-weight:800}
+/* Color groups (Mike approved sample Dec 21 2026): everything inside
+   one colored box belongs to that group. New color = different group,
+   even for the same person. Single gifts are grey. */
+.legend{background:#fff;border:1px solid #e3e3e3;border-radius:16px;padding:14px 16px;margin:12px 0}
+.legend b{display:block;margin-bottom:8px}
+.chip{display:inline-block;border-radius:999px;padding:5px 12px;font-weight:800;font-size:14px;margin:3px 4px 3px 0;border:2px solid}
+.chip.c-blue{background:#e8f3fd;border-color:#2f7fc4;color:#14507a}
+.chip.c-pink{background:#fdeef6;border-color:#c2437f;color:#7c1d4c}
+.chip.c-green{background:#eefaf2;border-color:#2e9e62;color:#14532d}
+.chip.c-orange{background:#fff4e0;border-color:#d97706;color:#7a3e00}
+.chip.single{background:#f1f1f1;border-color:#999;color:#444}
+.legend p{margin:8px 0 0;color:#555;font-size:15px;line-height:1.45}
+.glabel{display:inline-block;color:#fff;font-weight:900;border-radius:999px;padding:5px 14px;font-size:15px;letter-spacing:.03em;margin:0 6px 8px 0;background:#666}
+.group-card{border:3px solid var(--gc);border-radius:18px;padding:0;overflow:hidden}
+.group-card .ghead{background:var(--gsoft);padding:14px 16px}
+.group-card .glabel{background:var(--gc)}
+.group-card .gtitle{font-size:20px;font-weight:800;margin:2px 0}
+.group-card .bar{height:12px;background:#fff;border:1.5px solid #ccc;border-radius:999px;margin:10px 0 4px;overflow:hidden}
+.group-card .bar i{display:block;height:100%;background:var(--gc)}
+.group-card .gbody{padding:6px 16px 16px}
+.group-card .payments-title{margin:10px 0 4px;font-size:15px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#555}
+.group-card .pay-row{border-left:8px solid var(--gc);background:var(--gpay);border-radius:10px;padding:10px 12px;margin:10px 0}
+.group-card .gnote{border-radius:12px;padding:12px 14px;font-weight:700;margin-top:10px;line-height:1.45;background:var(--gsoft);color:var(--gdeep)}
+.group-card button.alt{background:var(--gsoft);color:var(--gdeep)}
+.single-card{border:2px solid #bbb;border-left:10px solid #999}
+.group-order-card{border:3px solid var(--gc);border-left:10px solid var(--gc)}
+.group-order-card .glabel{background:var(--gc)}
+@media(max-width:480px){.group-card .gtitle{font-size:18px}}
 </style>
 </head>
 <body>
@@ -100,6 +128,14 @@ input.bad{border-color:#c2437f;background:#fdf2f7}
   <div id="list"></div>
   <section class="card hidden" id="groupCard">
     <b>Group gifts</b>
+    <div class="legend"><b>How to read the colors</b>
+      <span class="chip c-blue">● GROUP 1 — blue</span>
+      <span class="chip c-pink">● GROUP 2 — pink</span>
+      <span class="chip c-green">● GROUP 3 — green</span>
+      <span class="chip c-orange">● GROUP 4 — orange</span>
+      <span class="chip single">● SINGLE GIFT — grey</span>
+      <p>Everything inside one colored box belongs to that group: the group name, the people who paid, and the buttons. A new color means a different group — even for the same person. Colors repeat after Group 6, so always check the Group number too.</p>
+    </div>
     <p><small>Hidden link: gift.mystrollers.com/group.html — Venmo/Zelle chips count only after you see the payment.</small></p>
     <label class="check"><input type="checkbox" id="showArchivedGroups"> Show archived groups</label>
     <p><button id="groupsBtn" class="alt" style="width:100%">Load group gifts</button></p>
@@ -295,6 +331,18 @@ $("balBtn").onclick=checkBalance;
   $(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();checkBalance();}});
   $(id).addEventListener("input",()=>$(id).classList.remove("bad"));
 });
+const GROUP_COLORS=[
+  {name:"BLUE",main:"#2f7fc4",soft:"#e8f3fd",pay:"#f4faff",deep:"#14507a"},
+  {name:"PINK",main:"#c2437f",soft:"#fdeef6",pay:"#fff5fa",deep:"#7c1d4c"},
+  {name:"GREEN",main:"#2e9e62",soft:"#eefaf2",pay:"#f4fbf6",deep:"#14532d"},
+  {name:"ORANGE",main:"#d97706",soft:"#fff4e0",pay:"#fffaf0",deep:"#7a3e00"},
+  {name:"PURPLE",main:"#7c5cbf",soft:"#f0eafd",pay:"#f8f5ff",deep:"#3f2a73"},
+  {name:"TEAL",main:"#0e8a8a",soft:"#e6f6f6",pay:"#f2fbfb",deep:"#075e5e"}];
+function groupColor(i){return GROUP_COLORS[i%GROUP_COLORS.length];}
+function paintGroup(card,col){card.style.setProperty("--gc",col.main);
+  card.style.setProperty("--gsoft",col.soft);card.style.setProperty("--gpay",col.pay);
+  card.style.setProperty("--gdeep",col.deep);}
+function moneyNum(t){const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;}
 function badge(status){
   const map={fulfilled:["Done","good"],needs_staff:["Needs staff","bad"],
     manual_pending:["PENDING — CHECK PAYMENT","wait"],
@@ -307,10 +355,18 @@ function render(orders){
   const list=$("list"); list.innerHTML="";
   if(!orders.length){list.innerHTML='<section class="card">'+
     ($("status").value==="group"?"No completed group gifts found. Open group gifts are in Group gifts below.":"No gifts found.")+'</section>';return;}
+  let groupOrderIdx=0;
   orders.forEach((o)=>{
-    const card=document.createElement("section"); card.className="card";
+    const card=document.createElement("section");
+    const isGroupOrder=o.paymentMethod==="group";
+    card.className="card "+(isGroupOrder?"group-order-card":"single-card");
+    let orderLabel;
+    if(isGroupOrder){const col=groupColor(groupOrderIdx++);paintGroup(card,col);
+      orderLabel="GROUP GIFT · "+col.name;}
+    else orderLabel="SINGLE GIFT · GREY";
     const when=o.createdAt?new Date(o.createdAt).toLocaleString():"";
-    card.innerHTML="<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+(o.archived?' <span class="badge">Archived</span>':"")+"</div>"+
+    card.innerHTML='<span class="glabel">'+orderLabel+"</span>"+
+      "<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+(o.archived?' <span class="badge">Archived</span>':"")+"</div>"+
       "<small>"+o.code+(o.checkoutCode?" · bought together "+o.checkoutCode+" (pay once)":"")+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
       "<br>Paid by: "+(o.paymentMethod==="venmo"?"Venmo — check "+o.paymentAmount+" (incl. "+o.fee+" fee)"
         :o.paymentMethod==="zelle"?"Zelle — check "+o.paymentAmount
@@ -415,29 +471,41 @@ function renderGroups(groups){
   const list=$("groupList");list.innerHTML="";
   if(!groups.length){list.innerHTML="<p><small>No group gifts"+
     ($("showArchivedGroups").checked?"":" (archived groups are hidden)")+".</small></p>";return;}
-  groups.forEach(g=>{
-    const card=document.createElement("section");card.className="card";
-    const head=document.createElement("div");
-    head.innerHTML="<b></b> "+badge(g.status==="completed"?"fulfilled":g.status==="open"?"manual_pending":g.status)+
+  groups.forEach((g,gi)=>{
+    const col=groupColor(gi),gnum=gi+1;
+    const card=document.createElement("section");card.className="card group-card";
+    paintGroup(card,col);
+    const head=document.createElement("div");head.className="ghead";
+    const plainStatus=g.status==="completed"
+      ?'<span class="badge good">DONE — DEPOSITED</span>'
+      :g.status==="open"
+      ?'<span class="badge wait">PENDING — NOT DEPOSITED YET</span>'
+      :badge(g.status);
+    head.innerHTML='<span class="glabel">GROUP '+gnum+" · "+col.name+"</span>"+plainStatus+
+      '<div class="gtitle"><b></b></div>'+
       (g.archived?' <span class="badge">Archived</span>':"")+
       "<br><small>"+g.code+" · collected "+g.collected+" of "+g.goal+
       " · for "+g.recipientName+" "+g.recipientPhone+
       "<br>Organizer "+g.organizerName+" "+g.organizerPhone+
       (g.deadlineAt?" · finish by "+new Date(g.deadlineAt).toLocaleDateString():"")+"</small>"+
+      '<div class="bar"><i style="width:'+
+        (moneyNum(g.goal)>0?Math.min(100,Math.round(moneyNum(g.collected)/moneyNum(g.goal)*100)):0)+
+        '%"></i></div><small>Collected <b>'+g.collected+"</b> of "+g.goal+" goal</small>"+
       (g.error?'<p style="color:#8a1f1f"></p>':"");
     head.querySelector("b").textContent=g.title+" — "+g.collected+" of "+g.goal;
     if(g.error)head.querySelector("p").textContent=g.error;
     card.appendChild(head);
+    const body=document.createElement("div");body.className="gbody";card.appendChild(body);
     const groupLink="https://gift.mystrollers.com/group.html?g="+encodeURIComponent(g.code);
     const linkActions=document.createElement("div");linkActions.className="actions";
     const copyBtn=document.createElement("button");copyBtn.className="alt";
-    copyBtn.textContent="Copy group link";
+    const copyLabel="Copy Group "+gnum+" link";copyBtn.textContent=copyLabel;
     copyBtn.onclick=async()=>{
       try{ await navigator.clipboard.writeText(groupLink); }
       catch(e){ const t=document.createElement("textarea"); t.value=groupLink;
         document.body.appendChild(t); t.focus(); t.select(); document.execCommand("copy"); t.remove(); }
       copyBtn.textContent="Copied!"; show("ok","Group link copied: "+groupLink);
-      setTimeout(()=>{copyBtn.textContent="Copy group link";},2500);
+      setTimeout(()=>{copyBtn.textContent=copyLabel;},2500);
     };
     linkActions.appendChild(copyBtn);
     const archBtn=document.createElement("button");
@@ -446,14 +514,16 @@ function renderGroups(groups){
     else{archBtn.className="grey";archBtn.textContent="Archive group";
       archBtn.onclick=()=>{if(confirm("Archive this group gift? It will be hidden unless Show archived groups is on, and it will be unable to take chip-ins until you unarchive it. Money already collected does not change."))
         groupAct("staff-group-archive",{groupId:g.id});};}
-    linkActions.appendChild(archBtn);card.appendChild(linkActions);
+    linkActions.appendChild(archBtn);body.appendChild(linkActions);
     const linkText=document.createElement("p");
     linkText.innerHTML="<small></small>";
     linkText.querySelector("small").textContent=groupLink;
-    card.appendChild(linkText);
+    body.appendChild(linkText);
+    const payTitle=document.createElement("div");payTitle.className="payments-title";
+    payTitle.textContent="Payments in Group "+gnum+" ("+col.name.toLowerCase()+")";
+    body.appendChild(payTitle);
     (g.contributions||[]).forEach(c=>{
-      const row=document.createElement("div");
-      row.style.cssText="border-top:1px solid #eee;padding:10px 0";
+      const row=document.createElement("div");row.className="pay-row";
       row.innerHTML="<b>"+c.amount+"</b> from <b></b> "+badge(c.status)+
         "<br><small>"+c.code+" · "+c.phone+" · paid by "+
         (c.paymentMethod==="venmo"?"Venmo — check "+c.paymentAmount+" (incl. "+c.fee+" fee)"
@@ -487,7 +557,7 @@ function renderGroups(groups){
             groupAct("staff-group-cancel",{contributionId:c.id});});
         row.appendChild(actions);
       }
-      card.appendChild(row);
+      body.appendChild(row);
     });
     if(g.status==="open"&&!g.archived){
       const actions=document.createElement("div");actions.className="actions";
@@ -517,8 +587,17 @@ function renderGroups(groups){
         const ok=await groupAct("staff-group-close",{groupId:g.id});
         if(!ok){b.disabled=false;b.textContent=closeLabel;}
       };
-      actions.appendChild(b);card.appendChild(actions);
+      actions.appendChild(b);body.appendChild(actions);
     }
+    const note=document.createElement("div");note.className="gnote";
+    note.textContent=col.name.charAt(0)+col.name.slice(1).toLowerCase()+
+      " box = Group "+gnum+" only. "+
+      (g.status==="completed"
+        ?"This "+g.collected+" is already in "+g.recipientName+"'s account."
+        :g.status==="open"
+        ?"This "+g.collected+" is NOT in "+g.recipientName+"'s account yet."
+        :"Check the status above before telling the customer.");
+    body.appendChild(note);
     list.appendChild(card);
   });
 }
