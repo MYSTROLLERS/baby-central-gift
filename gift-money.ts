@@ -2152,8 +2152,8 @@ const paidContributorKeys = (rows: any[]) => new Set(rows
   .map((r) => digits(r.contributor_phone) || clean(r.contributor_name, 60).toLowerCase())
   .filter(Boolean));
 const GROUP_NEEDS_TWO =
-  "A group gift needs at least 2 people. Please share the link and invite " +
-  "another person to chip in, or give by yourself instead.";
+  "A group gift needs at least 2 people. Enter an amount less than the " +
+  "gift amount. Please share the link and invite another person to chip in.";
 
 async function emailGroup(group: any, headline: string, extra = "") {
   if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return;
@@ -2404,12 +2404,11 @@ async function groupChip(req: Request, b: any, ip: string) {
     return fail(req, "This group gift just reached its goal. Thank you!"); }
   if (remaining <= 0)
     return fail(req, "Other chip-ins are being checked right now. Please try again in a little while, or call the store.");
-  if (amountCents > remaining)
-    return fail(req, `Only ${money(remaining)} is left to reach the goal. Please chip in ${money(remaining)} or less.`);
   // One person alone cannot fill the whole goal: if this chip would
-  // reach the goal and paid people + this person would still be <2,
-  // stop before taking money. Leave at least the $10 minimum chip
-  // for a second person.
+  // reach (or pass) the goal and paid people + this person would still
+  // be <2, stop before taking money. Leave at least the $10 minimum
+  // chip for a second person. Check this before the over-remaining
+  // message so a full-amount attempt gets the plain two-people wording.
   const paidKeys = paidContributorKeys(rows);
   const wouldBePeople = new Set([...paidKeys, phone]).size;
   if (groupCollected(rows) + amountCents >= fresh.goal_cents && wouldBePeople < 2) {
@@ -2418,6 +2417,8 @@ async function groupChip(req: Request, b: any, ip: string) {
       ? `${GROUP_NEEDS_TWO} You can chip in up to ${money(maxAlone)} now and leave at least ${money(GROUP_MIN_CHIP)} for another person.`
       : GROUP_NEEDS_TWO);
   }
+  if (amountCents > remaining)
+    return fail(req, `Only ${money(remaining)} is left to reach the goal. Please chip in ${money(remaining)} or less.`);
   const [rlIp, rlPhone] = await Promise.all([
     rateLimited(`gift-group-chip:${ip}`, 20),
     rateLimited(`gift-group-chip:${phone}`, 10)]);
