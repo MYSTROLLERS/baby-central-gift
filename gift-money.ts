@@ -3777,6 +3777,65 @@ async function museMarkTextSent(req: Request, b: any) {
   return json(req, { ok: true, code });
 }
 
+
+// ---------- birth announcement TEST (Mike Dec 21 2026) ----------
+// Test page gift.mystrollers.com/birth-test.html only. Stores the
+// submission in kiosk_audit (event birth-notify-test) and emails staff
+// marked TEST. No customer text is ever sent from here. Photo (optional,
+// resized in browser) is attached to the staff email only, not stored.
+async function birthNotify(req: Request, b: any, ip: string) {
+  if (await rateLimited(`birth-notify:${ip}`, 10))
+    return fail(req, "Too many tries. Please wait a little and try again.", 429);
+  const parent = clean(b?.parentName, 100);
+  const cell = digits(b?.cell);
+  const baby = clean(b?.babyName, 100);
+  const kind = clean(b?.kind, 20).toLowerCase();
+  const birthDate = clean(b?.birthDate, 10);
+  const tvOk = b?.tvPermission === true;
+  const textOk = b?.welcomeText === true;
+  if (!parent) return fail(req, "Please enter parent name.");
+  if (cell.length !== 10) return fail(req, "Please enter a 10-digit cell number.");
+  if (!baby) return fail(req, "Please enter baby name.");
+  if (!["boy", "girl", "twins"].includes(kind))
+    return fail(req, "Please choose Boy, Girl, or Twins.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || isNaN(Date.parse(birthDate)))
+    return fail(req, "Please enter birth date.");
+  let photo: { filename: string; content: string } | null = null;
+  const rawPhoto = String(b?.photoBase64 ?? "");
+  if (rawPhoto) {
+    if (rawPhoto.length > 1_600_000 || !/^[A-Za-z0-9+/=]+$/.test(rawPhoto))
+      return fail(req, "Photo is too big. Please try a smaller photo, or send without a photo.");
+    photo = { filename: "baby-photo.jpg", content: rawPhoto };
+  }
+  const code = "BN-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+  const detail = { code, test: true, parentName: parent, cell, babyName: baby,
+    kind, birthDate, tvPermission: tvOk, welcomeText: textOk,
+    photoAttached: !!photo, submittedAt: new Date().toISOString() };
+  const { error } = await db.from("kiosk_audit")
+    .insert({ event: "birth-notify-test", rate_key: `birth-notify:${ip}`, detail });
+  if (error) { logDbError("birth-notify-store", error); return fail(req, GENERIC, 500); }
+  let emailed = false;
+  if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
+    const rows: [string, string][] = [
+      ["TEST submission", code], ["Parent", parent], ["Cell", cell],
+      ["Baby", baby], ["Boy/Girl/Twins", kind], ["Birth date", birthDate],
+      ["Babies TV board", tvOk ? "YES" : "No"],
+      ["Welcome text opt-in", textOk ? "YES (do not text yet - test)" : "No"],
+      ["Photo", photo ? "Attached" : "None"],
+    ];
+    emailed = await sendResend({ from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+      subject: `TEST - Birth announcement: ${baby} (${kind}) - ${code}`,
+      text: ["TEST birth announcement - not live, do not text customer.", "",
+        ...rows.map(([k, v]) => `${k}: ${v}`)].join("\n"),
+      html: `<h2>TEST - Birth announcement</h2><p>Test page only. Do not text the customer yet.</p><table>` +
+        rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
+        `</table>`,
+      ...(photo ? { attachments: [photo] } : {}) });
+  }
+  return json(req, { ok: true, code, stored: true, staffEmailed: emailed,
+    test: true, customerTextSent: false });
+}
+
 // ---------- main ----------
 Deno.serve(async (req: Request) => {
   const ip = clientIp(req);
@@ -3805,9 +3864,11 @@ Deno.serve(async (req: Request) => {
         balanceLookupConfigured: true,
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
         multiGiftConfigured: true,
+        birthNotifyConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
+      case "birth-notify": return await birthNotify(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);
       case "sample-emails": return await sampleEmails(req, b);
