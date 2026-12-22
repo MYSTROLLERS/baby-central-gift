@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff — Boxes (Test)</title>
-<!-- Staff boxes test v=20261222r. Sample approved by Mike Dec 22 2026.
+<!-- Staff boxes test v=20261222v. Sample approved by Mike Dec 22 2026.
      TEST page, REAL data: same staff login/session and same backend
      actions as staff.html / birth-staff.html. Old staff page untouched. -->
 <style>
@@ -191,7 +191,12 @@ function demoData(){
     {code:"BN-DEMO02",status:"approved",parentName:"Levy family",cell:"9175557777",cellLast4:"7777",
      babyName:"",kind:"twins_girls",birthDate:"2026-12-18",parentConfirm:true,tvPermission:true,
      whatsappPermission:false,welcomeText:true,photoAttached:false,duplicateWarning:"",error:"",
-     couponCode:"BABY-100020",coupon:"$20",couponStatus:"active",couponExpiresAt:"2027-03-18",createdAt:now}],
+     couponCode:"BABY-022027-1020",coupon:"$20",couponStatus:"active",couponExpiresAt:"2027-02-20",createdAt:now},
+    {code:"BN-DEMO03",status:"pending",submittedBy:"friend",submitterName:"Rachel S.",submitterCell:"7185556666",
+     parentName:"Gold family",cell:"",cellLast4:"",
+     babyName:"",kind:"boy",birthDate:"2026-12-21",parentConfirm:false,tvPermission:false,
+     whatsappPermission:false,welcomeText:false,photoAttached:false,duplicateWarning:"",error:"",
+     couponCode:null,coupon:null,couponStatus:null,couponExpiresAt:null,createdAt:now}],
    registries:[{code:"DEMO01",parents:"Allison Y.",dueDate:"2026-12-25",archived:false,
      wantedQty:21,purchasedQty:8,neededQty:13,totalCents:172000,purchasedCents:64000}],
    regStats:{registries:1}};
@@ -228,9 +233,10 @@ function demoApi(action,body){
     if(g.id===body.groupId&&action==="staff-group-close")g.status="completed";
     if(g.id===body.groupId&&action==="staff-group-archive")g.archived=true;}
   const b=D.births.find(x=>x.code===body.code);
-  if(b&&action==="staff-birth-approve"){b.status="approved";b.couponStatus="active";
-    b.coupon=String(b.kind).indexOf("twins")===0?"$20":"$10";b.couponCode=String(b.kind).indexOf("twins")===0?"BABY-100020":"BABY-100010";
-    b.couponExpiresAt="2027-03-22";}
+  if(b&&action==="staff-birth-approve"&&b.submittedBy==="friend"){b.status="announcement_approved";}
+  else if(b&&action==="staff-birth-approve"){b.status="approved";b.couponStatus="active";
+    b.coupon=String(b.kind).indexOf("twins")===0?"$20":"$10";b.couponCode=String(b.kind).indexOf("twins")===0?"BABY-022027-1020":"BABY-022027-1010";
+    b.couponExpiresAt="2027-02-20";}
   if(b&&action==="staff-birth-reject"){b.status="rejected";b.rejectReason=body.reason||"";}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
 }
@@ -395,9 +401,12 @@ function groupCard(g){
   return h;
 }
 function birthCard(r){
-  const amt=String(r.kind||"").indexOf("twins")===0?"$20":"$10";
+  const friend=r.submittedBy==="friend";
+  const amt=friend?"No gift":String(r.kind||"").indexOf("twins")===0?"$20":"$10";
   const kindLabel={twins_boys:"twin boys 💙💙",twins_girls:"twin girls 🩷🩷",twins_boy_girl:"twin boy + girl 💙🩷",twins:"twins",girl:"girl 🩷",boy:"boy 💙"}[r.kind]||esc(r.kind);
-  const badge=r.status==="pending"?'<span class="badge b-wait">WAITING FOR APPROVE</span>'
+  const badge=friend&&(r.status==="pending"||r.status==="needs_staff")?'<span class="badge b-need">FRIEND POSTED — CALL PARENTS BEFORE POSTING</span>'
+    :r.status==="announcement_approved"?'<span class="badge b-ok">ANNOUNCEMENT APPROVED — NO GIFT CARD</span>'
+    :r.status==="pending"?'<span class="badge b-wait">WAITING FOR APPROVE</span>'
     :r.status==="needs_staff"||r.couponStatus==="needs_staff"?'<span class="badge b-need">HELD — CHECK NAME/CELL</span>'
     :r.status==="approved"?'<span class="badge b-ok">APPROVED — CARD READY ✓</span>'
     :'<span class="badge b-need">REJECTED</span>';
@@ -405,8 +414,10 @@ function birthCard(r){
     '</span><span class="amt">'+amt+'</span></div>'+
     '<div class="meta">Baby '+kindLabel+
     (r.babyName?" "+esc(r.babyName):"")+' · born '+esc(fmtDate(r.birthDate))+
-    ' · cell '+esc(r.cell||("…"+r.cellLast4))+
-    '<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO")+
+    (friend?' · parents cell '+(r.cell?esc(r.cell):"not given"):' · cell '+esc(r.cell||("…"+r.cellLast4)))+
+    (friend?'<br>👋 Friend: <b>'+esc(r.submitterName||"")+'</b> · friend cell '+esc(r.submitterCell||"")+
+      '<br>NO gift card. TV / WhatsApp permission NOT valid — call parents before posting.'
+      :'<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO"))+
     ' · Babies TV: '+(r.tvPermission?"YES":"No")+
     ' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")+
     ' · Photo: '+(r.photoAttached?"in staff email":"none")+"</div>"+badge;
@@ -414,8 +425,10 @@ function birthCard(r){
   if(r.error)h+='<div class="note r">'+esc(r.error)+"</div>";
   if(birthWaiting(r)){
     h+='<div class="actions"><button class="btn green" data-act="staff-birth-approve" data-code="'+esc(r.code)+
-      '" data-confirm="Approve '+amt+" BABY gift card for "+esc(r.parentName)+
-      '? This makes a REAL gift card in Lightspeed.">Approve '+amt+' ✓</button>'+
+      (friend?'" data-confirm="Approve announcement only for '+esc(r.parentName)+
+        '? NO gift card. Call the parents before TV / WhatsApp posting.">Approve announcement only ✓</button>'
+      :'" data-confirm="Approve '+amt+" BABY gift card for "+esc(r.parentName)+
+      '? This makes a REAL gift card in Lightspeed.">Approve '+amt+' ✓</button>')+
       '<button class="btn white" data-reject="'+esc(r.code)+'">Reject</button></div>';
   }
   if(r.couponCode){
@@ -425,7 +438,7 @@ function birthCard(r){
     if(r.couponStatus==="active"){
       const first=String(r.parentName||"").split(" ")[0];
       const text="Congratulations "+first+"! 🎉 Your Baby Central welcome gift card code is "+
-        r.couponCode+" ("+(r.coupon||amt)+"). Use it like a gift card on a purchase of $100 or more, within 90 days. Baby Central, 2436 McDonald Ave, 718-372-2229";
+        r.couponCode+" ("+(r.coupon||amt)+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+". Baby Central, 2436 McDonald Ave, 718-372-2229";
       const wa="🎉 Mazal tov "+first+" on your "+({twins_boys:"twin boys",twins_girls:"twin girls",twins_boy_girl:"twin boy and girl",twins:"twins",girl:"baby girl",boy:"baby boy"}[r.kind]||"new baby")+(r.babyName?" "+r.babyName:"")+
         "! Welcome to the Baby Central family 🩷💙";
       h+='<div class="actions">'+copyBtn("Copy text for parents",text,

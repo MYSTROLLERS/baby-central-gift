@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff TEST</title>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222r -->
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222v -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -35,17 +35,18 @@ small{color:#666}
 <div class="stripes"></div><main>
 <div class="testbar">TEST STAFF PAGE — test announcements only, no real gift card, no text sent</div>
 <h1>🎁 Birth Welcome Gift Card — Staff</h1>
-<p class="sub">Parent fills birth announcement → staff approve → <b>BABY-123456</b>
+<p class="sub">Parent fills birth announcement → staff approve → <b>BABY-022027-4839</b>
 Lightspeed gift card $10 (twins $20). <b>BABY code = purchase must be $100 or more.</b>
+The date in the code (MMDDYY) is the expiry date — staff read it right off the code.
 Enter it like a normal gift card in the Lightspeed sale — no redeem step here.
-Expires <b>90 days</b> (staff rule). Name + cell must match or it is held.</p>
+Good <b>60 days from approval</b> (staff rule). Exact expiry date is on the card below, in the Lightspeed gift card name/description, and in the customer note. Name + cell must match or it is held.</p>
 <div id="msg" class="msg"></div>
 
 <section class="card" id="loginCard">
   <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
   <label>Password</label><input id="password" type="password" autocomplete="current-password">
   <p><button id="loginBtn" style="width:100%">Log in</button></p>
-  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222r">Open demo with sample rows</a> (no login, nothing saved).</small></p>
+  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222v">Open demo with sample rows</a> (no login, nothing saved).</small></p>
 </section>
 
 <section class="hidden" id="queueWrap">
@@ -75,7 +76,8 @@ var demoRows=[
  {code:"BN-DEMO01",mode:"test",status:"pending",parentName:"Sarah Cohen",cellLast4:"1234",babyName:"Chana",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
  {code:"BN-DEMO02",mode:"test",status:"pending",parentName:"Rachel Levi",cellLast4:"5678",babyName:"",kind:"twins_boy_girl",birthDate:"2026-12-21",parentConfirm:true,tvPermission:false,whatsappPermission:false,welcomeText:true,photoAttached:false,matchStatus:"test",matchedName:"",duplicateWarning:"Same cell got a welcome gift card before (2025-06-01) - another baby is allowed, staff check.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
  {code:"BN-DEMO03",mode:"test",status:"needs_staff",parentName:"Someone Else",cellLast4:"9999",babyName:"Baby",kind:"boy",birthDate:"2026-12-19",parentConfirm:true,tvPermission:true,whatsappPermission:false,welcomeText:false,photoAttached:false,matchStatus:"name_mismatch",matchedName:"Different Name",duplicateWarning:"",error:"Held: cell belongs to a different name in Lightspeed. Call the parents to confirm.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
- {code:"BN-DEMO04",mode:"test",status:"approved",parentName:"Miriam Gold",cellLast4:"4321",babyName:"Yosef",kind:"boy",birthDate:"2026-12-15",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:"BABY-100010",coupon:"$10",couponCents:1000,couponMin:"$100",couponStatus:"active",couponExpiresAt:new Date(Date.now()+90*864e5).toISOString(),decidedBy:"Frieda",createdAt:new Date().toISOString()}
+ {code:"BN-DEMO04",mode:"test",status:"approved",parentName:"Miriam Gold",cellLast4:"4321",babyName:"Yosef",kind:"boy",birthDate:"2026-12-15",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:"BABY-022027-1010",coupon:"$10",couponCents:1000,couponMin:"$100",couponStatus:"active",couponExpiresAt:new Date(Date.now()+60*864e5).toISOString(),decidedBy:"Frieda",createdAt:new Date().toISOString()},
+ {code:"BN-DEMO05",mode:"test",status:"pending",submittedBy:"friend",submitterName:"Rachel S.",submitterCell:"7185556666",parentName:"Gold family",cell:"",cellLast4:"",babyName:"",kind:"boy",birthDate:"2026-12-21",parentConfirm:false,tvPermission:false,whatsappPermission:false,welcomeText:false,photoAttached:false,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()}
 ];
 function demoApi(action,body){
   if(action==="staff-birth-list")return Promise.resolve({ok:true,mode:"test",
@@ -84,17 +86,19 @@ function demoApi(action,body){
   var row=demoRows.find(function(r){return r.code===body.code});
   if(action==="staff-birth-approve"&&row){
     if(row.status==="needs_staff")return Promise.reject(new Error("Held: this cell is under a different name. Call the parents before approving."));
-    row.status="approved";row.couponCode="BABY-"+String(100000+Math.floor(Math.random()*900000));
+    if(row.submittedBy==="friend"){row.status="announcement_approved";row.decidedBy="Demo";return Promise.resolve({ok:true,announcement:row,message:"Announcement approved only. NO gift card. Call the parents before TV / WhatsApp posting."});}
+    row.status="approved";row.couponExpiresAt=new Date(Date.now()+60*864e5).toISOString();
+    var _e=new Date(row.couponExpiresAt);row.couponCode="BABY-"+String(_e.getUTCMonth()+1).padStart(2,"0")+String(_e.getUTCDate()).padStart(2,"0")+String(_e.getUTCFullYear()).slice(2)+"-"+String(Math.floor(Math.random()*10000)).padStart(4,"0");
     row.couponCents=isTwins(row.kind)?2000:1000;row.coupon="$"+(row.couponCents/100);
-    row.couponStatus="active";row.couponExpiresAt=new Date(Date.now()+90*864e5).toISOString();row.decidedBy="Demo";
-    return Promise.resolve({ok:true,announcement:row,message:"TEST gift card "+row.couponCode+": "+row.coupon+" Lightspeed gift card, purchase $100 or more, expires in 90 days. Test only - no real gift card made, no text sent."});
+    row.couponStatus="active";row.decidedBy="Demo";
+    return Promise.resolve({ok:true,announcement:row,message:"TEST gift card "+row.couponCode+": "+row.coupon+" Lightspeed gift card, purchase $100 or more, expires "+fmtDate(row.couponExpiresAt)+". Test only - no real gift card made, no text sent."});
   }
   if(action==="staff-birth-reject"&&row){row.status="rejected";row.rejectReason=body.reason;
     return Promise.resolve({ok:true,announcement:row,message:"Rejected. No gift card, nothing sent to the parents."});}
   return Promise.reject(new Error("Demo: unknown action"));
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222r";
+var PAGE_VERSION="20261222v";
 function fmtDate(v){
   var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");
@@ -106,17 +110,21 @@ function isTwins(k){return String(k||"").indexOf("twins")===0}
 function kindLabel(k){return k==="twins_boys"?"💙💙 Twin boys ($20)":k==="twins_girls"?"🩷🩷 Twin girls ($20)":k==="twins_boy_girl"?"💙🩷 Twin boy + girl ($20)":k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
 function kindWa(k){return k==="twins_boys"?"twin boys":k==="twins_girls"?"twin girls":k==="twins_boy_girl"?"twin boy and girl":k==="twins"?"twins":k==="girl"?"baby girl":"baby boy"}
 function card(r){
-  var badge=r.status==="pending"?'<span class="badge wait">WAITING FOR APPROVAL</span>'
+  var friend=r.submittedBy==="friend";
+  var badge=friend&&(r.status==="pending"||r.status==="needs_staff")?'<span class="badge hold">FRIEND POSTED — CALL PARENTS BEFORE POSTING</span>'
+    :r.status==="announcement_approved"?'<span class="badge good">ANNOUNCEMENT APPROVED — NO GIFT CARD</span>'
+    :r.status==="pending"?'<span class="badge wait">WAITING FOR APPROVAL</span>'
     :r.status==="needs_staff"?'<span class="badge hold">HELD — CHECK NAME/CELL</span>'
     :r.status==="approved"&&r.couponStatus==="redeemed"?'<span class="badge">GIFT CARD USED</span>'
     :r.status==="approved"&&(r.couponStatus==="needs_staff"||r.couponStatus==="creating")?'<span class="badge hold">APPROVED — GIFT CARD NEEDS STAFF</span>'
     :r.status==="approved"?'<span class="badge good">APPROVED — GIFT CARD READY</span>'
     :'<span class="badge bad">REJECTED</span>';
   var h='<section class="card"><p>'+badge+' <small>'+esc(r.code)+' · TEST</small></p>'
-    +'<p style="font-size:19px"><b>'+esc(r.parentName)+'</b> · cell …'+esc(r.cellLast4)+'</p>'
+    +'<p style="font-size:19px"><b>'+esc(r.parentName)+'</b> · '+(friend?'parents cell '+(r.cell?esc(r.cell):"not given"):'cell '+esc(r.cell||('…'+r.cellLast4)))+'</p>'
+    +(friend?'<div class="note y">👋 FRIEND POSTED by <b>'+esc(r.submitterName||"friend")+'</b> · friend cell '+esc(r.submitterCell||"not given")+'<br>NO gift card. TV / WhatsApp permission from a friend is NOT valid — call the parents before posting.</div>':"")
     +'<p>Baby: <b>'+esc(r.babyName||"name not given")+'</b> · '+kindLabel(r.kind)
     +' · born '+esc(fmtDate(r.birthDate))+'</p>'
-    +'<p><small>I am the parent: '+(r.parentConfirm?"YES":"NO")
+    +'<p><small>'+(friend?"Posted by friend — no gift card":'I am the parent: '+(r.parentConfirm?"YES":"NO"))
     +' · TV board: '+(r.tvPermission?"YES":"No")
     +' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")
     +' · Text gift card: '+(r.welcomeText?"YES":"No")
@@ -124,7 +132,7 @@ function card(r){
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+'</div>';
   if(r.error)h+='<div class="note r">'+esc(r.error)+'</div>';
   if(r.status==="pending"||r.status==="needs_staff"||r.couponStatus==="needs_staff"){
-    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(isTwins(r.kind)?"$20":"$10")+" gift card")+'</button>'
+    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(friend?"Approve announcement only — no gift card":r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(isTwins(r.kind)?"$20":"$10")+" gift card")+'</button>'
       +'<button class="warn" onclick="rejectIt(\''+r.code+'\')">Reject</button></div>';
   }
   if(r.couponCode){

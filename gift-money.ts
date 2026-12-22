@@ -4032,18 +4032,19 @@ async function museMarkTextSent(req: Request, b: any) {
 
 // ---------- birth welcome BABY gift card (Mike Dec 22 2026) ----------
 // Parent fills birth announcement -> staff approve first -> Lightspeed
-// gift card BABY-123456 $10 (twins $20). Staff know BABY code =
+// gift card BABY-MMDDYY-#### $10 (twins $20), date = expiry.
+// Staff know BABY code =
 // purchase must be $100 or more; customer redeems it like a normal
 // gift card in the Lightspeed sale (NO staff-page redeem step, and
 // Lightspeed itself does not block under-$100 or enforce expiry --
 // both are staff rules, written in the card name/description and the
-// customer note). Expires 90 days after approval (staff rule).
+// customer note). Expires 60 days after approval (staff rule; Mike Dec 22 2026). Cards already issued keep the expiry date stored on their row.
 // Name + cell must match the Lightspeed account or held
 // (needs_staff). Another baby later may get another card; same baby
 // twice blocked. TEST mode: fake BABY code only, never touches
 // Lightspeed, no text. DB columns keep coupon_* names (already live).
 const BIRTH_COUPON_MIN_CENTS = 10000; // staff rule: purchase >= $100
-const BIRTH_COUPON_EXPIRY_DAYS = 90;
+const BIRTH_COUPON_EXPIRY_DAYS = 60;
 const birthIsTwins = (kind: string) => String(kind || "").startsWith("twins");
 const birthCouponCents = (kind: string) => birthIsTwins(kind) ? 2000 : 1000;
 const birthKindLabel = (kind: string) => ({
@@ -4051,16 +4052,49 @@ const birthKindLabel = (kind: string) => ({
   twins_boys: "Twin boys", twins_girls: "Twin girls",
   twins_boy_girl: "Twin boy + girl",
 } as Record<string, string>)[kind] || kind;
-// Mike Dec 22 2026: numbers after BABY- (BABY-123456). Existing
-// letter codes stay valid (validation below still accepts them).
-const birthGiftCardCode = () =>
-  "BABY-" + String(100000 + Math.floor(Math.random() * 900000));
+// Mike Dec 22 2026: expiry date IN the code, numbers only:
+// BABY-MMDDYY-#### (e.g. approved 12-22-2026, expires 02-20-2027
+// -> BABY-022027-4839). Staff read expiry right off the code.
+// #### is random 0000-9999; coupon_code is unique in DB, approve
+// retries a fresh code on a duplicate/unique collision. Existing
+// issued codes (BABY-123456, older letter codes) stay valid and
+// unchanged (validation below still accepts them; retry reuses
+// the stored code, never re-mints).
+const birthGiftCardCode = (expiryIso: string) => {
+  const d = new Date(expiryIso);
+  const mmddyy = String(d.getUTCMonth() + 1).padStart(2, "0") +
+    String(d.getUTCDate()).padStart(2, "0") +
+    String(d.getUTCFullYear()).slice(2);
+  return `BABY-${mmddyy}-` +
+    String(Math.floor(Math.random() * 10000)).padStart(4, "0");
+};
+const birthCodeValid = (code: string) =>
+  /^BABY-\d{6}-\d{4}$/.test(code) || /^BABY-[A-Z0-9]{6}$/.test(code);
 // Human dates MM-DD-YYYY everywhere staff/parents see them (Mike
 // Dec 22 2026); DB/API keep ISO YYYY-MM-DD.
 const birthDateLabel = (iso: string) => {
   const d = new Date(iso);
   return `${String(d.getUTCMonth() + 1).padStart(2, "0")}-` +
     `${String(d.getUTCDate()).padStart(2, "0")}-${d.getUTCFullYear()}`;
+};
+// Expiry = approval calendar date in Brooklyn (America/New_York)
+// + 60 days, stored at noon UTC on that date so the MM-DD-YYYY
+// label is the same everywhere. Good through that date (staff
+// rule). Existing rows keep their stored coupon_expires_at.
+const birthTodayLabel = (now = new Date()) => {
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric",
+    month: "2-digit", day: "2-digit",
+  }).format(now).split("-");
+  return `${m}-${d}-${y}`;
+};
+const birthExpiryIso = (now = new Date()) => {
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric",
+    month: "2-digit", day: "2-digit",
+  }).format(now).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + BIRTH_COUPON_EXPIRY_DAYS, 12))
+    .toISOString();
 };
 // Parent name typed on the form vs Lightspeed account name: at least
 // one name token (len>=3) from the form must appear in the account
@@ -4091,6 +4125,8 @@ async function birthMatchAccount(parentName: string, cell: string) {
 }
 const birthStaffView = (r: any) => ({
   code: r.public_code, mode: r.mode, status: r.status,
+  submittedBy: r.submitted_by === "friend" ? "friend" : "parent",
+  submitterName: r.submitter_name ?? "", submitterCell: r.submitter_cell ?? "",
   parentName: r.parent_name, cell: r.cell, cellLast4: String(r.cell ?? "").slice(-4),
   babyName: r.baby_name, kind: r.kind, birthDate: r.birth_date,
   parentConfirm: !!r.parent_confirm, tvPermission: !!r.tv_permission,
@@ -4151,10 +4187,9 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
   const code = clean(row.coupon_code, 20).toUpperCase();
   const cents = Number(row.coupon_cents) || birthCouponCents(row.kind);
   const amount = cents / 100;
-  if (!customerId || !/^BABY-[A-Z0-9]{6}$/.test(code))
+  if (!customerId || !birthCodeValid(code))
     throw new LsError("birth-setup", 0, "missing matched customer or BABY code");
-  const expiry = birthDateLabel(row.coupon_expires_at ??
-    new Date(Date.now() + BIRTH_COUPON_EXPIRY_DAYS * 86400_000).toISOString());
+  const expiry = birthDateLabel(row.coupon_expires_at ?? birthExpiryIso());
   const rule = `Birth Welcome ${money(cents)} gift card - purchase $100 or more - expires ${expiry}`;
   let cardId = clean(row.ls_credit_account_id, 20);
   if (!cardId) {
@@ -4173,14 +4208,17 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
       .eq("public_code", row.public_code);
     if (error) throw new LsError("birth-save-card", 0,
       `gift card ${code} created in Lightspeed (id ${cardId}) but saving it failed - do not approve again, tell Muse`);
-    // Description carries the staff rule where staff see the card.
-    await ls(`CreditAccount/${cardId}.json`, { method: "PUT",
-      body: JSON.stringify({ description:
-        `${rule}. BABY code: staff check purchase is $100+ before redeeming. Announcement ${row.public_code}.` }),
-    }, "birth-giftcard-description").catch((e) =>
-      console.error("gift-money birth card description failed",
-        e instanceof LsError ? e.lsMessage : ""));
   }
+  // Name + description carry the staff rule where POS staff see
+  // the card. PUT on every create/retry so a card created before
+  // a wording change still shows exact expiry + $100 rule; the
+  // stored coupon_expires_at (original promise) is what prints.
+  await ls(`CreditAccount/${cardId}.json`, { method: "PUT",
+    body: JSON.stringify({ name: rule, description:
+      `${rule}. BABY code: staff check purchase is $100+ and date is on/before ${expiry} before redeeming. Announcement ${row.public_code}.` }),
+  }, "birth-giftcard-description").catch((e) =>
+    console.error("gift-money birth card description failed",
+      e instanceof LsError ? e.lsMessage : ""));
   const cardNow = await ls(`CreditAccount/${cardId}.json`, {}, "birth-giftcard-read");
   const cardAcct = cardNow?.CreditAccount;
   if (!cardAcct || !isTrue(cardAcct.giftCard) || !notArchived(cardAcct))
@@ -4242,7 +4280,7 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
       `gift card balance is ${balance}, expected 0 or ${-amount} - needs staff/Muse`);
   }
   const noteOk = await appendBirthCustomerNote(customerId,
-    `[${birthDateLabel(new Date().toISOString())}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
+    `[${birthTodayLabel()}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
     code);
   return { noteOk };
 }
@@ -4290,7 +4328,7 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
       await audit("birth-welcome-approved", `birth:${code}`,
         { by: staff.name, mode: "live", coupon: row.coupon_code, retry: true });
       return json(req, { ok: true, announcement: birthStaffView(updated ?? row),
-        message: `Gift card ${row.coupon_code} ready in Lightspeed: ${money(row.coupon_cents)}, purchase $100 or more. Text the parents their BABY code (staff send manually).` });
+        message: `Gift card ${row.coupon_code} ready in Lightspeed: ${money(row.coupon_cents)}, purchase $100 or more, expires ${birthDateLabel(row.coupon_expires_at)}. Text the parents their BABY code (staff send manually).` });
     } catch (e) {
       const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
       await db.from("birth_announcements").update({ coupon_status: "needs_staff",
@@ -4300,12 +4338,36 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
     }
   }
   if (row.status === "rejected") return fail(req, "This announcement was rejected.", 409);
+  if (row.submitted_by === "friend") {
+    // Friend posted (Mike Dec 22 2026): approve announcement ONLY.
+    // No gift card ever, no Lightspeed match; TV/WhatsApp consent from
+    // a friend is not valid, staff call the parents before posting.
+    // Status announcement_approved (not approved) so it never blocks
+    // the parents' own later gift-card approval for the same baby.
+    if (row.status === "announcement_approved")
+      return json(req, { ok: true, already: true, announcement: birthStaffView(row),
+        message: "Announcement already approved. No gift card (friend posted). Call the parents before TV / WhatsApp posting." });
+    const nowF = new Date().toISOString();
+    const { data: updF, error: errF } = await db.from("birth_announcements").update({
+      status: "announcement_approved", coupon_code: null, coupon_cents: null,
+      coupon_status: null, tv_permission: false, whatsapp_permission: false,
+      welcome_text: false, decided_by: staff.name, decided_at: nowF,
+      error: null, updated_at: nowF,
+    }).eq("public_code", code).in("status", ["pending", "needs_staff"])
+      .select("*").maybeSingle();
+    if (errF) { logDbError("staff-birth-approve-friend", errF); return fail(req, GENERIC, 500); }
+    if (!updF) return fail(req, "Not waiting for approval (already decided?).", 409);
+    await audit("birth-announcement-approved", `birth:${code}`,
+      { by: staff.name, mode: row.mode, submittedBy: "friend" });
+    return json(req, { ok: true, announcement: birthStaffView(updF),
+      message: "Announcement approved only. NO gift card (friend posted). Call the parents before TV / WhatsApp posting." });
+  }
   if (!row.parent_confirm)
     return fail(req, "Held: form did not confirm 'I am the parent'. Call the parents before approving.", 409);
   // Same baby already approved (same mode+cell+birth date+kind)?
   const { data: dupRows } = await db.from("birth_announcements").select("public_code,coupon_code,kind")
     .eq("mode", row.mode).eq("cell", row.cell).eq("birth_date", row.birth_date)
-    .eq("status", "approved").neq("public_code", code);
+    .eq("status", "approved").not("coupon_code", "is", null).neq("public_code", code);
   const dup = (dupRows ?? []).find((r: any) => r.kind === row.kind ||
     (birthIsTwins(r.kind) && birthIsTwins(row.kind)));
   if (dup) return fail(req,
@@ -4336,15 +4398,16 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
   const couponCents = birthCouponCents(row.kind);
   // Conditional claim pending/needs_staff -> approved: double-tap or
   // two staff mint exactly one coupon.
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const coupon = birthGiftCardCode();
+  const expiresAt = birthExpiryIso(now);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const coupon = birthGiftCardCode(expiresAt);
     const { data: updated, error } = await db.from("birth_announcements").update({
       status: "approved", match_status: row.mode === "live" ? match.matchStatus : "test",
       matched_customer_id: match.customerId, matched_name: match.matchedName,
       coupon_code: coupon, coupon_cents: couponCents,
       coupon_min_cents: BIRTH_COUPON_MIN_CENTS,
       coupon_status: row.mode === "live" ? "creating" : "active",
-      coupon_expires_at: new Date(now.getTime() + BIRTH_COUPON_EXPIRY_DAYS * 86400_000).toISOString(),
+      coupon_expires_at: expiresAt,
       decided_by: staff.name, decided_at: now.toISOString(), error: null,
       updated_at: now.toISOString(),
     }).eq("public_code", code).in("status", ["pending", "needs_staff"])
@@ -4361,7 +4424,7 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
           await audit("birth-welcome-approved", `birth:${code}`,
             { by: staff.name, mode: "live", coupon, couponCents });
           return json(req, { ok: true, announcement: birthStaffView(done ?? updated),
-            message: `Gift card ${coupon} ready in Lightspeed: ${money(couponCents)}, purchase $100 or more, expires in 90 days. Text the parents their BABY code (staff send manually).` });
+            message: `Gift card ${coupon} ready in Lightspeed: ${money(couponCents)}, purchase $100 or more, expires ${birthDateLabel(updated.coupon_expires_at)}. Text the parents their BABY code (staff send manually).` });
         } catch (e) {
           const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
           await db.from("birth_announcements").update({
@@ -4374,7 +4437,7 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
       await audit("birth-welcome-approved", `birth:${code}`,
         { by: staff.name, mode: row.mode, coupon, couponCents });
       return json(req, { ok: true, announcement: birthStaffView(updated),
-        message: `TEST gift card ${coupon}: ${money(couponCents)} Lightspeed gift card, purchase $100 or more, expires in 90 days. Test only - no real gift card made, no text sent.` });
+        message: `TEST gift card ${coupon}: ${money(couponCents)} Lightspeed gift card, purchase $100 or more, expires ${birthDateLabel(updated.coupon_expires_at)}. Test only - no real gift card made, no text sent.` });
     }
     if (error && !/duplicate|unique/i.test(error.message ?? "")) {
       logDbError("staff-birth-approve", error); return fail(req, GENERIC, 500);
@@ -4427,17 +4490,30 @@ async function birthNotify(req: Request, b: any, ip: string) {
   if (await rateLimited(`birth-notify:${ip}`, 10))
     return fail(req, "Too many tries. Please wait a little and try again.", 429);
   const parent = clean(b?.parentName, 100);
-  const cell = digits(b?.cell);
+  // Who is filling (Mike Dec 22 2026): parent (default, old cached
+  // pages) or friend. Friend: NO gift card, TV/WhatsApp consent not
+  // valid (forced off server-side), staff call parents before post.
+  const submittedBy = b?.submittedBy === "friend" ? "friend" : "parent";
+  const isFriend = submittedBy === "friend";
+  const friendName = isFriend ? clean(b?.friendName, 100) : "";
+  const friendCell = isFriend ? digits(b?.friendCell) : "";
+  const cell = digits(b?.parentsCell ?? b?.cell);
   const baby = clean(b?.babyName, 100);
   const kind = clean(b?.kind, 20).toLowerCase();
   const birthDate = clean(b?.birthDate, 10);
-  const tvOk = b?.tvPermission === true;
-  const textOk = b?.welcomeText === true;
-  const parentOk = b?.parentConfirm === true;
-  const waOk = b?.whatsappPermission === true;
+  const tvOk = !isFriend && b?.tvPermission === true;
+  const textOk = !isFriend && b?.welcomeText === true;
+  const parentOk = !isFriend && b?.parentConfirm === true;
+  const waOk = !isFriend && b?.whatsappPermission === true;
   const live = b?.mode === "live";
   if (!parent) return fail(req, "Please enter parents' names.");
-  if (cell.length !== 10) return fail(req, "Please enter a 10-digit cell number.");
+  if (!isFriend && cell.length !== 10)
+    return fail(req, "Please enter a 10-digit cell number.");
+  if (isFriend && cell && cell.length !== 10)
+    return fail(req, "Parents' cell number must be 10 digits, or leave it blank.");
+  if (isFriend && !friendName) return fail(req, "Please enter your name (friend).");
+  if (isFriend && friendCell.length !== 10)
+    return fail(req, "Please enter your 10-digit cell number (friend).");
   if (!["boy", "girl", "twins", "twins_boys", "twins_girls", "twins_boy_girl"].includes(kind))
     return fail(req, "Please choose Boy, Girl, or Twins (twin boys, twin girls, or twin boy + girl).");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || isNaN(Date.parse(birthDate)))
@@ -4445,7 +4521,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
   // Welcome coupon is for the parents only (Mike Dec 22). The test
   // page always sends this; live enforces it once the live page is
   // updated with the checkbox (old live page sends nothing).
-  if (!live && !parentOk)
+  if (!isFriend && b?.submittedBy === "parent" && !parentOk)
     return fail(req, "Please check 'I am the parent' - the welcome gift card is for the parents.");
   let photo: { filename: string; content: string } | null = null;
   const rawPhoto = String(b?.photoBase64 ?? "");
@@ -4455,7 +4531,8 @@ async function birthNotify(req: Request, b: any, ip: string) {
     photo = { filename: "baby-photo.jpg", content: rawPhoto };
   }
   const code = "BN-" + Math.random().toString(36).slice(2, 8).toUpperCase();
-  const detail = { code, test: !live, mode: live ? "live" : "test", parentName: parent, cell, babyName: baby,
+  const detail = { code, test: !live, mode: live ? "live" : "test", submittedBy,
+    friendName, friendCell, parentName: parent, cell, babyName: baby,
     kind, birthDate, tvPermission: tvOk, welcomeText: textOk,
     parentConfirm: parentOk, whatsappPermission: waOk,
     photoAttached: !!photo, submittedAt: new Date().toISOString() };
@@ -4464,26 +4541,37 @@ async function birthNotify(req: Request, b: any, ip: string) {
   // as before; only the staff queue waits for the table.
   let queued = false, duplicateWarning = "";
   {
-    const { data: prior } = await db.from("birth_announcements")
-      .select("public_code,birth_date,kind,status,coupon_code")
-      .eq("mode", live ? "live" : "test").eq("cell", cell)
-      .order("created_at", { ascending: false }).limit(10);
+    const { data: prior } = cell.length === 10
+      ? await db.from("birth_announcements")
+        .select("public_code,birth_date,kind,status,coupon_code")
+        .eq("mode", live ? "live" : "test").eq("cell", cell)
+        .order("created_at", { ascending: false }).limit(10)
+      : { data: [] as any[] };
     const sameBaby = (prior ?? []).find((r: any) =>
-      r.birth_date === birthDate && (r.kind === kind || (birthIsTwins(r.kind) && birthIsTwins(kind))) && r.status === "approved");
-    const earlier = (prior ?? []).find((r: any) => r.status === "approved");
+      r.birth_date === birthDate && (r.kind === kind || (birthIsTwins(r.kind) && birthIsTwins(kind))) && r.status === "approved" && r.coupon_code);
+    const earlier = (prior ?? []).find((r: any) => r.status === "approved" && r.coupon_code);
     if (sameBaby) duplicateWarning =
       `Same baby already approved (${sameBaby.coupon_code}) - no second gift card.`;
     else if (earlier) duplicateWarning =
       `Same cell got a welcome gift card before (${birthDateLabel(earlier.birth_date)}) - another baby is allowed, staff check.`;
-    const { error: qErr } = await db.from("birth_announcements").insert({
+    const queueRow: any = {
       public_code: code, mode: live ? "live" : "test", parent_name: parent,
       cell, baby_name: baby, kind, birth_date: birthDate,
+      submitted_by: submittedBy, submitter_name: friendName,
+      submitter_cell: friendCell,
       parent_confirm: parentOk, tv_permission: tvOk,
       whatsapp_permission: waOk, welcome_text: textOk,
       photo_attached: !!photo, status: "pending",
       match_status: live ? "unchecked" : "test",
       duplicate_warning: duplicateWarning,
-    });
+    };
+    let { error: qErr } = await db.from("birth_announcements").insert(queueRow);
+    if (qErr && !isFriend) {
+      // Pre-migration fallback for parents only (friend rows must keep
+      // submitted_by, so they wait for the migration; email/audit land).
+      const { submitted_by: _sb, submitter_name: _sn, submitter_cell: _sc, ...oldRow } = queueRow;
+      ({ error: qErr } = await db.from("birth_announcements").insert(oldRow));
+    }
     if (qErr) logDbError("birth-welcome-queue", qErr); else queued = true;
   }
   const { error } = await db.from("kiosk_audit")
@@ -4492,18 +4580,21 @@ async function birthNotify(req: Request, b: any, ip: string) {
   let emailed = false;
   if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
     const rows: [string, string][] = [
-      [live ? "Submission" : "TEST submission", code], ["Parents", parent], ["Cell", cell],
+      [live ? "Submission" : "TEST submission", code],
+      ...(isFriend ? [["FRIEND POSTED", `${friendName} · friend cell ${friendCell} - NO gift card, call parents before TV / WhatsApp posting`] as [string, string]] : []),
+      ["Parents", parent], [isFriend ? "Parents cell" : "Cell", cell || "Not given"],
       ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", birthKindLabel(kind)], ["Birth date", birthDateLabel(birthDate)],
-      ["Babies TV board", tvOk ? "YES" : "No"],
-      ["I am the parent", parentOk ? "YES" : "Not checked"],
-      ["WhatsApp Channel post", waOk ? "YES - may post announcement (no phone number)" : "No"],
-      ["Welcome gift card", `${money(birthCouponCents(kind))} BABY gift card after staff approval, purchase $100+, 90 days` +
+      ["Babies TV board", isFriend ? "NOT VALID (friend) - call parents first" : tvOk ? "YES" : "No"],
+      ["I am the parent", isFriend ? "NO - friend posted" : parentOk ? "YES" : "Not checked"],
+      ["WhatsApp Channel post", isFriend ? "NOT VALID (friend) - call parents first" : waOk ? "YES - may post announcement (no phone number)" : "No"],
+      ["Welcome gift card", isFriend ? "NONE - friend posted, gift card is for the parents only"
+        : `${money(birthCouponCents(kind))} BABY gift card after staff approval, purchase $100+, good 60 days from approval` +
         (duplicateWarning ? ` | WARNING: ${duplicateWarning}` : "")],
-      ["Welcome text opt-in", textOk ? (live ? "YES - staff: text congratulations + welcome gift (no automatic text sent)" : "YES (do not text yet - test)") : "No"],
+      ["Welcome text opt-in", isFriend ? "No" : textOk ? (live ? "YES - staff: text congratulations + welcome gift (no automatic text sent)" : "YES (do not text yet - test)") : "No"],
       ["Photo", photo ? "Attached" : "None"],
     ];
     emailed = await sendResend({ from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
-      subject: `${live ? "" : "TEST - "}Birth announcement: ${baby || "Not given yet"} (${kind}) - ${code}`,
+      subject: `${live ? "" : "TEST - "}${isFriend ? "FRIEND POSTED - " : ""}Birth announcement: ${baby || "Not given yet"} (${kind}) - ${code}`,
       text: [live ? "New birth announcement from gift.mystrollers.com/birth.html." : "TEST birth announcement - not live, do not text customer.", "",
         ...rows.map(([k, v]) => `${k}: ${v}`)].join("\n"),
       html: `<h2>${live ? "" : "TEST - "}Birth announcement</h2><p>${live ? "Live page submission. No automatic text was sent to the customer." : "Test page only. Do not text the customer yet."}</p><table>` +
@@ -4511,8 +4602,9 @@ async function birthNotify(req: Request, b: any, ip: string) {
         `</table>`,
       ...(photo ? { attachments: [photo] } : {}) });
   }
-  return json(req, { ok: true, code, stored: true, staffEmailed: emailed,
-    queued, welcomeGiftCard: money(birthCouponCents(kind)), welcomeCoupon: money(birthCouponCents(kind)),
+  return json(req, { ok: true, code, stored: true, staffEmailed: emailed, submittedBy,
+    queued, welcomeGiftCard: isFriend ? null : money(birthCouponCents(kind)),
+    welcomeCoupon: isFriend ? null : money(birthCouponCents(kind)),
     test: !live, mode: live ? "live" : "test", customerTextSent: false });
 }
 
@@ -4547,6 +4639,7 @@ Deno.serve(async (req: Request) => {
         birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
         birthWelcomeConfigured: true, birthWelcomeTestConfigured: true,
         birthGiftCardConfigured: true, birthBabyCodeConfigured: true,
+        birthParentFriendConfigured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
