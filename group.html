@@ -17,8 +17,11 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:800
 .amounts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0}
 .amounts button{background:#fff;border:2px solid #e3e3e3;color:#222;padding:16px 2px}
 .amounts button.picked{border-color:#c2437f;background:#fdeef4}
-.customrow{display:flex;align-items:center;gap:8px;border:1.5px solid #ccc;border-radius:12px;padding:0 13px;background:#fff}
-.customrow span{font-size:20px;font-weight:800;color:#c2437f}.customrow input{border:0;padding-left:0}
+.customrow{display:flex;align-items:center;gap:6px;border:1.5px solid #ccc;border-radius:12px;padding:0 13px;background:#fff}
+.customrow:focus-within{border-color:#c2437f;box-shadow:0 0 0 3px #fdeef4}
+.customrow span{flex:0 0 auto;font-size:20px;font-weight:800;color:#c2437f}
+.customrow input{flex:1 1 auto;min-width:0;width:auto;border:0!important;border-radius:0;outline:0!important;background:transparent!important;padding:13px 0;-webkit-appearance:none;appearance:none}
+.customrow:has(input.field-error){border-color:#d92d20;box-shadow:0 0 0 3px #f3b8b8;background:#fff5f5}
 .hint{color:#666;font-size:14px;margin:6px 0 0}.big{font-size:34px;font-weight:900;color:#e56b9f;text-align:center;margin:8px 0}
 .bar{height:26px;background:#ececf3;border-radius:999px;overflow:hidden}.bar i{display:block;height:100%;background:#2e9e62;border-radius:999px;transition:width .4s}
 .center{text-align:center}.row{display:flex;justify-content:space-between;padding:9px 2px;border-bottom:1px solid #f1e3ea;font-size:17px}
