@@ -2646,7 +2646,8 @@ async function groupManualClaim(req: Request, b: any, ip: string) {
 async function staffGroups(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff IP rate limit (an): signed-in staff only.
+  // loadAll audits burned 3 counts/load toward 120/hr, blanking all boxes.
   const showArchived = b.showArchived === true;
   let query = db.from("gift_groups").select("*")
     .order("created_at", { ascending: false }).limit(50);
@@ -3092,7 +3093,7 @@ async function staffLogin(req: Request, b: any, ip: string) {
     updated_at: new Date().toISOString() }).eq("id", user.id);
   const session = await makeStaffSession(user.display_name, user.username, user.role);
   if (!session) return fail(req, GENERIC, 500);
-  await audit("gift-staff-login", `gift-staff:${ip}`, { by: user.display_name });
+  await audit("gift-staff-login", `gift-staff-audit:${ip}`, { by: user.display_name });
   return json(req, { ok: true, ...session });
 }
 async function verifyStaffPin(b: any): Promise<{ name: string } | null> {
@@ -3161,7 +3162,7 @@ async function staffCreateUser(req: Request, b: any, ip: string) {
   if (error) { logDbError("staff-create-user", error); return fail(req, GENERIC, 500); }
   // Password reset kills that worker's live sessions.
   await db.from("gift_staff_sessions").delete().eq("username", username);
-  await audit("gift-staff-user-saved", `gift-staff:${ip}`,
+  await audit("gift-staff-user-saved", `gift-staff-audit:${ip}`,
     { by: staff.name, username, role });
   return json(req, { ok: true, message: `Login saved for ${name} (${username}).` });
 }
@@ -3203,7 +3204,8 @@ const staffOrderView = (o: any) => ({
 async function staffSearch(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff IP rate limit (an): signed-in staff only.
+  // loadAll audits burned 3 counts/load toward 120/hr, blanking all boxes.
   const q = clean(b.query, 80);
   const qDigits = digits(q);
   const showArchived = b.showArchived === true;
@@ -3226,7 +3228,7 @@ async function staffSearch(req: Request, b: any, ip: string) {
     return hay.includes(q.toLowerCase()) ||
       (qDigits.length >= 4 && (o.recipient_phone.endsWith(qDigits) || o.buyer_phone.endsWith(qDigits)));
   });
-  await audit("gift-staff-search", `gift-staff:${ip}`, { by: staff.name, results: rows.length });
+  await audit("gift-staff-search", `gift-staff-audit:${ip}`, { by: staff.name, results: rows.length });
   return json(req, { ok: true, orders: rows.map(staffOrderView) });
 }
 // Staff-only balance check (Mike Dec 21, 2026). Same staff session
@@ -3312,7 +3314,8 @@ async function staffBalanceMatches(cell: string, lastName: string) {
 async function staffBalanceLookup(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff IP rate limit (an): signed-in staff only.
+  // loadAll audits burned 3 counts/load toward 120/hr, blanking all boxes.
   const cellRaw = digits(b.cell);
   const cell = cellRaw.length === 11 && cellRaw.startsWith("1")
     ? cellRaw.slice(1) : cellRaw;
@@ -3323,7 +3326,7 @@ async function staffBalanceLookup(req: Request, b: any, ip: string) {
     return fail(req, "Last name is too short, or leave it blank and use cell number.");
   if (!cell && !lastName)
     return fail(req, "Enter a cell number or a last name — either one is enough.");
-  await audit("gift-staff-balance-lookup", `gift-staff:${ip}`,
+  await audit("gift-staff-balance-lookup", `gift-staff-audit:${ip}`,
     { by: staff.name, kind: cell && lastName ? "both" : cell ? "cell" : "last_name" });
   const r: any = await staffBalanceMatches(cell, lastName);
   if (r.error === "too_many")
@@ -3442,7 +3445,8 @@ async function loadRegistries(limit: number) {
 async function staffRegistries(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff IP rate limit (an): signed-in staff only.
+  // loadAll audits burned 3 counts/load toward 120/hr, blanking all boxes.
   const loaded = await loadRegistries(500);
   if (!loaded) return fail(req, GENERIC, 500);
   const all = loaded.summaries;
@@ -3455,7 +3459,7 @@ async function staffRegistries(req: Request, b: any, ip: string) {
     return hay.includes(q) ||
       (qDigits.length >= 4 && r.phone.endsWith(qDigits));
   });
-  await audit("gift-staff-registries", `gift-staff:${ip}`,
+  await audit("gift-staff-registries", `gift-staff-audit:${ip}`,
     { by: staff.name, results: rows.length });
   // Stats count active registries only; archived hide from the
   // default list/stats and show under the Archived filter.
@@ -3476,7 +3480,8 @@ async function staffRegistries(req: Request, b: any, ip: string) {
 async function staffRegistryDetail(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff IP rate limit (an): signed-in staff only.
+  // loadAll audits burned 3 counts/load toward 120/hr, blanking all boxes.
   const code = clean(b.code, 20).toUpperCase();
   if (!/^[A-Z0-9]{4,10}$/.test(code))
     return fail(req, "Registry code is not right.", 400);
@@ -3493,7 +3498,7 @@ async function staffRegistryDetail(req: Request, b: any, ip: string) {
   const { data: profile } = await db.from("profiles")
     .select("id,phone").eq("id", data.owner_id).maybeSingle();
   const emails = await registryOwnerEmails([data.owner_id]);
-  await audit("gift-staff-registry-detail", `gift-staff:${ip}`,
+  await audit("gift-staff-registry-detail", `gift-staff-audit:${ip}`,
     { by: staff.name, code });
   return json(req, { ok: true, archiveReady,
     registry: registrySummary(data, profile, emails.get(data.owner_id) ?? "") });
@@ -3502,7 +3507,8 @@ async function staffRegistryArchive(req: Request, b: any, ip: string,
     archiving: boolean) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff IP rate limit (an): signed-in staff only.
+  // loadAll audits burned 3 counts/load toward 120/hr, blanking all boxes.
   const code = clean(b.code, 20).toUpperCase();
   if (!/^[A-Z0-9]{4,10}$/.test(code))
     return fail(req, "Registry code is not right.", 400);
@@ -3531,7 +3537,7 @@ async function staffRegistryArchive(req: Request, b: any, ip: string,
     return fail(req, GENERIC, 500); }
   await audit(archiving ? "gift-staff-registry-archived"
                         : "gift-staff-registry-unarchived",
-    `gift-staff:${ip}`, { by: staff.name, code });
+    `gift-staff-audit:${ip}`, { by: staff.name, code });
   return json(req, { ok: true, code, archived: archiving,
     message: archiving
       ? "Archived. Hidden from the staff list and stats; the registry link still works."
@@ -4621,7 +4627,8 @@ async function createBirthGiftCard(row: any, who: "parents" | "friend" = "parent
 async function staffBirthList(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff IP rate limit (an): signed-in staff only.
+  // loadAll audits burned 3 counts/load toward 120/hr, blanking all boxes.
   const mode = b.mode === "live" ? "live" : "test";
   const { data, error } = await db.from("birth_announcements").select("*")
     .eq("mode", mode).order("created_at", { ascending: false }).limit(100);
@@ -5155,7 +5162,7 @@ Deno.serve(async (req: Request) => {
         birthNewCustomerConfigured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
-        giftOrderArchiveConfigured: true, birthArchiveConfigured: true, birthArchiveAhConfigured: true,
+        giftOrderArchiveConfigured: true, birthArchiveConfigured: true, birthArchiveAhConfigured: true, staffLoadAnConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
