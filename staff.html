@@ -210,7 +210,7 @@ function demoApi(action,body){
       (!st||(st==="group"?o.paymentMethod==="group":o.status===st))&&
       (body&&body.showArchived||!o.archived))});}
   if(action==="staff-groups"){const gs=[
-    {id:"g1",code:"GG-TEST1234",status:"open",archived:false,title:"Sarah's Baby Gift",
+    {id:"g1",code:"GG-TEST1234",status:"completed",archived:false,finalOrderId:"4",title:"Sarah's Baby Gift",
      recipientName:"Sarah Cohen",recipientPhone:"9175551234",organizerName:"Aunt Sara",
      organizerPhone:"7185559876",goal:"$500",collected:"$350",
      deadlineAt:new Date(Date.now()+14*86400e3).toISOString(),error:"",
@@ -355,26 +355,32 @@ function badge(status){
   const [t,c]=map[status]||[status,""];
   return '<span class="badge '+c+'">'+t+"</span>";
 }
+// Mike Dec 21 2026: a completed group gift was shown twice — once as a
+// deposit record in the top Orders list and again as the group box below,
+// with mismatched colors. Either/or: group deposits never render on top;
+// their text/deposit controls live inside the group box instead.
+let groupDepositOrders={},lastGroups=null;
 function render(orders){
+  groupDepositOrders={};
+  (orders||[]).forEach(o=>{if(o.paymentMethod==="group")groupDepositOrders[o.id]=o;});
+  const singles=(orders||[]).filter(o=>o.paymentMethod!=="group");
   const list=$("list"); list.innerHTML="";
-  if(!orders.length){list.innerHTML='<section class="card">'+
-    ($("status").value==="group"?"No completed group gifts found. Open group gifts are in Group gifts below.":"No gifts found.")+'</section>';return;}
-  let groupOrderIdx=0;
-  orders.forEach((o)=>{
+  if(!singles.length){list.innerHTML='<section class="card">'+
+    ($("status").value==="group"||Object.keys(groupDepositOrders).length
+      ?"Group gifts are below in <b>Group gifts</b> — one box per group. Single gifts show here."
+      :"No gifts found.")+'</section>';
+    if(lastGroups)renderGroups(lastGroups);return;}
+  singles.forEach((o)=>{
     const card=document.createElement("section");
-    const isGroupOrder=o.paymentMethod==="group";
-    card.className="card "+(isGroupOrder?"group-order-card":"single-card");
-    let orderLabel;
-    if(isGroupOrder){const col=groupColor(groupOrderIdx++);paintGroup(card,col);
-      orderLabel="GROUP GIFT · "+col.name;}
-    else orderLabel="SINGLE GIFT · GREY";
+    card.className="card single-card";
+    const orderLabel="SINGLE GIFT · GREY";
     const when=o.createdAt?new Date(o.createdAt).toLocaleString():"";
     card.innerHTML='<span class="glabel">'+orderLabel+"</span>"+
       "<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+(o.archived?' <span class="badge">Archived</span>':"")+"</div>"+
       "<small>"+o.code+(o.checkoutCode?" · bought together "+o.checkoutCode+" (pay once)":"")+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
       "<br>Paid by: "+(o.paymentMethod==="venmo"?"Venmo — check "+o.paymentAmount+" (incl. "+o.fee+" fee)"
         :o.paymentMethod==="zelle"?"Zelle — check "+o.paymentAmount
-        :o.paymentMethod==="group"?"Group gift chips (card/Venmo/Zelle)":"Card / Stripe")+
+        :"Card / Stripe")+
       "<br>Recipient cell "+o.recipientPhone+" · note: "+o.noteStatus+" · text: "+o.textStatus+
       (o.message?"<br>Message: ":"")+"</small>"+
       (o.error?'<p style="color:#8a1f1f"></p>':"");
@@ -463,6 +469,7 @@ function render(orders){
     card.appendChild(actions);
     list.appendChild(card);
   });
+  if(lastGroups)renderGroups(lastGroups);
 }
 async function loadGroups(){
   try{const d=await api("staff-groups",{showArchived:$("showArchivedGroups").checked});
@@ -472,6 +479,7 @@ async function loadGroups(){
 $("groupsBtn").onclick=loadGroups;
 $("showArchivedGroups").onchange=loadGroups;
 function renderGroups(groups){
+  lastGroups=groups;
   const list=$("groupList");list.innerHTML="";
   if(!groups.length){list.innerHTML="<p><small>No group gifts"+
     ($("showArchivedGroups").checked?"":" (archived groups are hidden)")+".</small></p>";return;}
@@ -593,6 +601,67 @@ function renderGroups(groups){
       };
       actions.appendChild(b);body.appendChild(actions);
     }
+    // Deposit record controls (formerly the duplicate top box): text
+    // status/preview, copy, resend/mark-sent, retry, archive deposit.
+    const dep=g.finalOrderId?groupDepositOrders[g.finalOrderId]:null;
+    if(dep){
+      const depTitle=document.createElement("div");depTitle.className="payments-title";
+      depTitle.textContent="Deposit & recipient text";
+      body.appendChild(depTitle);
+      const depInfo=document.createElement("p");
+      depInfo.innerHTML="<small>"+dep.code+" · "+dep.amount+" deposited · note: "+
+        dep.noteStatus+" · text: "+dep.textStatus+
+        (dep.archived?" · deposit archived":"")+"</small>";
+      body.appendChild(depInfo);
+      const shownError=(dep.textStatus==="sent"||dep.textStatus==="manual_sent")
+        ? String(dep.error||"").split("Text waiting in staff queue (manual provider).").join(" ").replace(/\s+/g," ").trim()
+        : dep.error;
+      if(shownError){const ep=document.createElement("p");ep.style.color="#8a1f1f";
+        ep.textContent=shownError;body.appendChild(ep);}
+      let ta=null;
+      if(dep.textPreview&&["manual_pending","failed","pending"].includes(dep.textStatus)){
+        ta=document.createElement("textarea");ta.rows=4;ta.readOnly=true;ta.value=dep.textPreview;
+        body.appendChild(ta);}
+      const da=document.createElement("div");da.className="actions";
+      const dmk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
+        if(cls)b.className=cls;b.onclick=fn;da.appendChild(b);return b;};
+      if(dep.recipientPhone)dmk("Copy recipient phone","alt",async(ev)=>{
+        const btn=ev.currentTarget;
+        try{await navigator.clipboard.writeText(dep.recipientPhone);}
+        catch(e){const t=document.createElement("textarea");t.value=dep.recipientPhone;
+          document.body.appendChild(t);t.focus();t.select();document.execCommand("copy");t.remove();}
+        btn.textContent="Copied!";show("ok","Phone copied: "+dep.recipientPhone);
+        setTimeout(()=>{btn.textContent="Copy recipient phone";},2500);});
+      if(ta)dmk("Copy entire message","",async(ev)=>{
+        const btn=ev.currentTarget;
+        try{await navigator.clipboard.writeText(dep.textPreview);}
+        catch(e){ta.focus();ta.select();document.execCommand("copy");}
+        btn.textContent="Copied!";show("ok","Message copied. Paste it into the text to "+dep.recipientName+".");
+        setTimeout(()=>{btn.textContent="Copy entire message";},2500);});
+      if(dep.status==="fulfilled"){
+        dmk("Resend text","alt",()=>act("staff-resend-text",dep.id));
+        if(dep.textStatus!=="sent"&&dep.textStatus!=="manual_sent")
+          dmk("Mark text sent","",()=>act("staff-mark-text-sent",dep.id));}
+      if(["paid","needs_staff"].includes(dep.status)&&!dep.archived){
+        const retryLabel="Retry adding money";
+        const rb=dmk(retryLabel,"warn",async()=>{
+          if(rb.disabled)return;
+          if(!rb.dataset.armed){rb.dataset.armed="1";
+            rb.textContent="Tap again to add "+dep.amount+" to "+dep.recipientName+"'s account";
+            show("ok","");show("msg","");
+            clearTimeout(rb._armTimer);
+            rb._armTimer=setTimeout(()=>{delete rb.dataset.armed;rb.textContent=retryLabel;},15000);
+            return;}
+          clearTimeout(rb._armTimer);delete rb.dataset.armed;
+          rb.disabled=true;rb.textContent="Adding money… please wait";
+          const ok=await act("staff-retry",dep.id);
+          if(!ok){rb.disabled=false;rb.textContent=retryLabel;}});}
+      if(dep.archived)dmk("Unarchive deposit","alt",()=>act("staff-unarchive",dep.id));
+      else dmk("Archive deposit","grey",()=>{
+        if(confirm("Archive this deposit record? The group box stays. Money and notes do not change."))
+          act("staff-archive",dep.id);});
+      body.appendChild(da);
+    }
     const note=document.createElement("div");note.className="gnote";
     note.textContent=col.name.charAt(0)+col.name.slice(1).toLowerCase()+
       " box = Group "+gnum+" only. "+
@@ -618,7 +687,7 @@ async function act(action,orderId,extra){
   show("msg","");show("ok","");
   try{const d=await api(action,{orderId,...(extra||{})});show("ok",d.message||"Done.");
     $("ok").scrollIntoView({behavior:"smooth",block:"center"});
-    search();return true;}
+    search();loadGroups();return true;}
   catch(e){show("msg",e.message);
     $("msg").scrollIntoView({behavior:"smooth",block:"center"});
     return false;}
