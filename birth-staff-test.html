@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Coupon — Staff TEST</title>
+<!-- birth dates MM-DD-YYYY v=20261222k -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -43,7 +44,7 @@ Name + cell must match the account or it is held.</p>
   <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
   <label>Password</label><input id="password" type="password" autocomplete="current-password">
   <p><button id="loginBtn" style="width:100%">Log in</button></p>
-  <p><small>Same login as gift staff page. <a href="?demo=1">Open demo with sample rows</a> (no login, nothing saved).</small></p>
+  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222k">Open demo with sample rows</a> (no login, nothing saved).</small></p>
 </section>
 
 <section class="hidden" id="queueWrap">
@@ -111,6 +112,14 @@ function demoApi(action,body){
   return Promise.reject(new Error("Demo: unknown action"));
 }
 /* ---- render ---- */
+var PAGE_VERSION="20261222k";
+function fmtDate(v){
+  var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");
+}
+function fmtDatesInText(v){
+  return String(v||"").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,"$2-$3-$1");
+}
 function kindLabel(k){return k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
 function card(r){
   var badge=r.status==="pending"?'<span class="badge wait">WAITING FOR APPROVAL</span>'
@@ -121,13 +130,13 @@ function card(r){
   var h='<section class="card"><p>'+badge+' <small>'+esc(r.code)+' · TEST</small></p>'
     +'<p style="font-size:19px"><b>'+esc(r.parentName)+'</b> · cell …'+esc(r.cellLast4)+'</p>'
     +'<p>Baby: <b>'+esc(r.babyName||"name not given")+'</b> · '+kindLabel(r.kind)
-    +' · born '+esc(r.birthDate)+'</p>'
+    +' · born '+esc(fmtDate(r.birthDate))+'</p>'
     +'<p><small>I am the parent: '+(r.parentConfirm?"YES":"NO")
     +' · TV board: '+(r.tvPermission?"YES":"No")
     +' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")
     +' · Text coupon: '+(r.welcomeText?"YES":"No")
     +' · Photo: '+(r.photoAttached?"attached to staff email":"none")+'</small></p>';
-  if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(r.duplicateWarning)+'</div>';
+  if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+'</div>';
   if(r.error)h+='<div class="note r">'+esc(r.error)+'</div>';
   if(r.status==="pending"||r.status==="needs_staff"){
     h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">Approve '+(r.kind==="twins"?"$20":"$10")+' coupon</button>'
@@ -136,7 +145,7 @@ function card(r){
   if(r.couponCode){
     h+='<div class="note g"><span class="coupon">'+esc(r.couponCode)+'</span><br>'
       +esc(r.coupon)+' off a purchase of $100 or more · one time · expires '
-      +esc(String(r.couponExpiresAt||"").slice(0,10))
+      +esc(fmtDate(r.couponExpiresAt))
       +(r.couponStatus==="redeemed"?'<br>Used on '+esc(r.redeemedSale||"")+' sale by '+esc(r.redeemedBy||""):"")
       +'</div>';
     if(r.whatsappPermission&&r.couponStatus==="active")
