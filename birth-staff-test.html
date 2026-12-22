@@ -4,7 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff TEST</title>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222ab -->
+<script>/* cache self-bust af */(function(){var V="20261222af";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222af -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -46,7 +47,7 @@ Good <b>60 days from approval</b> (staff rule). Archive hides only — gift card
   <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
   <label>Password</label><input id="password" type="password" autocomplete="current-password">
   <p><button id="loginBtn" style="width:100%">Log in</button></p>
-  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222ab">Open demo with sample rows</a> (no login, nothing saved).</small></p>
+  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222af">Open demo with sample rows</a> (no login, nothing saved).</small></p>
 </section>
 
 <section class="hidden" id="queueWrap">
@@ -103,7 +104,7 @@ function demoApi(action,body){
   return Promise.reject(new Error("Demo: unknown action"));
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222ab";
+var PAGE_VERSION="20261222af";
 function fmtDate(v){
   var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");
@@ -179,7 +180,12 @@ async function load(){
 async function archiveBirth(code,archiving){
   if(archiving&&!confirm("Archive this birth ("+code+")? It will be hidden unless Show archived is on. Gift cards and money do not change."))return;
   try{var d=await api(archiving?"staff-birth-archive":"staff-birth-unarchive",{code:code});
-  show("ok",d.message);await load();}catch(e){show("err",e.message)}}
+  if(!d.announcement||!!d.announcement.archived!==archiving)
+    throw new Error("Archive did not save. Refresh the page and try again.");
+  var r=lastRows.find(function(x){return x.code===code});
+  if(r){r.archived=archiving;r.archivedBy=d.announcement.archivedBy;r.archivedAt=d.announcement.archivedAt;}
+  if(archiving){showArchivedBirths=false;var cb=$("showArchivedBirths");if(cb)cb.checked=false;}
+  renderQueue();show("ok",d.message);await load();}catch(e){show("err",e.message)}}
 async function approve(code,target){try{
   var body={code:code,target:target||"parents"};
   if(body.target==="parents"){body.staffConfirmedParents=true;

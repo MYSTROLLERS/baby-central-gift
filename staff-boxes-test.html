@@ -4,7 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff — Boxes (Test)</title>
-<!-- Staff boxes test v=20261222ad. Sample approved by Mike Dec 22 2026.
+<script>/* cache self-bust af */(function(){var V="20261222af";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes test v=20261222af. Sample approved by Mike Dec 22 2026.
      TEST page, REAL data: same staff login/session and same backend
      actions as staff.html / birth-staff.html. Old staff page untouched. -->
 <style>
@@ -614,7 +615,17 @@ function go(v){
 /* ---------- actions (same backend as staff.html) ---------- */
 async function runAction(action,body,btn){
   if(btn){btn.disabled=true;btn.dataset.label=btn.textContent;btn.textContent="Working… please wait";}
-  try{const d=await api(action,body);show("ok",d.message||"Done ✓");await loadAll();return true;}
+  try{const d=await api(action,body);
+    if(action==="staff-birth-archive"||action==="staff-birth-unarchive"){
+      const want=action==="staff-birth-archive";
+      if(!d.announcement||!!d.announcement.archived!==want)
+        throw new Error("Archive did not save. Refresh the page and try again.");
+      const r=DATA.births.find(x=>x.code===body.code);
+      if(r){r.archived=want;r.archivedBy=d.announcement.archivedBy;r.archivedAt=d.announcement.archivedAt;}
+      if(want){showArchivedBirths=false;const cb=$("showArchivedBirths");if(cb)cb.checked=false;}
+      renderAll();
+    }
+    show("ok",d.message||"Done ✓");await loadAll();return true;}
   catch(e){show("err",e.message);
     if(btn){btn.disabled=false;btn.textContent=btn.dataset.label||"Try again";}
     if(/expired|Log in/i.test(e.message))logout(true);

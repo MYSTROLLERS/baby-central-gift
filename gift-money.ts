@@ -4760,9 +4760,9 @@ async function staffBirthArchive(req: Request, b: any, ip: string, archiving: bo
     return fail(req, "Birth archive setup is pending: run sql/birth-archive-migration.sql in Supabase first.", 503); }
   if (!row) return fail(req, "Announcement not found.", 404);
   if (archiving && row.archived_at)
-    return json(req, { ok: true, message: "Already archived.", announcement: birthStaffView(row) });
+    return json(req, { ok: true, archived: true, message: "Already archived.", announcement: birthStaffView(row) });
   if (!archiving && !row.archived_at)
-    return json(req, { ok: true, message: "Not archived.", announcement: birthStaffView(row) });
+    return json(req, { ok: true, archived: false, message: "Not archived.", announcement: birthStaffView(row) });
   const now = new Date().toISOString();
   let q = db.from("birth_announcements").update({
     archived_at: archiving ? now : null,
@@ -4776,7 +4776,7 @@ async function staffBirthArchive(req: Request, b: any, ip: string, archiving: bo
   if (!updated) return fail(req, "This birth just changed. Refresh and try again.", 409);
   await audit(archiving ? "birth-archived" : "birth-unarchived",
     `birth:${code}`, { by: staff.name, status: row.status });
-  return json(req, { ok: true, announcement: birthStaffView(updated),
+  return json(req, { ok: true, archived: archiving, announcement: birthStaffView(updated),
     message: archiving
       ? "Archived. Hidden unless Show archived is on. Gift cards and money did not change."
       : "Moved back to the list." });
