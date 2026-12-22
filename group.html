@@ -82,7 +82,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <div class="amounts" id="goalAmounts"></div>
 <label for="goalCustom">Or enter a goal ($25 to $1,000)</label>
 <div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="25" max="1000" placeholder="500"></div>
-<p class="hint">Money goes into your friend's Baby Central account when the group gift is complete. If the goal is not reached by the finish date, whatever was collected goes in.</p>
+<p class="hint">A group gift needs at least 2 people. Share the link and invite another person to chip in — one person alone cannot finish a group gift. Money goes into your friend's Baby Central account when the group gift is complete. If only one person wants to give, please give by yourself instead.</p>
 <label for="organizer">Your name (organizer)</label><input id="organizer">
 <label for="organizerPhone">Your cell number (if we need to contact you about this payment)</label>
 <input id="organizerPhone" type="tel" inputmode="tel">
@@ -182,7 +182,8 @@ async function api(action,body){
   const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({action,...body})});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.error||"Something went wrong. Please call Baby Central at 718-372-2229.");
+  if(!r.ok){const e=new Error(d.error||"Something went wrong. Please call Baby Central at 718-372-2229.");
+    e.duplicateGroupWarning=!!d.duplicateGroupWarning;throw e;}
   return d;
 }
 function show(view){
@@ -278,11 +279,18 @@ $("createBtn").onclick=async()=>{
     return err("Please check the box that this is the right customer.","confirmRecipient");
   $("createBtn").disabled=true;
   try{
-    const d=await api("group-create",{selectionToken,goalCents:Math.round(goal*100),
+    const payload={selectionToken,goalCents:Math.round(goal*100),
       organizerName:$("organizer").value.trim(),organizerPhone:$("organizerPhone").value,
       organizerEmail:$("organizerEmail").value.trim(),title:$("title").value.trim(),
       deadline:$("deadline").value?new Date($("deadline").value+"T23:59:59").toISOString():"",
-      recipientCell:$("recipientCell").value,confirmRecipient:true});
+      recipientCell:$("recipientCell").value,confirmRecipient:true};
+    let d;
+    try{d=await api("group-create",payload);}
+    catch(e){
+      if(!e.duplicateGroupWarning)throw e;
+      if(!confirm(e.message+"\n\nCreate a separate group anyway?"))throw new Error("Please check with your friend first, then tap Create again if you still want a separate group.");
+      d=await api("group-create",{...payload,confirmDuplicateGroup:true});
+    }
     groupCode=d.code;group=d;
     history.replaceState(null,"","group.html?g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
@@ -301,7 +309,9 @@ function renderGroup(){
   $("progressSub").textContent=group.archived?"This group gift is closed."
     :group.status==="completed"?"100% — complete! 🎉 Money is in the account."
     :group.status!=="open"?"This group gift is complete. Thank you!"
-    :pct+"% there — "+group.remaining+" to go!";
+    :group.needsSecondPerson&&group.collectedCents>0
+      ?"A group gift needs at least 2 people. Please share the link and invite another person to chip in."
+      :pct+"% there — "+group.remaining+" to go! A group gift needs at least 2 people.";
   $("deadlineText").textContent=group.deadlineAt?
     "Finish by "+new Date(group.deadlineAt).toLocaleDateString():"";
   $("contributors").innerHTML=(group.contributors||[]).map(c=>
@@ -353,6 +363,8 @@ $("chipBtn").onclick=async()=>{
   if(!(chip>=10))return err("Please chip in $10 or more.","chipCustom");
   if(group&&chip*100>group.remainingCents)
     return err("Only "+group.remaining+" is left to reach the goal. Please chip in "+group.remaining+" or less.","chipCustom");
+  if(group&&!(group.paidContributorCount>0)&&chip*100>=group.remainingCents)
+    return err("A group gift needs at least 2 people. Please chip in less than the full goal, share the link and invite another person, or give by yourself instead.","chipCustom");
   if(!$("chipName").value.trim())return err("Please enter your name.","chipName");
   if($("chipPhone").value.replace(/\D/g,"").length!==10)
     return err("Please enter your 10-digit cell number.","chipPhone");

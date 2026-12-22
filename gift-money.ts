@@ -2144,6 +2144,16 @@ async function groupRows(groupId: string) {
 }
 const groupCollected = (rows: any[]) =>
   rows.filter((r) => r.status === "paid").reduce((sum, r) => sum + r.amount_cents, 0);
+// Mike Dec 21 2026: a group gift needs at least 2 PEOPLE. One person
+// alone must not create + pay + finish it. Count distinct paid
+// contributor cell numbers (same person chipping twice is still 1).
+const paidContributorKeys = (rows: any[]) => new Set(rows
+  .filter((r) => r.status === "paid")
+  .map((r) => digits(r.contributor_phone) || clean(r.contributor_name, 60).toLowerCase())
+  .filter(Boolean));
+const GROUP_NEEDS_TWO =
+  "A group gift needs at least 2 people. Please share the link and invite " +
+  "another person to chip in, or give by yourself instead.";
 
 async function emailGroup(group: any, headline: string, extra = "") {
   if (!RESEND_API_KEY || !GIFT_NOTIFY_EMAILS.length) return;
@@ -2182,6 +2192,10 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
   if (!group || group.status !== "open" || group.archived_at) return;
   const rows = await groupRows(groupId);
   const collected = groupCollected(rows);
+  // Auto-complete (goal/deadline) requires >=2 paid people. Staff
+  // Close Now (closedBy = staff name) may still deposit collected.
+  if ((closedBy === "goal" || closedBy === "deadline") &&
+      paidContributorKeys(rows).size < 2) return;
   if (collected < GROUP_MIN_CHIP) {
     if (closedBy !== "goal") {
       await db.from("gift_groups").update({ status: "expired", closed_by: closedBy,
@@ -2268,6 +2282,8 @@ const groupPublicView = (group: any, rows: any[]) => {
       amountCents: r.amount_cents, message: r.message || "",
     })),
     pendingCount: rows.filter((r) => r.status === "manual_pending").length,
+    paidContributorCount: paidContributorKeys(rows).size,
+    needsSecondPerson: group.status === "open" && paidContributorKeys(rows).size < 2,
   };
 };
 
@@ -2313,6 +2329,16 @@ async function groupCreate(req: Request, b: any, ip: string) {
     recipientPhone = digits(b.recipientCell); phoneSource = "buyer";
     if (recipientPhone.length !== 10)
       return fail(req, "We do not have a cell number for this customer. Please enter their cell number so we can text them.");
+  }
+  if (b.confirmDuplicateGroup !== true) {
+    const { data: openGroups } = await db.from("gift_groups").select("id")
+      .eq("recipient_customer_id", sel.customer_id).eq("status", "open")
+      .is("archived_at", null).limit(1);
+    if (openGroups?.length)
+      return json(req, { ok: false, duplicateGroupWarning: true,
+        error: "There may already be an open group gift for this friend. " +
+          "Please check with them first so gifts do not get split into two groups. " +
+          "Tap Create again only if you are sure you want a separate group." }, 409);
   }
   if (await recipientVelocityExceeded(sel.customer_id, goalCents))
     return fail(req, "This customer has received a lot of gift certificates today. Please call Baby Central at 718-372-2229 and we will help.", 429);
@@ -2380,6 +2406,18 @@ async function groupChip(req: Request, b: any, ip: string) {
     return fail(req, "Other chip-ins are being checked right now. Please try again in a little while, or call the store.");
   if (amountCents > remaining)
     return fail(req, `Only ${money(remaining)} is left to reach the goal. Please chip in ${money(remaining)} or less.`);
+  // One person alone cannot fill the whole goal: if this chip would
+  // reach the goal and paid people + this person would still be <2,
+  // stop before taking money. Leave at least the $10 minimum chip
+  // for a second person.
+  const paidKeys = paidContributorKeys(rows);
+  const wouldBePeople = new Set([...paidKeys, phone]).size;
+  if (groupCollected(rows) + amountCents >= fresh.goal_cents && wouldBePeople < 2) {
+    const maxAlone = remaining - GROUP_MIN_CHIP;
+    return fail(req, maxAlone >= GROUP_MIN_CHIP
+      ? `${GROUP_NEEDS_TWO} You can chip in up to ${money(maxAlone)} now and leave at least ${money(GROUP_MIN_CHIP)} for another person.`
+      : GROUP_NEEDS_TWO);
+  }
   const [rlIp, rlPhone] = await Promise.all([
     rateLimited(`gift-group-chip:${ip}`, 20),
     rateLimited(`gift-group-chip:${phone}`, 10)]);
