@@ -30,6 +30,7 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:800
 .payopts{display:grid;gap:10px;margin:10px 0}.payopts button{text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222}
 .payopts button small{display:block;font-weight:400;color:#666;margin-top:3px}.payopts button.picked{border-color:#c2437f;background:#fdeef4}
 .err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0;display:none;font-weight:700}
+.err .give-yourself-btn{margin-top:12px;background:#c2437f;color:#fff;line-height:1.35}
 .ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:12px;padding:14px;margin:12px 0;display:none;font-weight:700}
 .field-error{border-color:#d92d20!important;outline:3px solid #f3b8b8!important;background:#fff5f5!important}
 .hidden{display:none!important}
@@ -193,8 +194,19 @@ function show(view){
   ["Start","Group","Chip","Pay","Done"].forEach(v=>$("view"+v).classList.toggle("hidden",v!==view));
   window.scrollTo({top:0,behavior:"smooth"});
 }
+function giveByYourselfHref(){
+  // Same recipient when we still have their selection token (send.html
+  // reads #sel=); otherwise the plain single-gift flow.
+  return "send.html"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");}
 function err(t,field){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
-  m.textContent=t||"";m.style.display=t?"block":"none";
+  m.textContent="";m.style.display=t?"block":"none";
+  if(t){m.appendChild(document.createTextNode(t));
+    // Mike Dec 21 2026: two-people warning gets an escape button.
+    if(/at least 2 people/i.test(t)){const b=document.createElement("button");
+      b.type="button";b.className="give-yourself-btn";
+      b.textContent="Did you make a mistake and want to give by yourself? Click here to continue.";
+      b.onclick=()=>{location.href=giveByYourselfHref();};
+      m.appendChild(b);}}
   if(t&&field){const el=$(field);el.classList.add("field-error");
     el.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>el.focus(),300);}}
 function ok(t){const m=$("done");m.textContent=t||"";m.style.display=t?"block":"none";
@@ -255,9 +267,7 @@ $("searchNameBtn").onclick=()=>{
   search({name:$("friendName").value.trim()},"friendName");};
 $("friendCell").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchCellBtn").click();});
 $("friendName").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchNameBtn").click();});
-$("giveMyselfBtn").onclick=()=>{
-  location.href="index.html"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");
-};
+$("giveMyselfBtn").onclick=()=>{location.href=giveByYourselfHref();};
 $("changeFriend").onclick=()=>{selectionToken="";pickedName="";
   $("carriedFriend").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
