@@ -137,7 +137,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <p class="center hint" id="chipProgress"></p>
 <label>How much?</label><div class="amounts" id="chipAmounts"></div>
 <label for="chipCustom">Or enter an amount ($10 or more)</label>
-<div class="customrow"><span>$</span><input id="chipCustom" type="number" inputmode="numeric" min="10" placeholder="75"></div>
+<div class="customrow"><span>$</span><input id="chipCustom" type="number" inputmode="numeric" min="10" value="50"></div>
 <label for="chipName">Your name</label><input id="chipName">
 <label for="chipPhone">Your cell number (if we need to contact you about this payment)</label>
 <input id="chipPhone" type="tel" inputmode="tel">
@@ -229,7 +229,7 @@ async function giveByYourself(btn){
     try{const d=await api("group-single-token",{code:groupCode});token=d.selectionToken||"";}
     catch(e){token="";}
   }else token=selectionToken;
-  location.href="send.html?v=20261222g"+(token?"#sel="+encodeURIComponent(token):"");
+  location.href="send.html?v=20261222h"+(token?"#sel="+encodeURIComponent(token):"");
 }
 // Mike Dec 22 2026 (group-clear v3, approved sample): allowed chip-in
 // max is remaining-$10 before anyone has paid (leave at least $10 for
@@ -265,12 +265,29 @@ function chipPresets(maxCents){
   else vals=[25,50,100,150];
   return [...new Set(vals.filter(v=>v>0&&v<=max))].sort((a,b)=>a-b);
 }
-function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
+// Mike Dec 22 2026: typing a custom amount over the allowed max
+// (e.g. $25 on a $25 goal, max $15) must bring up the warning +
+// two buttons when they leave the box (blur/change), not only on
+// submit. Typing itself is never blocked. Submit checks again.
+let soloWarnFor="";
+function checkChipOverMax(){
+  if(!group||group.paidContributorCount>0)return false;
+  const v=+$("chipCustom").value;
+  if(!(v>=10))return false;
+  chip=v;
+  if(chip*100<=chipMaxCents())return false;
+  const rem=group.remainingCents??Math.max(0,(group.goalCents||0)-(group.collectedCents||0));
+  if(soloWarnFor===chip+"|"+rem&&$("msg").style.display==="block")return true;
+  err("group-clear","chipCustom",true);renderAmounts();return true;
+}
+function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");
+  if(!showGiveYourselfButton)soloWarnFor="";document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
   m.textContent="";m.style.display=t?"block":"none";
   if(t&&showGiveYourselfButton&&group){
     // Only after a full/over-amount solo attempt: simple wording with
     // the actual amounts and two big real buttons (Mike Dec 22 2026).
     const rem=group.remainingCents??Math.max(0,(group.goalCents||0)-(group.collectedCents||0));
+    soloWarnFor=chip+"|"+rem;
     const max=maxOverrideCents??chipMaxCents();
     const add=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;m.appendChild(e);return e;};
     add("h2","warn-title","You cannot pay all "+moneyC(rem)+" by yourself.");
@@ -286,8 +303,7 @@ function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");d
     if(max>=1000){
       const okBtn=add("button","btn-main","OK \u2014 I will chip in "+moneyC(max)+" or less \u2193");
       okBtn.type="button";
-      okBtn.onclick=()=>{m.textContent="";m.style.display="none";
-        document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
+      okBtn.onclick=()=>{clearSoloWarning();
         chip=max/100;$("chipCustom").value=chip;renderAmounts();
         $("chipAmounts").scrollIntoView({behavior:"smooth",block:"center"});};
     }
@@ -304,6 +320,9 @@ function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");d
   else if(t&&field){$(field).classList.add("field-error");}}
 function ok(t){const m=$("done");m.textContent=t||"";m.style.display=t?"block":"none";
   if(t)m.scrollIntoView({behavior:"smooth",block:"center"});}
+function clearSoloWarning(){const m=$("msg");
+  if(m.textContent.includes("You cannot pay all")){m.textContent="";m.style.display="none";soloWarnFor="";
+    document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));}}
 document.addEventListener("input",e=>{e.target.classList&&e.target.classList.remove("field-error");});
 function amountButtons(el,values,get,set){
   el.style.gridTemplateColumns="repeat("+Math.max(1,values.length)+",1fr)";
@@ -314,13 +333,16 @@ function amountButtons(el,values,get,set){
 const venmoCents=c=>c+Math.round(c*0.019)+10;
 function renderAmounts(){
   amountButtons($("goalAmounts"),[250,500,750,1000],()=>goal,v=>{goal=v;$("goalCustom").value="";});
-  amountButtons($("chipAmounts"),chipPresets(chipMaxCents()),()=>chip,v=>{chip=v;$("chipCustom").value="";});
+  amountButtons($("chipAmounts"),chipPresets(chipMaxCents()),()=>chip,v=>{chip=v;$("chipCustom").value=v;clearSoloWarning();});
   $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+moneyC(chip*100)+" chip in = "+moneyC(venmoCents(chip*100));
   $("chipBtn").textContent="Chip In "+moneyC(method==="venmo"?venmoCents(chip*100):chip*100);
   document.querySelectorAll("#payOptions button").forEach(b=>b.classList.toggle("picked",b.dataset.method===method));
 }
 $("goalCustom").oninput=e=>{const v=+e.target.value;if(v>0)goal=v;renderAmounts();};
-$("chipCustom").oninput=e=>{const v=+e.target.value;if(v>0)chip=v;renderAmounts();};
+$("chipCustom").oninput=e=>{const v=+e.target.value;if(v>0)chip=v;
+  if(chip>=10&&chip*100<=chipMaxCents())clearSoloWarning();renderAmounts();};
+$("chipCustom").addEventListener("blur",checkChipOverMax);
+$("chipCustom").addEventListener("change",checkChipOverMax);
 document.querySelectorAll("#payOptions button").forEach(b=>b.onclick=()=>{method=b.dataset.method;renderAmounts();});
 ["Mabrook on your baby","Mazal Tov on your baby","Congratulations on your baby","Best wishes","Write my own"]
 .forEach(t=>{const b=document.createElement("button");b.type="button";b.textContent=t;
@@ -456,21 +478,21 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261222g");
+  history.replaceState(null,"","group.html?v=20261222h");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html?v=20261222g"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261222h"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
   err("");ok("");
   if(group&&group.archived)return err("This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.");
   if(!(chip>=10))return err("Please chip in $10 or more.","chipCustom");
-  if(group&&!(group.paidContributorCount>0)&&chip*100>=group.remainingCents)
+  if(group&&!(group.paidContributorCount>0)&&chip*100>chipMaxCents())
     return err("group-clear","chipCustom",true);
   if(group&&chip*100>group.remainingCents)
     return err("Only "+group.remaining+" is left to reach the goal. Please chip in "+group.remaining+" or less.","chipCustom");
