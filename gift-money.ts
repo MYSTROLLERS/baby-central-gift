@@ -1341,6 +1341,10 @@ async function paymentTypes(method = "stripe") {
   const types = asArray(d.PaymentType).filter(notArchived);
   const byName = (re: RegExp) => types.find((t: any) => re.test(clean(t.name, 80)));
   const credit = byName(/^credit account$/i) ?? types.find((t: any) => /credit.?account/i.test(clean(t.type, 40)));
+  // Internal-reserved "Gift Card" tender: the negative leg that
+  // funds a gift card (tutorial Option 1), distinct from the
+  // customer "Credit Account" tender used for account deposits.
+  const giftCard = byName(/^gift card$/i);
   const tenderName = method === "venmo" ? "Gift Certificate - Venmo"
     : method === "zelle" ? "Gift Certificate - Zelle"
     : method === "group" ? "Gift Certificate - Group"
@@ -1372,6 +1376,7 @@ async function paymentTypes(method = "stripe") {
     throw new LsError("payment-types", 0, "Credit Account / gift payment type not found");
   const out = {
     credit: String(credit.paymentTypeID), gift: String(gift.paymentTypeID), giftIsFallback,
+    giftCard: giftCard?.paymentTypeID ? String(giftCard.paymentTypeID) : "",
   };
   cachedPaymentTypes.set(method, out);
   return out;
@@ -4102,18 +4107,22 @@ const birthStaffView = (r: any) => ({
 });
 
 // Live only: create + fund the real Lightspeed gift card.
-// Docs (developers.lightspeedhq.com/retail/endpoints/CreditAccount/,
-// checked Dec 22 2026): POST CreditAccount {name, code, customerID}
-// creates a gift card (giftCard:"true", balance 0; code = barcode/ID
-// scanned at POS, returned masked without the gift-card-numbers
-// scope). No expiry field exists. Funding = same proven deposit sale
-// as gift fulfilment: POST Sale with -amount Credit Account payment
-// (creditAccountID = card), PUT completed with +amount collected leg
-// (here the store-funded "Birth Welcome Gift Card" tender), then
-// balance must read exactly -amount. Idempotent/retry-safe: LS ids
-// are saved on the row as soon as known; a retry reuses the card and
-// sale instead of minting/funding twice, and any balance surprise
-// stops for staff instead of guessing.
+// Tutorial (developers.lightspeedhq.com/retail/tutorials/gift-cards/,
+// re-checked Dec 22 2026 after Mike's live error): a gift card is
+// NOT tied to a customer — POST CreditAccount {name, code,
+// description} (customerID returns "0"), then fund with POST Sale
+// carrying NO customerID and a -amount "Gift Card" paymentType leg
+// (creditAccountID = card), PUT completed with +amount collected
+// leg (here the store-funded "Birth Welcome Gift Card" tender),
+// then balance must read exactly -amount. Attaching the parent as
+// sale customerID with a Credit Account leg 400s: "SalePayment.
+// creditAccountID=13038 != Customer.creditAccountID=1" — LS
+// validates that leg against the SALE customer's own credit
+// account, which is the account-deposit shape, not a gift card.
+// Idempotent/retry-safe: LS ids saved on the row as soon as known;
+// the failed create saved no sale, balance stays 0, so Retry reuses
+// the same card/code and creates the corrected sale — never a
+// second card, never double-fund (balance must be 0 or -amount).
 async function appendBirthCustomerNote(customerId: string, line: string,
     code: string): Promise<boolean> {
   try {
@@ -4150,7 +4159,8 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
   let cardId = clean(row.ls_credit_account_id, 20);
   if (!cardId) {
     const created = await ls("CreditAccount.json", { method: "POST",
-      body: JSON.stringify({ name: rule, code, customerID: customerId }),
+      // No customerID: gift cards are not tied to a customer.
+      body: JSON.stringify({ name: rule, code, description: rule }),
     }, "birth-giftcard-create");
     const card = created?.CreditAccount;
     cardId = clean(card?.creditAccountID, 20);
@@ -4180,13 +4190,18 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
     // Already funded (retry after a lost response): verify only.
   } else if (Math.abs(balance) < 0.005) {
     const types = await paymentTypes("birth");
+    if (!types.giftCard)
+      throw new LsError("payment-types", 0, "Gift Card payment type not found");
     let saleId = clean(row.ls_sale_id, 20);
     if (!saleId) {
+      // NO customerID on this sale (see header): with a customer
+      // attached LS rejects the gift-card leg against that
+      // customer's own creditAccountID.
       const sale = await ls("Sale.json", { method: "POST",
-        body: JSON.stringify({ customerID: customerId, shopID: await shopId(),
+        body: JSON.stringify({ shopID: await shopId(),
           employeeID: await employeeId(), registerID: await registerId(),
           SalePayments: { SalePayment: [{ amount: -amount,
-            paymentTypeID: types.credit, creditAccountID: cardId }] } }),
+            paymentTypeID: types.giftCard, creditAccountID: cardId }] } }),
       }, "birth-giftcard-sale-create");
       saleId = String(sale.Sale.saleID);
       const { error } = await db.from("birth_announcements")
@@ -4201,7 +4216,9 @@ async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
       .filter((x: any) => !isTrue(x.archived));
     const depositLeg = payments.some((x: any) =>
       Math.abs(Number(x.amount) + amount) < 0.005 &&
-      String(x.paymentTypeID) === types.credit &&
+      // Gift Card leg (correct) or Credit Account leg (a sale
+      // created before this fix) — either funds this card once.
+      [types.giftCard, types.credit].includes(String(x.paymentTypeID)) &&
       String(x.creditAccountID ?? cardId) === cardId);
     if (!depositLeg)
       throw new LsError("birth-giftcard-sale-read", 0,
