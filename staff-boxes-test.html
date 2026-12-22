@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff — Boxes (Test)</title>
-<script>/* cache self-bust af */(function(){var V="20261222an";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes test v=20261222an. Sample approved by Mike Dec 22 2026.
+<script>/* cache self-bust af */(function(){var V="20261222as";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes test v=20261222as. Sample approved by Mike Dec 22 2026.
      TEST page, REAL data: same staff login/session and same backend
      actions as staff.html / birth-staff.html. Old staff page untouched. -->
 <style>
@@ -406,7 +406,8 @@ function orderCard(o){
     a.push('<button class="btn white" data-act="staff-manual-not-seen" data-id="'+esc(o.id)+'">Not seen</button>');
   }
   if(textWaiting(o)){
-    if(o.textPreview)a.push(copyBtn("Copy text",o.textPreview,"Text copied. Paste it and send to "+o.recipientName+"."));
+    if(o.recipientPhone)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
+    if(o.textPreview)a.push(copyBtn("Copy message",o.textPreview,"Message copied. Paste it and send to "+o.recipientName+"."));
     a.push('<button class="btn pinkb" data-act="staff-mark-text-sent" data-id="'+esc(o.id)+'">Text sent ✓</button>');
   }
   if(stuck(o))
@@ -418,7 +419,7 @@ function orderCard(o){
     a.push('<button class="btn grey" data-act="staff-archive" data-id="'+esc(o.id)+
       '" data-confirm="Archive this gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
       'Money, note and text do not change. If it still needs staff action, it stays on the list.">Archive</button>');
-  if(o.recipientPhone)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
+  if(o.recipientPhone&&!textWaiting(o))a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
   if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
   return h+"</div>";
 }
