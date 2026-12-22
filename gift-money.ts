@@ -34,6 +34,7 @@
 //   staff-registries | staff-registry-detail |
 //   staff-registry-archive | staff-registry-unarchive |
 //   daily-summary (cron secret header, 6:30 PM NY collected total) |
+//   return-alert-check / return-alert-enable (cron secret, Mike Dec 22 2026) |
 //   muse-pending-texts | muse-mark-text-sent (Muse signature headers:
 //   Muse sends waiting recipient texts in Ikeono, Mike Dec 21 2026)
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
@@ -3754,6 +3755,226 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
   return fail(req, GENERIC, 400);
 }
 
+// ---------- return >21 days alert (Mike Dec 22 2026) ----------
+// Lightspeed R-Series has no sale webhooks and no built-in return
+// age block, so pg_cron polls this action every 5 minutes (store
+// hours, blackout-gated). A return = completed, non-voided sale
+// with a negative-quantity SaleLine (per line, so exchanges whose
+// total nets positive still count). Each refund line's
+// parentSaleLineID -> original SaleLine -> original Sale
+// completeTime gives the exact age. Alert (email Mike + orders1)
+// when age > 21 calendar days (America/New_York), or when a return
+// line has NO original sale linked (manual return — age cannot be
+// checked, and it is the loophole around the 21-day policy).
+// Internal gift/birth funding sales carry payments only, no
+// negative SaleLines, so they never alert. Dedupe: return_alerts
+// PK sale_id, row claimed before email, deleted if email fails so
+// the next poll retries. Watermark in return_alert_state advances
+// only after a fully successful poll; 15-min overlap + dedupe make
+// re-scans harmless. Starts DISABLED (enabled=false): deploy, run
+// {dryRun:true,daysBack:90}, Mike eyeballs would-alert list, then
+// {action:"return-alert-enable"} sets enabled + watermark=now so
+// only future returns alert. Same cron secret + shared Lightspeed
+// token (ls()) as daily-summary — no second token refresher.
+// RETURN_ALERT_PURE_START
+const returnNyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(d);
+const returnAgeDays = (original: Date, returned: Date) =>
+  Math.round((Date.parse(returnNyDay(returned) + "T12:00:00Z") -
+    Date.parse(returnNyDay(original) + "T12:00:00Z")) / 86400_000);
+const returnNegLines = (sale: any) =>
+  asArray(sale?.SaleLines?.SaleLine).filter((l: any) =>
+    Number(l.unitQuantity) < 0 && !isTrue(l.archived));
+const returnLineCents = (l: any) => Math.round(Math.abs(
+  Number(l.calcTotal ?? l.calcSubtotal ??
+    (Number(l.unitPrice) || 0) * (Number(l.unitQuantity) || 0))) * 100);
+// RETURN_ALERT_PURE_END
+const RETURN_ALERT_EMAILS = (env("RETURN_ALERT_EMAILS") ||
+  [...GIFT_NOTIFY_EMAILS, "mike@mystrollers.com"].join(","))
+  .split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
+  .filter((x, i, a) => a.indexOf(x) === i);
+async function returnAlertSalesSince(sinceIso: string): Promise<any[]> {
+  const sales: any[] = [];
+  let path = `Sale.json?completed=true&voided=false&limit=100` +
+    `&updatetime=${encodeURIComponent(">," + sinceIso)}` +
+    `&load_relations=${encodeURIComponent('["SaleLines"]')}`;
+  for (let page = 0; page < 20 && path; page++) {
+    const d = await ls(path, {}, "return-alert-sales");
+    sales.push(...asArray(d.Sale));
+    const next = d?.["@attributes"]?.next;
+    path = "";
+    if (typeof next === "string" && next) {
+      const m = next.match(/\/Account\/\d+\/(.+)$/);
+      if (m) path = m[1];
+    }
+  }
+  return sales;
+}
+async function returnAlertCheck(req: Request, b: any) {
+  const given = req.headers.get("x-gift-cron-secret") ?? "";
+  if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
+    return fail(req, GENERIC, 403);
+  const now = new Date();
+  const dryRun = b?.dryRun === true;
+  const { data: state, error: stateErr } = await db.from("return_alert_state")
+    .select("*").eq("id", 1).maybeSingle();
+  if (stateErr || !state) {
+    console.error("gift-money return-alert state missing", stateErr?.message ?? "");
+    return fail(req, GENERIC, 500);
+  }
+  if (!dryRun) {
+    if (!state.enabled)
+      return json(req, { ok: true, skipped: "return alert not enabled yet (dry run first)" });
+    let blackout = true; // fail closed, watermark holds for after havdalah
+    try { blackout = await dailySummaryBlackout(now); }
+    catch (e) { console.error("gift-money return-alert blackout check failed", String(e).slice(0, 160)); }
+    if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout" });
+    const { hour } = nyClock(now);
+    if (b?.forceTime !== true && (hour < 8 || hour >= 22))
+      return json(req, { ok: true, skipped: "outside store hours" });
+  }
+  const daysBack = Math.min(180, Math.max(1, Number(b?.daysBack) || 90));
+  const since = dryRun
+    ? new Date(now.getTime() - daysBack * 86400_000)
+    : new Date(new Date(state.watermark).getTime() - 15 * 60_000);
+  const sales = await returnAlertSalesSince(since.toISOString());
+  const returns = sales.filter((s) => returnNegLines(s).length &&
+    isTrue(s.completed) && !isTrue(s.voided));
+  // Dry run scans by update time; keep only returns completed in window.
+  const inWindow = dryRun ? returns.filter((s) =>
+    new Date(s.completeTime).getTime() >= since.getTime()) : returns;
+  const lineCache = new Map<string, any>(), saleCache = new Map<string, any>(),
+    itemCache = new Map<string, string>(), nameCache = new Map<string, string>();
+  const cachedLs = async (cache: Map<string, any>, key: string, path: string) => {
+    if (!cache.has(key)) cache.set(key, await ls(path, {}, "return-alert-lookup").catch(() => null));
+    return cache.get(key);
+  };
+  const personName = async (kind: string, id: string) => {
+    if (!id || id === "0") return "";
+    const key = `${kind}:${id}`;
+    if (!nameCache.has(key)) {
+      const d = await cachedLs(saleCache, key, `${kind}/${id}.json`);
+      const p = d?.[kind] ?? {};
+      nameCache.set(key, clean([p.firstName, p.lastName].filter(Boolean).join(" ") || p.company, 120));
+    }
+    return nameCache.get(key) ?? "";
+  };
+  const alerts: any[] = [];
+  let emailed = 0, alreadyAlerted = 0;
+  for (const sale of inWindow) {
+    const saleId = String(sale.saleID);
+    if (!dryRun) {
+      const { data: prior } = await db.from("return_alerts")
+        .select("sale_id").eq("sale_id", saleId).maybeSingle();
+      if (prior) { alreadyAlerted++; continue; }
+    }
+    const returnedAt = new Date(sale.completeTime);
+    const lines: any[] = [];
+    let maxAge = -1, manual = false;
+    for (const l of returnNegLines(sale)) {
+      const parentId = String(l.parentSaleLineID ?? "0");
+      let original: any = null, age: number | null = null;
+      if (parentId && parentId !== "0") {
+        const pl = await cachedLs(lineCache, parentId, `SaleLine/${parentId}.json`);
+        const origSaleId = String(pl?.SaleLine?.saleID ?? "");
+        if (origSaleId && origSaleId !== "0") {
+          const os = await cachedLs(saleCache, `sale:${origSaleId}`,
+            `Sale/${origSaleId}.json`);
+          if (os?.Sale?.completeTime) {
+            original = os.Sale;
+            age = returnAgeDays(new Date(original.completeTime), returnedAt);
+          }
+        }
+      }
+      if (age === null) manual = true; else maxAge = Math.max(maxAge, age);
+      let item = clean(l.Item?.description, 160);
+      if (!item && l.itemID && String(l.itemID) !== "0") {
+        const iid = String(l.itemID);
+        if (!itemCache.has(iid)) {
+          const d = await cachedLs(saleCache, `item:${iid}`, `Item/${iid}.json`);
+          itemCache.set(iid, clean(d?.Item?.description, 160) || `Item ${iid}`);
+        }
+        item = itemCache.get(iid) ?? "";
+      }
+      lines.push({ item: item || "Item", qty: Math.abs(Number(l.unitQuantity) || 0),
+        refundCents: returnLineCents(l), ageDays: age,
+        originalTicket: original ? clean(original.ticketNumber, 40) : "",
+        originalDate: original ? returnNyDay(new Date(original.completeTime)) : "" });
+    }
+    if (!manual && maxAge <= 21) continue;
+    const alert = {
+      saleId, kind: manual && maxAge <= 21 ? "manual-no-original" : "over-21-days",
+      maxAgeDays: maxAge >= 0 ? maxAge : null, manual,
+      returnTicket: clean(sale.ticketNumber, 40),
+      returnDate: returnNyDay(returnedAt),
+      refundCents: lines.reduce((t, x) => t + x.refundCents, 0),
+      employee: await personName("Employee", String(sale.employeeID ?? "")),
+      customer: await personName("Customer", String(sale.customerID ?? "")),
+      lines,
+    };
+    alerts.push(alert);
+    if (dryRun) continue;
+    // Claim dedupe row first; delete it if the email fails (retry).
+    const { error: claimErr } = await db.from("return_alerts").insert({
+      sale_id: saleId, kind: alert.kind, detail: alert,
+    });
+    if (claimErr) { alreadyAlerted++; continue; }
+    const headline = alert.kind === "manual-no-original"
+      ? "Return with no original sale linked"
+      : `Return after ${alert.maxAgeDays} days (over 21-day policy)`;
+    const rows: [string, string][] = [
+      ["Return ticket", alert.returnTicket || saleId],
+      ["Return date", alert.returnDate],
+      ["Refund amount", money(alert.refundCents)],
+      ...(alert.maxAgeDays !== null ? [["Original sale age", `${alert.maxAgeDays} days`] as [string, string]] : []),
+      ...(alert.manual ? [["Warning", "At least one returned item has no original sale linked — age cannot be checked"] as [string, string]] : []),
+      ["Employee", alert.employee || "Unknown"],
+      ["Customer", alert.customer || "Not attached"],
+      ...lines.map((x, i) => [`Item ${i + 1}`,
+        `${x.item} x${x.qty} — ${money(x.refundCents)}` +
+        (x.ageDays !== null ? `, bought ${x.originalDate} (ticket ${x.originalTicket}), ${x.ageDays} days old`
+          : ", no original sale linked")] as [string, string]),
+    ];
+    const sent = await sendResend({ from: GIFT_EMAIL_FROM, to: RETURN_ALERT_EMAILS,
+      subject: `Baby Central return alert: ${headline} — ${money(alert.refundCents)}`,
+      text: `${headline}\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
+      html: `<h2>${escHtml(headline)}</h2><table>` +
+        rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
+        `</table>` });
+    if (!sent) {
+      await db.from("return_alerts").delete().eq("sale_id", saleId);
+      console.error("gift-money return-alert email failed sale", saleId);
+      return fail(req, GENERIC, 502); // watermark not advanced; retry next poll
+    }
+    await db.from("return_alerts").update({ emailed_at: new Date().toISOString() })
+      .eq("sale_id", saleId);
+    emailed++;
+  }
+  if (!dryRun) {
+    const maxUpdate = sales.reduce((m, s) =>
+      Math.max(m, new Date(s.updatetime ?? s.completeTime).getTime() || 0), 0);
+    const watermark = new Date(Math.max(maxUpdate, since.getTime())).toISOString();
+    await db.from("return_alert_state").update({
+      watermark, last_poll_at: now.toISOString(),
+    }).eq("id", 1);
+  }
+  return json(req, { ok: true, dryRun, scanned: sales.length,
+    returns: inWindow.length, wouldAlert: alerts.length, emailed,
+    alreadyAlerted, alerts: alerts.slice(0, 50) });
+}
+async function returnAlertEnable(req: Request) {
+  const given = req.headers.get("x-gift-cron-secret") ?? "";
+  if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
+    return fail(req, GENERIC, 403);
+  const { error } = await db.from("return_alert_state").update({
+    enabled: true, watermark: new Date().toISOString(),
+  }).eq("id", 1);
+  if (error) return fail(req, GENERIC, 500);
+  return json(req, { ok: true, enabled: true,
+    note: "Only returns from now on will alert." });
+}
+
 // ---------- daily 6:30 PM collected-total email (Mike Dec 20 2026) ----------
 // pg_cron fires at BOTH 22:30 and 23:30 UTC (sql/daily-summary-cron.sql);
 // only the run that is 6:30 PM in New York sends, so DST is handled.
@@ -5151,6 +5372,7 @@ Deno.serve(async (req: Request) => {
           (TEXT_PROVIDER === "twilio" && !!TWILIO_ACCOUNT_SID && !!TWILIO_FROM),
         minAmount: money(MIN_CENTS), maxAmount: money(MAX_CENTS),
         dailySummaryConfigured: !!DAILY_SUMMARY_SECRET,
+        returnAlertConfigured: true,
         allGiftEmailsConfigured: !!RESEND_API_KEY,
         balanceLookupConfigured: true,
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
@@ -5166,6 +5388,8 @@ Deno.serve(async (req: Request) => {
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
+      case "return-alert-check": return await returnAlertCheck(req, b);
+      case "return-alert-enable": return await returnAlertEnable(req);
       case "birth-notify": return await birthNotify(req, b, ip);
       case "staff-birth-list": return await staffBirthList(req, b, ip);
       case "staff-birth-approve": return await staffBirthApprove(req, b, ip);
