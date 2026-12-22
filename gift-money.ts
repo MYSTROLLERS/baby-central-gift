@@ -2359,6 +2359,29 @@ async function groupCreate(req: Request, b: any, ip: string) {
     ...groupPublicView(group, []) });
 }
 
+// Mistake-button carry-over (Mike Dec 21 2026): a chip-in visitor who
+// arrived by shared group link has no search/selection token, so
+// "give by yourself" used to drop them back at search. Mint a fresh
+// single-use selection token for the SAME group recipient so send.html
+// opens pre-picked. Anyone holding the group link can already chip in
+// to this recipient; this only lets them give to that same person
+// alone. No phone/name beyond what group-view already shows.
+async function groupSingleToken(req: Request, b: any, ip: string) {
+  if (await rateLimited(`gift-group-single-token:${ip}`, 20))
+    return fail(req, GENERIC, 429);
+  const group = await loadGroup(clean(b.code, 20).toUpperCase());
+  if (!group) return fail(req, "Group gift not found.", 404);
+  const token = crypto.randomUUID();
+  const { error } = await db.from("gift_search_tokens").insert({
+    token, customer_id: String(group.recipient_customer_id),
+    recipient_name: group.recipient_name,
+    recipient_phone: group.recipient_phone,
+    expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+  });
+  if (error) { logDbError("group-single-token", error); return fail(req, GENERIC, 500); }
+  return json(req, { ok: true, selectionToken: token });
+}
+
 async function groupView(req: Request, b: any, ip: string) {
   if (await rateLimited(`gift-group-view:${ip}`, 120)) return fail(req, GENERIC, 429);
   const group = await loadGroup(clean(b.code, 20).toUpperCase());
@@ -3869,6 +3892,7 @@ Deno.serve(async (req: Request) => {
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),
         multiGiftConfigured: true,
         birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
+        groupCarryOverConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -3891,6 +3915,7 @@ Deno.serve(async (req: Request) => {
       case "gift-status": return await giftStatus(req, b, ip);
       case "group-create": return await groupCreate(req, b, ip);
       case "group-view": return await groupView(req, b, ip);
+      case "group-single-token": return await groupSingleToken(req, b, ip);
       case "group-chip": return await groupChip(req, b, ip);
       case "group-manual-claim": return await groupManualClaim(req, b, ip);
       case "staff-groups": return await staffGroups(req, b, ip);

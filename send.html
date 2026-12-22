@@ -151,7 +151,7 @@ input,textarea,button,section{scroll-margin-bottom:260px}
     <p id="choiceFor" style="font-weight:700;margin:0 0 6px"></p>
     <div class="choiceopts">
       <button type="button" id="singleChoice">Send gift myself<small>From you — you can add more people on the next step and pay once</small></button>
-      <a href="group.html?v=20261221b" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
+      <a href="group.html?v=20261221c" id="groupChoice">Start Group Gift<small>Friends &amp; family chip in together for one big gift!</small></a>
     </div>
   </section>
 
@@ -399,7 +399,7 @@ function resetChoiceOptions(){
 function renderResults(list){
   picked=null; if (!cart.length) giftMode=null;
   resetChoiceOptions();
-  $("groupChoice").href="group.html?v=20261221b";
+  $("groupChoice").href="group.html?v=20261221c";
   $("choiceStep").classList.add("hidden");
   $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
   $("recipientCellWrap").classList.add("hidden");
@@ -434,7 +434,7 @@ function renderResults(list){
       resetChoiceOptions();
       $("step2").classList.add("hidden"); $("step3").classList.add("hidden");
       $("choiceFor").textContent="For "+c.displayName+" — choose one:";
-      $("groupChoice").href="group.html?v=20261221b#sel="+encodeURIComponent(c.selectionToken);
+      $("groupChoice").href="group.html?v=20261221c#sel="+encodeURIComponent(c.selectionToken);
       $("choiceStep").classList.remove("hidden");
       updatePay();
       $("choiceStep").scrollIntoView({behavior:"smooth"});
@@ -951,7 +951,7 @@ function sendAnotherGift(){
   $("cellSearch").classList.remove("hidden");
   $("nameSearch").classList.add("hidden");
   resetChoiceOptions();
-  $("groupChoice").href="group.html?v=20261221b";
+  $("groupChoice").href="group.html?v=20261221c";
   $("choiceFor").textContent="";
   $("confirmText").textContent="This is the right customer.";
   [...$("amounts").children].forEach(b=>
@@ -1059,11 +1059,42 @@ function showDone(d){
   renderCart(); // cart bar hides on thank-you
   el.scrollIntoView({behavior:"smooth"});
 }
+// Mistake-button carry-over (Mike Dec 21 2026): information typed on
+// the group page is saved in sessionStorage and prefilled here, so
+// the customer just checks and continues — no searching/typing again.
+function readGiftCarry(){
+  try{const raw=sessionStorage.getItem("bc_gift_carry_v1");
+    if(!raw)return null;
+    sessionStorage.removeItem("bc_gift_carry_v1");
+    const c=JSON.parse(raw);
+    if(!c||Date.now()-(c.ts||0)>30*60_000)return null;
+    return c;}catch(e){return null;}
+}
+function applyGiftCarry(c){
+  if(!c)return false;
+  const cents=Math.round(Number(c.amountCents)||0);
+  if(cents>=1000&&cents<=100000){amountCents=cents;
+    $("custom").value=String(cents/100);
+    [...$("amounts").children].forEach(x=>
+      x.classList.toggle("picked",x.textContent===money(cents)));}
+  if(c.name){$("fromName").value=c.name;$("buyerName").value=c.name;}
+  if(c.phone)$("buyerPhone").value=c.phone;
+  if(c.email)$("buyerEmail").value=c.email;
+  if(c.message){$("message").value=c.message;
+    [...$("messageOptions").children].forEach(b=>
+      b.classList.toggle("picked",!!b.dataset.message&&b.dataset.message===c.message));}
+  return true;
+}
+const giftCarry=readGiftCarry();
 // Friend carried back from group gifting (#sel=token fragment):
-// "Give by myself instead" on group.html. Pre-pick, single steps open.
+// mistake button on group.html. Pre-pick, single steps open, saved
+// amount/name/cell/message prefilled, continue at pay step.
 (async()=>{
   const sel=new URLSearchParams(location.hash.replace(/^#\/?/,"")).get("sel")||"";
-  if(!sel) return;
+  if(!sel){ if(applyGiftCarry(giftCarry)){ updatePay();
+      const el=$("done"); el.style.display="block";
+      el.textContent="Your information is saved. Please find your friend above, then continue — your amount, name and message are already filled in."; }
+    return; }
   history.replaceState(null,"",location.pathname+location.search);
   try{
     const d=await api("selection-preview",{selectionToken:sel});
@@ -1080,7 +1111,7 @@ function showDone(d){
     $("confirmText").textContent="This is the right customer: "+picked.displayName+
       (picked.phoneLast4?(" (cell ending "+picked.phoneLast4+")"):"")+".";
     $("choiceFor").textContent="For "+picked.displayName+" — choose one:";
-    $("groupChoice").href="group.html?v=20261221b#sel="+encodeURIComponent(sel);
+    $("groupChoice").href="group.html?v=20261221c#sel="+encodeURIComponent(sel);
     $("choiceStep").classList.remove("hidden");
     giftMode="single";
     $("singleChoice").classList.add("picked");
@@ -1088,10 +1119,14 @@ function showDone(d){
     $("groupChoice").classList.remove("picked");
     $("groupChoice").classList.add("hidden");
     $("step2").classList.remove("hidden"); $("step3").classList.remove("hidden");
+    const carried=applyGiftCarry(giftCarry);
     updatePay();
     const el=$("done"); el.style.display="block";
-    el.textContent="Friend carried over — no need to search again. You are giving by yourself.";
-    $("step2").scrollIntoView({behavior:"smooth"});
+    el.textContent=carried
+      ?"Your information is saved — no need to search or type again. Please check it below and continue."
+      :"Group gift for your friend below. You are giving by yourself.";
+    (carried&&$("buyerName").value.trim()&&$("buyerPhone").value.replace(/\D/g,"").length===10
+      ?$("step3"):$("step2")).scrollIntoView({behavior:"smooth"});
   }catch(e){ showErr(e.message,"cell"); }
 })();
 // Return from Stripe: ?paid=GM-XXXXXX — poll until fulfilled.

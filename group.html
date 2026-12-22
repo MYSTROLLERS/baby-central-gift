@@ -196,10 +196,28 @@ function show(view){
   ["Start","Group","Chip","Pay","Done"].forEach(v=>$("view"+v).classList.toggle("hidden",v!==view));
   window.scrollTo({top:0,behavior:"smooth"});
 }
-function giveByYourselfHref(){
-  // Same recipient when we still have their selection token (send.html
-  // reads #sel=); otherwise the plain single-gift flow.
-  return "send.html?v=20261221b"+(selectionToken?"#sel="+encodeURIComponent(selectionToken):"");}
+// Mike Dec 21 2026: mistake button must SAVE what they typed and
+// continue — friend, amount, name, cell, email, message carry into
+// the single-gift page (sessionStorage, same tab only, cleared by
+// send.html after it reads it). Friend: selection token if we still
+// have one, else backend mints one for the group recipient.
+async function giveByYourself(btn){
+  const chipView=!$("viewChip").classList.contains("hidden");
+  const carry={v:1,ts:Date.now(),
+    amountCents:Math.round((chipView?chip:goal)*100),
+    name:(chipView?$("chipName").value:$("organizer").value).trim(),
+    phone:(chipView?$("chipPhone").value:$("organizerPhone").value).trim(),
+    email:(chipView?$("chipEmail").value:$("organizerEmail").value).trim(),
+    message:chipView?$("chipMessage").value.trim():""};
+  try{sessionStorage.setItem("bc_gift_carry_v1",JSON.stringify(carry));}catch(e){}
+  let token=selectionToken;
+  if(!token&&groupCode){
+    if(btn){btn.disabled=true;btn.textContent="One moment — saving your information…";}
+    try{const d=await api("group-single-token",{code:groupCode});token=d.selectionToken||"";}
+    catch(e){token="";}
+  }
+  location.href="send.html?v=20261221c"+(token?"#sel="+encodeURIComponent(token):"");
+}
 function err(t,field,showGiveYourselfButton){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
   m.textContent="";m.style.display=t?"block":"none";
   if(t){m.appendChild(document.createTextNode(t));
@@ -208,7 +226,7 @@ function err(t,field,showGiveYourselfButton){const m=$("msg");document.querySele
     if(showGiveYourselfButton){const b=document.createElement("button");
       b.type="button";b.className="give-yourself-btn";
       b.textContent="Did you make a mistake and want to give by yourself? Click here to continue.";
-      b.onclick=()=>{location.href=giveByYourselfHref();};
+      b.onclick=()=>giveByYourself(b);
       m.appendChild(b);}}
   if(t&&field){const el=$(field);el.classList.add("field-error");
     el.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>el.focus(),300);}}
@@ -362,14 +380,14 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261221b");
+  history.replaceState(null,"","group.html?v=20261221c");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html?v=20261221b"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261221c"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
