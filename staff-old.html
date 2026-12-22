@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Central — Gift Certificate Staff (Old)</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#f7f7f7;color:#222}
+.stripes{height:12px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:24px}.card{background:#fff;border:1px solid #e3e3e3;border-radius:16px;padding:16px;margin:12px 0}
+label{display:block;font-weight:600;margin:12px 0 6px}
+input,select{width:100%;font-size:17px;padding:12px;border:1.5px solid #ccc;border-radius:12px}
+button{cursor:pointer;border:0;border-radius:12px;font-size:16px;font-weight:700;padding:13px 16px;background:#2e9e62;color:#fff}
+button.alt{background:#eef6fb;color:#14507a}button.warn{background:#c2437f}button.grey{background:#eee;color:#444}
+.check{display:flex;align-items:center;gap:8px;font-weight:600;margin:12px 0}.check input{width:auto}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1}
+.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;display:none;margin:12px 0}
+.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:12px;padding:12px;display:none;margin:12px 0}
+.badge{display:inline-block;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;background:#eee}
+.badge.good{background:#d9f2e2}.badge.bad{background:#fdecec}.badge.wait{background:#fff3cd}
+small{color:#666}.hidden{display:none!important}
+textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-radius:10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.actions button{flex:1;min-width:150px}
+input.bad{border-color:#c2437f;background:#fdf2f7}
+.balResult{border-radius:12px;padding:14px;margin-top:12px;display:none}
+.balResult.good{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
+.balResult.owed{background:#fff8e6;border:1px solid #f0d48a;color:#7a5a00}
+.balResult .amt{font-size:26px;font-weight:800}
+/* Color groups (Mike approved sample Dec 21 2026): everything inside
+   one colored box belongs to that group. New color = different group,
+   even for the same person. Single gifts are grey. */
+.legend{background:#fff;border:1px solid #e3e3e3;border-radius:16px;padding:14px 16px;margin:12px 0}
+.legend b{display:block;margin-bottom:8px}
+.chip{display:inline-block;border-radius:999px;padding:5px 12px;font-weight:800;font-size:14px;margin:3px 4px 3px 0;border:2px solid}
+.chip.c-blue{background:#e8f3fd;border-color:#2f7fc4;color:#14507a}
+.chip.c-pink{background:#fdeef6;border-color:#c2437f;color:#7c1d4c}
+.chip.c-green{background:#eefaf2;border-color:#2e9e62;color:#14532d}
+.chip.c-orange{background:#fff4e0;border-color:#d97706;color:#7a3e00}
+.chip.single{background:#f1f1f1;border-color:#999;color:#444}
+.legend p{margin:8px 0 0;color:#555;font-size:15px;line-height:1.45}
+.glabel{display:inline-block;color:#fff;font-weight:900;border-radius:999px;padding:5px 14px;font-size:15px;letter-spacing:.03em;margin:0 6px 8px 0;background:#666}
+.group-card{border:3px solid var(--gc);border-radius:18px;padding:0;overflow:hidden}
+.group-card .ghead{background:var(--gsoft);padding:14px 16px}
+.group-card .glabel{background:var(--gc)}
+.group-card .gtitle{font-size:20px;font-weight:800;margin:2px 0}
+.group-card .bar{height:12px;background:#fff;border:1.5px solid #ccc;border-radius:999px;margin:10px 0 4px;overflow:hidden}
+.group-card .bar i{display:block;height:100%;background:var(--gc)}
+.group-card .gbody{padding:6px 16px 16px}
+.group-card .payments-title{margin:10px 0 4px;font-size:15px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#555}
+.group-card .pay-row{border-left:8px solid var(--gc);background:var(--gpay);border-radius:10px;padding:10px 12px;margin:10px 0}
+.group-card .gnote{border-radius:12px;padding:12px 14px;font-weight:700;margin-top:10px;line-height:1.45;background:var(--gsoft);color:var(--gdeep)}
+.group-card button.alt{background:var(--gsoft);color:var(--gdeep)}
+.single-card{border:2px solid #bbb;border-left:10px solid #999}
+.group-order-card{border:3px solid var(--gc);border-left:10px solid var(--gc)}
+.group-order-card .glabel{background:var(--gc)}
+@media(max-width:480px){.group-card .gtitle{font-size:18px}}
+</style>
+</head>
+<body>
+<div class="stripes"></div>
+<main>
+  <h1>Gift Certificate — Staff (Old)</h1>
+  <p><a href="staff.html?v=20261222p" style="font-weight:800">← New staff boxes page</a></p>
+  <div id="msg" class="err"></div><div id="ok" class="ok"></div>
+
+  <section class="card" id="pinCard">
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" autocapitalize="none">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <p><button id="unlockBtn" style="width:100%">Log in</button></p>
+    <p><small>First time only: leave username blank, put your staff PIN
+    in the password box, and tap Log in to create the first login.</small></p>
+  </section>
+
+  <section class="card hidden" id="sessionCard">
+    <div class="row" style="align-items:center">
+      <div><b id="who"></b><br><small id="lockIn"></small></div>
+      <a href="birth-staff.html?v=20261222p" style="flex:1;text-align:center;border-radius:12px;padding:13px 16px;background:#eefaf2;color:#14532d;font-weight:800;text-decoration:none">🎁 Birth welcome queue</a>
+      <a href="registry-staff.html" style="flex:1;text-align:center;border-radius:12px;padding:13px 16px;background:#fdeef6;color:#7c1d4c;font-weight:800;text-decoration:none">Gift Registry backend</a>
+      <button id="logoutBtn" class="grey">Log out now</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="userCard">
+    <b id="userCardTitle">Add staff login</b>
+    <label for="newName">Worker name</label><input id="newName">
+    <label for="newUsername">Username</label>
+    <input id="newUsername" autocapitalize="none" autocomplete="off">
+    <label for="newPassword">Password (at least 8 characters)</label>
+    <input id="newPassword" type="password" autocomplete="new-password">
+    <label class="check"><input type="checkbox" id="newAdmin"> Admin (can add logins)</label>
+    <p><button id="createUserBtn" style="width:100%">Save login</button></p>
+  </section>
+
+  <section class="card hidden" id="searchCard">
+    <div class="row">
+      <div><label for="q">Search name, phone, or gift code</label>
+      <input id="q" type="search" placeholder="Sarah, 1234, GM-…"></div>
+      <div><label for="status">Status</label>
+      <select id="status">
+        <option value="">All</option>
+        <option value="fulfilled">Done</option>
+        <option value="needs_staff">Needs staff</option>
+        <option value="paid">Paid, adding</option>
+        <option value="manual_pending">PENDING — check Venmo/Zelle</option>
+        <option value="pending_payment">Not paid yet</option>
+        <option value="refund_flagged">Refund / dispute</option>
+        <option value="group">Group</option>
+      </select></div>
+    </div>
+    <label class="check"><input type="checkbox" id="showArchived"> Show archived</label>
+    <p><button id="searchBtn" style="width:100%">Search gifts</button></p>
+    <p><small>Send buyers this link: <b>gift.mystrollers.com</b></small></p>
+  </section>
+
+  <section class="card hidden" id="balanceCard">
+    <b>Check balance</b>
+    <p><small>Cell number OR last name — either one is enough. Both together narrows it down.</small></p>
+    <div class="row">
+      <div><label for="balCell">Cell number</label>
+      <input id="balCell" type="tel" inputmode="tel" autocomplete="off" placeholder="917-555-1234"></div>
+      <div><label for="balLast">Last name</label>
+      <input id="balLast" autocomplete="off" placeholder="Cohen"></div>
+    </div>
+    <p><button id="balBtn" class="alt" style="width:100%">Check balance</button></p>
+    <div id="balResult" class="balResult"></div>
+  </section>
+
+  <div id="list"></div>
+  <section class="card hidden" id="groupCard">
+    <b>Group gifts</b>
+    <div class="legend"><b>How to read the colors</b>
+      <span class="chip c-blue">● GROUP 1 — blue</span>
+      <span class="chip c-pink">● GROUP 2 — pink</span>
+      <span class="chip c-green">● GROUP 3 — green</span>
+      <span class="chip c-orange">● GROUP 4 — orange</span>
+      <span class="chip single">● SINGLE GIFT — grey</span>
+      <p>Everything inside one colored box belongs to that group: the group name, the people who paid, and the buttons. A new color means a different group — even for the same person. Colors repeat after Group 6, so always check the Group number too.</p>
+    </div>
+    <p><small>Hidden link: gift.mystrollers.com/group.html — Venmo/Zelle chips count only after you see the payment.</small></p>
+    <label class="check"><input type="checkbox" id="showArchivedGroups"> Show archived groups</label>
+    <p><button id="groupsBtn" class="alt" style="width:100%">Load group gifts</button></p>
+    <div id="groupList"></div>
+  </section>
+</main>
+<script src="config.js"></script>
+<script>
+"use strict";
+const CFG=window.GIFT_CONFIG||{}; const $=(id)=>document.getElementById(id);
+const DEMO=new URLSearchParams(location.search).has("demo");
+let staffToken="",expiresAt=0,lockTimer=null;
+// Session survives refresh: token+expiry kept in localStorage until the
+// 6-hour absolute expiry, logout, or the backend rejects the token.
+const SESSION_KEY="bc_gift_staff_session_v1";
+function saveSession(d){if(DEMO)return;try{localStorage.setItem(SESSION_KEY,JSON.stringify({
+  staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,
+  role:d.role,needsSetup:!!d.needsSetup}));}catch(e){}}
+function clearSavedSession(){try{localStorage.removeItem(SESSION_KEY);}catch(e){}}
+function show(id,t){const e=$(id);e.textContent=t||"";e.style.display=t?"block":"none";}
+async function api(action,body){
+  if(DEMO) return demoApi(action,body);
+  const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action,staffToken,...body})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||"Something went wrong.");
+  return d;
+}
+function demoApi(action,body){
+  if(action==="staff-login"||action==="staff-unlock") return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike",role:"admin",expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
+  if(action==="staff-create-user") return Promise.resolve({ok:true,message:"Login saved (demo)."});
+  if(action==="staff-logout") return Promise.resolve({ok:true});
+  if(action==="staff-balance-lookup"){
+    const cell=String(body.cell||"").replace(/\D/g,"");
+    const last=String(body.lastName||"").trim();
+    if(!cell&&last.length<2)
+      return Promise.reject(new Error("Enter a cell number or a last name — either one is enough."));
+    if(cell&&cell.length!==10)
+      return Promise.reject(new Error("Cell number must be 10 digits, or leave it blank and use last name."));
+    const last4=cell?cell.slice(-4):"1234";
+    if(last.toLowerCase()==="owed")
+      return Promise.resolve({ok:true,matches:[{displayName:"Sarah Cohen",phoneLast4:last4,
+        balanceCents:0,balance:"$0",owedCents:7500,owed:"$75",accountCount:1,status:"owed"}]});
+    return Promise.resolve({ok:true,matches:[{displayName:"Sarah Cohen",phoneLast4:last4,
+      balanceCents:12500,balance:"$125",owedCents:0,owed:"$0",accountCount:1,status:"available"}]});}
+  if(action==="staff-search"){const orders=[
+    {id:"1",code:"GM-ABC123",status:"fulfilled",recipientName:"Sarah Cohen",recipientPhone:"9175551234",
+     buyerName:"Sara Levi",buyerPhone:"7185559876",buyerEmail:"sara@example.com",hasBuyerEmail:true,fromName:"Aunt Sara",message:"Mazel tov!",
+     amount:"$100",archived:true,noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
+     createdAt:new Date().toISOString(),
+     textPreview:"Hey Sarah, please confirm you received this message. This is Baby Central. You received a $100 gift certificate to your account from Aunt Sara. Message: \"Mazel tov!\""},
+    {id:"3",code:"GM-VEN123",status:"manual_pending",paymentMethod:"venmo",paymentAmount:"$102",fee:"$2",
+     recipientName:"Sarah Cohen",recipientPhone:"9175551234",buyerName:"Sara Levi",buyerPhone:"7185559876",
+     fromName:"Aunt Sara",message:"Mabrook on your baby",amount:"$100",archived:false,
+     noteStatus:"pending",textStatus:"pending",error:"",createdAt:new Date().toISOString(),textPreview:""},
+    {id:"2",code:"GM-XYZ789",status:"needs_staff",recipientName:"Rachel Gold",recipientPhone:"9175555555",
+     buyerName:"Dovid Gold",buyerPhone:"7185551111",fromName:"Dovid",message:"",
+     amount:"$250",archived:false,noteStatus:"pending",textStatus:"pending",
+     error:"balance-verify 0 balance moved 0 cents",createdAt:new Date().toISOString(),textPreview:""},
+    {id:"4",code:"GM-GRP123",status:"fulfilled",paymentMethod:"group",paymentAmount:"$350",fee:"$0",
+     recipientName:"Sarah Cohen",recipientPhone:"9175551234",buyerName:"Aunt Sara",buyerPhone:"7185559876",
+     fromName:"Rachel, Miriam and friends",message:"Mazal Tov!",amount:"$350",archived:false,
+     noteStatus:"done",textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",
+     createdAt:new Date().toISOString(),
+     textPreview:"Hey Sarah, please confirm you received this message. This is Baby Central. You received a $350 gift certificate to your account from Rachel, Miriam and friends. Message: \"Mazal Tov!\""}];
+    const st=body&&body.status;
+    return Promise.resolve({ok:true,orders:orders.filter(o=>
+      (!st||(st==="group"?o.paymentMethod==="group":o.status===st))&&
+      (body&&body.showArchived||!o.archived))});}
+  if(action==="staff-groups"){const gs=[
+    {id:"g1",code:"GG-TEST1234",status:"completed",archived:false,finalOrderId:"4",title:"Sarah's Baby Gift",
+     recipientName:"Sarah Cohen",recipientPhone:"9175551234",organizerName:"Aunt Sara",
+     organizerPhone:"7185559876",goal:"$500",collected:"$350",
+     deadlineAt:new Date(Date.now()+14*86400e3).toISOString(),error:"",
+     contributions:[
+      {id:"c1",code:"GC-AAA111",status:"paid",name:"Rachel",phone:"7185551111",email:"rachel@example.com",hasEmail:true,message:"Mazal Tov!",amount:"$100",paymentMethod:"stripe",paymentAmount:"$100",fee:"$0"},
+      {id:"c2",code:"GC-BBB222",status:"manual_pending",name:"Miriam",phone:"7185552222",message:"",amount:"$50",paymentMethod:"venmo",paymentAmount:"$51.05",fee:"$1.05"}]}];
+    if(body&&body.showArchived)gs.push({id:"g2",code:"GG-OLD12345",status:"completed",archived:true,
+      title:"Old Baby Gift",recipientName:"Rachel Gold",recipientPhone:"9175555555",
+      organizerName:"Dovid",organizerPhone:"7185551111",goal:"$250",collected:"$250",
+      deadlineAt:new Date().toISOString(),error:"",contributions:[
+      {id:"c9",code:"GC-OLD999",status:"paid",name:"Rachel",phone:"7185551111",message:"",amount:"$250",paymentMethod:"zelle",paymentAmount:"$250",fee:"$0"}]});
+    return Promise.resolve({ok:true,groups:gs});}
+  return Promise.resolve({ok:true,message:"Done (demo).",textStatus:"manual_pending"});
+}
+function lockNow(msg){
+  staffToken="";expiresAt=0;clearInterval(lockTimer);clearSavedSession();
+  $("pinCard").classList.remove("hidden");
+  $("sessionCard").classList.add("hidden");
+  $("userCard").classList.add("hidden");
+  $("searchCard").classList.add("hidden");$("list").innerHTML="";
+  $("balanceCard").classList.add("hidden");$("balCell").value="";$("balLast").value="";
+  $("balResult").style.display="none";$("balResult").innerHTML="";
+  $("groupCard").classList.add("hidden");$("groupList").innerHTML="";
+  if(msg)show("msg",msg);
+}
+function tickLock(){
+  const left=expiresAt-Date.now();
+  if(left<=0){lockNow("Locked after 6 hours. Log in again.");return;}
+  const h=Math.floor(left/3600e3),m=Math.floor(left%3600e3/60e3);
+  $("lockIn").textContent="Auto-lock in "+h+"h "+String(m).padStart(2,"0")+"m";
+}
+["username","password"].forEach(id=>$(id).addEventListener("keydown",
+  e=>{if(e.key==="Enter"){e.preventDefault();$("unlockBtn").click();}}));
+$("unlockBtn").onclick=async()=>{
+  show("msg","");
+  try{
+    const u=$("username").value.trim(),pw=$("password").value;
+    const d=u?await api("staff-login",{username:u,password:pw})
+             :await api("staff-unlock",{pin:pw.trim()});
+    $("password").value="";saveSession(d);enterSession(d);
+  }catch(e){show("msg",e.message);}
+};
+function enterSession(d){
+  staffToken=d.staffToken;expiresAt=new Date(d.expiresAt).getTime();
+  $("pinCard").classList.add("hidden");
+  $("sessionCard").classList.remove("hidden");
+  $("searchCard").classList.remove("hidden");
+  $("balanceCard").classList.remove("hidden");
+  $("groupCard").classList.remove("hidden");
+  $("who").textContent="Logged in: "+d.employeeName;
+  if(d.role==="admin")$("userCard").classList.remove("hidden");
+  if(d.needsSetup){$("newAdmin").checked=true;
+    $("userCardTitle").textContent="Create your admin login now";
+    show("ok","Hello "+d.employeeName+". Create your username below — PIN will stop working after that.");}
+  else show("ok","Hello "+d.employeeName+".");
+  tickLock();clearInterval(lockTimer);lockTimer=setInterval(tickLock,30000);
+  search();loadGroups();
+}
+function restoreSession(){
+  if(DEMO)return;
+  let d=null;try{d=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");}catch(e){}
+  if(!d||!d.staffToken||!(new Date(d.expiresAt).getTime()>Date.now())){
+    clearSavedSession();return;}
+  // search()/loadGroups() validate the token with the backend;
+  // a rejected token locks the page and clears the saved session.
+  enterSession(d);
+}
+$("logoutBtn").onclick=async()=>{try{await api("staff-logout",{});}catch(e){}lockNow("Logged out.");};
+$("createUserBtn").onclick=async()=>{
+  show("msg","");show("ok","");
+  try{
+    const d=await api("staff-create-user",{newName:$("newName").value.trim(),
+      newUsername:$("newUsername").value.trim(),newPassword:$("newPassword").value,
+      newRole:$("newAdmin").checked?"admin":"staff"});
+    $("newPassword").value="";show("ok",d.message||"Login saved.");
+  }catch(e){show("msg",e.message);}
+};
+async function search(){
+  show("msg","");
+  try{
+    const d=await api("staff-search",{query:$("q").value.trim(),status:$("status").value,showArchived:$("showArchived").checked});
+    render(d.orders||[]);
+    if($("status").value==="group")loadGroups();
+  }catch(e){if(/expired|Log in/.test(e.message))lockNow(e.message);else show("msg",e.message);}
+}
+$("searchBtn").onclick=search;
+$("status").onchange=search;
+$("showArchived").onchange=search;
+function escBal(t){return String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function checkBalance(){
+  show("msg","");
+  const cellEl=$("balCell"),lastEl=$("balLast"),res=$("balResult");
+  const cell=cellEl.value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+  const last=lastEl.value.trim();
+  const cellBad=!!cell&&cell.length!==10,lastBad=!!last&&last.length<2;
+  cellEl.classList.toggle("bad",cellBad||(!cell&&!last));
+  lastEl.classList.toggle("bad",lastBad||(!cell&&!last));
+  if(cellBad){cellEl.focus();show("msg","Cell number must be 10 digits, or leave it blank and use last name.");return;}
+  if(lastBad){lastEl.focus();show("msg","Last name is too short, or leave it blank and use cell number.");return;}
+  if(!cell&&!last){cellEl.focus();show("msg","Enter a cell number or a last name — either one is enough.");return;}
+  res.style.display="none";res.innerHTML="";
+  $("balBtn").disabled=true;$("balBtn").textContent="Checking…";
+  try{
+    const d=await api("staff-balance-lookup",{cell,lastName:last});
+    const rows=d.matches||[];
+    res.className="balResult";
+    res.innerHTML=rows.map(m=>{
+      const owed=m.status==="owed";
+      return '<div class="balResult '+(owed?"owed":"good")+'" style="display:block;margin-top:8px">'+
+        "<b>"+escBal(m.displayName)+"</b>"+(m.phoneLast4?" · cell ending "+escBal(m.phoneLast4):"")+
+        (m.accountCount>1?" · "+m.accountCount+" accounts combined":"")+
+        '<div class="amt">'+(owed?"Owes "+escBal(m.owed):"Gift balance "+escBal(m.balance))+"</div>"+
+        (owed?"<small>Money owed to the store.</small>":"<small>Gift money on the account.</small>")+"</div>";
+    }).join("")||"<small>No matches.</small>";
+    res.style.display="block";
+  }catch(e){
+    if(/expired|Log in/.test(e.message))lockNow(e.message);else show("msg",e.message);
+  }finally{$("balBtn").disabled=false;$("balBtn").textContent="Check balance";}
+}
+$("balBtn").onclick=checkBalance;
+["balCell","balLast"].forEach(id=>{
+  $(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();checkBalance();}});
+  $(id).addEventListener("input",()=>$(id).classList.remove("bad"));
+});
+const GROUP_COLORS=[
+  {name:"BLUE",main:"#2f7fc4",soft:"#e8f3fd",pay:"#f4faff",deep:"#14507a"},
+  {name:"PINK",main:"#c2437f",soft:"#fdeef6",pay:"#fff5fa",deep:"#7c1d4c"},
+  {name:"GREEN",main:"#2e9e62",soft:"#eefaf2",pay:"#f4fbf6",deep:"#14532d"},
+  {name:"ORANGE",main:"#d97706",soft:"#fff4e0",pay:"#fffaf0",deep:"#7a3e00"},
+  {name:"PURPLE",main:"#7c5cbf",soft:"#f0eafd",pay:"#f8f5ff",deep:"#3f2a73"},
+  {name:"TEAL",main:"#0e8a8a",soft:"#e6f6f6",pay:"#f2fbfb",deep:"#075e5e"}];
+function groupColor(i){return GROUP_COLORS[i%GROUP_COLORS.length];}
+function paintGroup(card,col){card.style.setProperty("--gc",col.main);
+  card.style.setProperty("--gsoft",col.soft);card.style.setProperty("--gpay",col.pay);
+  card.style.setProperty("--gdeep",col.deep);}
+function moneyNum(t){const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;}
+function badge(status){
+  const map={fulfilled:["Done","good"],needs_staff:["Needs staff","bad"],
+    manual_pending:["PENDING — CHECK PAYMENT","wait"],
+    refund_flagged:["Refund / dispute","bad"],paid:["Paid, adding","wait"],
+    pending_payment:["Not paid yet","wait"],expired:["Expired",""],cancelled:["Cancelled",""]};
+  const [t,c]=map[status]||[status,""];
+  return '<span class="badge '+c+'">'+t+"</span>";
+}
+// Mike Dec 21 2026: a completed group gift was shown twice — once as a
+// deposit record in the top Orders list and again as the group box below,
+// with mismatched colors. Either/or: group deposits never render on top;
+// their text/deposit controls live inside the group box instead.
+let groupDepositOrders={},lastGroups=null;
+function render(orders){
+  groupDepositOrders={};
+  (orders||[]).forEach(o=>{if(o.paymentMethod==="group")groupDepositOrders[o.id]=o;});
+  const singles=(orders||[]).filter(o=>o.paymentMethod!=="group");
+  const list=$("list"); list.innerHTML="";
+  if(!singles.length){list.innerHTML='<section class="card">'+
+    ($("status").value==="group"||Object.keys(groupDepositOrders).length
+      ?"Group gifts are below in <b>Group gifts</b> — one box per group. Single gifts show here."
+      :"No gifts found.")+'</section>';
+    if(lastGroups)renderGroups(lastGroups);return;}
+  singles.forEach((o)=>{
+    const card=document.createElement("section");
+    card.className="card single-card";
+    const orderLabel="SINGLE GIFT · GREY";
+    const when=o.createdAt?new Date(o.createdAt).toLocaleString():"";
+    card.innerHTML='<span class="glabel">'+orderLabel+"</span>"+
+      "<div><b>"+o.amount+"</b> to <b></b> from <b></b> "+badge(o.status)+(o.archived?' <span class="badge">Archived</span>':"")+"</div>"+
+      "<small>"+o.code+(o.checkoutCode?" · bought together "+o.checkoutCode+" (pay once)":"")+" · "+when+" · buyer "+o.buyerName+" "+o.buyerPhone+
+      "<br>Paid by: "+(o.paymentMethod==="venmo"?"Venmo — check "+o.paymentAmount+" (incl. "+o.fee+" fee)"
+        :o.paymentMethod==="zelle"?"Zelle — check "+o.paymentAmount
+        :"Card / Stripe")+
+      "<br>Recipient cell "+o.recipientPhone+" · note: "+o.noteStatus+" · text: "+o.textStatus+
+      (o.message?"<br>Message: ":"")+"</small>"+
+      (o.error?'<p style="color:#8a1f1f"></p>':"");
+    card.querySelectorAll("b")[1].textContent=o.recipientName;
+    card.querySelectorAll("b")[2].textContent=o.fromName;
+    if(o.message) card.querySelector("small").append(document.createTextNode(o.message));
+    // Text already sent: never show the stale waiting line.
+    const shownError=(o.textStatus==="sent"||o.textStatus==="manual_sent")
+      ? String(o.error||"").split("Text waiting in staff queue (manual provider).").join(" ").replace(/\s+/g," ").trim()
+      : o.error;
+    if(shownError){let ep=card.querySelector("p");if(!ep){ep=document.createElement("p");ep.style.color="#8a1f1f";card.querySelector("small").after(ep);}ep.textContent=shownError;}
+    else if(card.querySelector("p"))card.querySelector("p").remove();
+    let ta=null;
+    if(o.textPreview && ["manual_pending","failed","pending"].includes(o.textStatus)){
+      ta=document.createElement("textarea"); ta.rows=4; ta.readOnly=true; ta.value=o.textPreview;
+      card.appendChild(ta);
+    }
+    const actions=document.createElement("div"); actions.className="actions";
+    const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
+      if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);return b;};
+    if(o.recipientPhone) mk("Copy recipient phone","alt",async(ev)=>{
+      const btn=ev.currentTarget;
+      try{ await navigator.clipboard.writeText(o.recipientPhone); }
+      catch(e){ const t=document.createElement("textarea"); t.value=o.recipientPhone;
+        document.body.appendChild(t); t.focus(); t.select(); document.execCommand("copy"); t.remove(); }
+      btn.textContent="Copied!"; show("ok","Phone copied: "+o.recipientPhone);
+      setTimeout(()=>{btn.textContent="Copy recipient phone";},2500);
+    });
+    if(ta) mk("Copy entire message","",async(ev)=>{
+      const btn=ev.currentTarget;
+      try{ await navigator.clipboard.writeText(o.textPreview); }
+      catch(e){ ta.focus(); ta.select(); document.execCommand("copy"); }
+      btn.textContent="Copied!"; show("ok","Message copied. Paste it into the text to "+o.recipientName+".");
+      setTimeout(()=>{btn.textContent="Copy entire message";},2500);
+    });
+    if(o.status==="fulfilled"){
+      mk("Resend text","alt",()=>act("staff-resend-text",o.id));
+      if(o.textStatus!=="sent"&&o.textStatus!=="manual_sent")
+        mk("Mark text sent","",()=>act("staff-mark-text-sent",o.id));
+    }
+    // Show on every paid gift, archived included (Mike Dec 20: archived
+    // Done gift showed no button). No email on file: ask staff for one.
+    if(["paid","fulfilling","fulfilled","needs_staff"].includes(o.status)&&o.paymentMethod!=="group")
+      mk("Resend receipt","alt",()=>{
+        if(o.hasBuyerEmail||o.buyerEmail) return act("staff-resend-receipt",o.id);
+        const em=prompt("No buyer email was entered for this gift.\nEnter the customer's email to send the receipt:");
+        if(em&&em.trim()) act("staff-resend-receipt",o.id,{buyerEmail:em.trim()});
+      });
+    if(o.status==="manual_pending"&&!o.archived){
+      mk("✓ Payment Seen — Add Money","",()=>{
+        if(confirm("Did you SEE the "+o.paymentAmount+" "+o.paymentMethod+" payment for "+o.code+"? Tap OK only if yes. Money will be added now."))
+          act("staff-confirm-manual",o.id);
+      });
+      mk("Not Seen Yet","alt",()=>act("staff-manual-not-seen",o.id));
+    }
+    if(["paid","needs_staff"].includes(o.status)&&!o.archived){
+      // Mike Dec 20 2026: tapping Retry adding money, "Nothing
+      // happens." The handler fired, but act() showed the result in
+      // the message box at the very top of the page (off-screen
+      // from this card) with no busy state, so a slow/failed retry
+      // looked dead. Same fix as Close Now: two-tap in-page
+      // confirm, visible progress on the button, result scrolled
+      // into view.
+      const retryLabel="Retry adding money";
+      const rb=mk(retryLabel,"warn",async()=>{
+        if(rb.disabled)return;
+        if(!rb.dataset.armed){
+          rb.dataset.armed="1";
+          rb.textContent="Tap again to add "+o.amount+" to "+o.recipientName+"'s account";
+          show("ok","");show("msg","");
+          clearTimeout(rb._armTimer);
+          rb._armTimer=setTimeout(()=>{delete rb.dataset.armed;rb.textContent=retryLabel;},15000);
+          return;
+        }
+        clearTimeout(rb._armTimer);delete rb.dataset.armed;
+        rb.disabled=true;rb.textContent="Adding money… please wait";
+        const ok=await act("staff-retry",o.id);
+        if(!ok){rb.disabled=false;rb.textContent=retryLabel;}
+      });
+    }
+    if(o.archived) mk("Unarchive","alt",()=>act("staff-unarchive",o.id));
+    else mk("Archive","grey",()=>{
+      if(confirm("Archive this gift? It will be hidden unless Show archived is on. Money and notes do not change."))
+        act("staff-archive",o.id);
+    });
+    card.appendChild(actions);
+    list.appendChild(card);
+  });
+  if(lastGroups)renderGroups(lastGroups);
+}
+async function loadGroups(){
+  try{const d=await api("staff-groups",{showArchived:$("showArchivedGroups").checked});
+    renderGroups(d.groups||[]);}
+  catch(e){if(/expired|Log in/.test(e.message))lockNow(e.message);else show("msg",e.message);}
+}
+$("groupsBtn").onclick=loadGroups;
+$("showArchivedGroups").onchange=loadGroups;
+function renderGroups(groups){
+  lastGroups=groups;
+  const list=$("groupList");list.innerHTML="";
+  if(!groups.length){list.innerHTML="<p><small>No group gifts"+
+    ($("showArchivedGroups").checked?"":" (archived groups are hidden)")+".</small></p>";return;}
+  groups.forEach((g,gi)=>{
+    const col=groupColor(gi),gnum=gi+1;
+    const card=document.createElement("section");card.className="card group-card";
+    paintGroup(card,col);
+    const head=document.createElement("div");head.className="ghead";
+    const plainStatus=g.status==="completed"
+      ?'<span class="badge good">DONE — DEPOSITED</span>'
+      :g.status==="open"
+      ?'<span class="badge wait">PENDING — NOT DEPOSITED YET</span>'
+      :badge(g.status);
+    head.innerHTML='<span class="glabel">GROUP '+gnum+" · "+col.name+"</span>"+plainStatus+
+      '<div class="gtitle"><b></b></div>'+
+      (g.archived?' <span class="badge">Archived</span>':"")+
+      "<br><small>"+g.code+" · collected "+g.collected+" of "+g.goal+
+      " · for "+g.recipientName+" "+g.recipientPhone+
+      "<br>Organizer "+g.organizerName+" "+g.organizerPhone+
+      (g.deadlineAt?" · finish by "+new Date(g.deadlineAt).toLocaleDateString():"")+"</small>"+
+      '<div class="bar"><i style="width:'+
+        (moneyNum(g.goal)>0?Math.min(100,Math.round(moneyNum(g.collected)/moneyNum(g.goal)*100)):0)+
+        '%"></i></div><small>Collected <b>'+g.collected+"</b> of "+g.goal+" goal</small>"+
+      (g.error?'<p style="color:#8a1f1f"></p>':"");
+    head.querySelector("b").textContent=g.title+" — "+g.collected+" of "+g.goal;
+    if(g.error)head.querySelector("p").textContent=g.error;
+    card.appendChild(head);
+    const body=document.createElement("div");body.className="gbody";card.appendChild(body);
+    const groupLink="https://gift.mystrollers.com/group.html?g="+encodeURIComponent(g.code);
+    const linkActions=document.createElement("div");linkActions.className="actions";
+    const copyBtn=document.createElement("button");copyBtn.className="alt";
+    const copyLabel="Copy Group "+gnum+" link";copyBtn.textContent=copyLabel;
+    copyBtn.onclick=async()=>{
+      try{ await navigator.clipboard.writeText(groupLink); }
+      catch(e){ const t=document.createElement("textarea"); t.value=groupLink;
+        document.body.appendChild(t); t.focus(); t.select(); document.execCommand("copy"); t.remove(); }
+      copyBtn.textContent="Copied!"; show("ok","Group link copied: "+groupLink);
+      setTimeout(()=>{copyBtn.textContent=copyLabel;},2500);
+    };
+    linkActions.appendChild(copyBtn);
+    const archBtn=document.createElement("button");
+    if(g.archived){archBtn.className="alt";archBtn.textContent="Unarchive group";
+      archBtn.onclick=()=>groupAct("staff-group-unarchive",{groupId:g.id});}
+    else{archBtn.className="grey";archBtn.textContent="Archive group";
+      archBtn.onclick=()=>{if(confirm("Archive this group gift? It will be hidden unless Show archived groups is on, and it will be unable to take chip-ins until you unarchive it. Money already collected does not change."))
+        groupAct("staff-group-archive",{groupId:g.id});};}
+    linkActions.appendChild(archBtn);body.appendChild(linkActions);
+    const linkText=document.createElement("p");
+    linkText.innerHTML="<small></small>";
+    linkText.querySelector("small").textContent=groupLink;
+    body.appendChild(linkText);
+    const payTitle=document.createElement("div");payTitle.className="payments-title";
+    payTitle.textContent="Payments in Group "+gnum+" ("+col.name.toLowerCase()+")";
+    body.appendChild(payTitle);
+    (g.contributions||[]).forEach(c=>{
+      const row=document.createElement("div");row.className="pay-row";
+      row.innerHTML="<b>"+c.amount+"</b> from <b></b> "+badge(c.status)+
+        "<br><small>"+c.code+" · "+c.phone+" · paid by "+
+        (c.paymentMethod==="venmo"?"Venmo — check "+c.paymentAmount+" (incl. "+c.fee+" fee)"
+         :c.paymentMethod==="zelle"?"Zelle — check "+c.paymentAmount:"Card / Stripe")+
+        (c.confirmedBy?" · confirmed by "+c.confirmedBy:"")+
+        (c.message?"<br>Message: ":"")+"</small>"+
+        (c.error?'<p style="color:#8a1f1f"></p>':"");
+      row.querySelectorAll("b")[1].textContent=c.name;
+      if(c.message)row.querySelector("small").append(document.createTextNode(c.message));
+      if(c.error)row.querySelector("p").textContent=c.error;
+      if(c.status==="paid"){
+        const ra=document.createElement("div");ra.className="actions";
+        const rb=document.createElement("button");rb.className="alt";rb.textContent="Resend receipt";
+        rb.onclick=()=>{
+          if(c.hasEmail||c.email) return groupAct("staff-group-resend-receipt",{contributionId:c.id});
+          const em=prompt("No contributor email was entered for this chip-in.\nEnter the customer's email to send the receipt:");
+          if(em&&em.trim()) groupAct("staff-group-resend-receipt",{contributionId:c.id,contributorEmail:em.trim()});
+        };
+        ra.appendChild(rb);row.appendChild(ra);
+      }
+      if(c.status==="manual_pending"&&!g.archived){
+        const actions=document.createElement("div");actions.className="actions";
+        const mk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
+          if(cls)b.className=cls;b.onclick=fn;actions.appendChild(b);};
+        mk("✓ Payment Seen — Count It","",()=>{
+          if(confirm("Did you SEE the "+c.paymentAmount+" "+c.paymentMethod+" payment for "+c.code+"? Tap OK only if yes. It will count toward the group gift."))
+            groupAct("staff-group-confirm",{contributionId:c.id});});
+        mk("Not Seen Yet","alt",()=>groupAct("staff-group-not-seen",{contributionId:c.id}));
+        mk("Cancel Chip-In","grey",()=>{
+          if(confirm("Cancel this chip-in? Use only if the payment never came. The amount opens for someone else."))
+            groupAct("staff-group-cancel",{contributionId:c.id});});
+        row.appendChild(actions);
+      }
+      body.appendChild(row);
+    });
+    if(g.status==="open"&&!g.archived){
+      const actions=document.createElement("div");actions.className="actions";
+      const b=document.createElement("button");b.className="warn";
+      const closeLabel="Close Now — Deposit Collected "+g.collected;
+      b.textContent=closeLabel;
+      // Mike Dec 20 2026: clicking Close Now did nothing. The old
+      // handler relied on the browser confirm() popup, which Chrome
+      // can suppress ("prevent additional dialogs") so the click
+      // silently did nothing, and any result message showed at the
+      // top of the page, off-screen. Two-tap in-page confirm instead:
+      // first tap arms the button, second tap closes. Busy state and
+      // the result are shown right here / scrolled into view.
+      let armed=false,armTimer=null;
+      b.onclick=async()=>{
+        if(b.disabled)return;
+        if(!armed){
+          armed=true;
+          b.textContent="Tap again to close and deposit "+g.collected+" into "+g.recipientName+"'s account — unpaid chips will not count";
+          show("ok","");show("msg","");
+          clearTimeout(armTimer);
+          armTimer=setTimeout(()=>{armed=false;b.textContent=closeLabel;},15000);
+          return;
+        }
+        clearTimeout(armTimer);armed=false;
+        b.disabled=true;b.textContent="Closing… depositing "+g.collected;
+        const ok=await groupAct("staff-group-close",{groupId:g.id});
+        if(!ok){b.disabled=false;b.textContent=closeLabel;}
+      };
+      actions.appendChild(b);body.appendChild(actions);
+    }
+    // Deposit record controls (formerly the duplicate top box): text
+    // status/preview, copy, resend/mark-sent, retry, archive deposit.
+    const dep=g.finalOrderId?groupDepositOrders[g.finalOrderId]:null;
+    if(dep){
+      const depTitle=document.createElement("div");depTitle.className="payments-title";
+      depTitle.textContent="Deposit & recipient text";
+      body.appendChild(depTitle);
+      const depInfo=document.createElement("p");
+      depInfo.innerHTML="<small>"+dep.code+" · "+dep.amount+" deposited · note: "+
+        dep.noteStatus+" · text: "+dep.textStatus+
+        (dep.archived?" · deposit archived":"")+"</small>";
+      body.appendChild(depInfo);
+      const shownError=(dep.textStatus==="sent"||dep.textStatus==="manual_sent")
+        ? String(dep.error||"").split("Text waiting in staff queue (manual provider).").join(" ").replace(/\s+/g," ").trim()
+        : dep.error;
+      if(shownError){const ep=document.createElement("p");ep.style.color="#8a1f1f";
+        ep.textContent=shownError;body.appendChild(ep);}
+      let ta=null;
+      if(dep.textPreview&&["manual_pending","failed","pending"].includes(dep.textStatus)){
+        ta=document.createElement("textarea");ta.rows=4;ta.readOnly=true;ta.value=dep.textPreview;
+        body.appendChild(ta);}
+      const da=document.createElement("div");da.className="actions";
+      const dmk=(label,cls,fn)=>{const b=document.createElement("button");b.textContent=label;
+        if(cls)b.className=cls;b.onclick=fn;da.appendChild(b);return b;};
+      if(dep.recipientPhone)dmk("Copy recipient phone","alt",async(ev)=>{
+        const btn=ev.currentTarget;
+        try{await navigator.clipboard.writeText(dep.recipientPhone);}
+        catch(e){const t=document.createElement("textarea");t.value=dep.recipientPhone;
+          document.body.appendChild(t);t.focus();t.select();document.execCommand("copy");t.remove();}
+        btn.textContent="Copied!";show("ok","Phone copied: "+dep.recipientPhone);
+        setTimeout(()=>{btn.textContent="Copy recipient phone";},2500);});
+      if(ta)dmk("Copy entire message","",async(ev)=>{
+        const btn=ev.currentTarget;
+        try{await navigator.clipboard.writeText(dep.textPreview);}
+        catch(e){ta.focus();ta.select();document.execCommand("copy");}
+        btn.textContent="Copied!";show("ok","Message copied. Paste it into the text to "+dep.recipientName+".");
+        setTimeout(()=>{btn.textContent="Copy entire message";},2500);});
+      if(dep.status==="fulfilled"){
+        dmk("Resend text","alt",()=>act("staff-resend-text",dep.id));
+        if(dep.textStatus!=="sent"&&dep.textStatus!=="manual_sent")
+          dmk("Mark text sent","",()=>act("staff-mark-text-sent",dep.id));}
+      if(["paid","needs_staff"].includes(dep.status)&&!dep.archived){
+        const retryLabel="Retry adding money";
+        const rb=dmk(retryLabel,"warn",async()=>{
+          if(rb.disabled)return;
+          if(!rb.dataset.armed){rb.dataset.armed="1";
+            rb.textContent="Tap again to add "+dep.amount+" to "+dep.recipientName+"'s account";
+            show("ok","");show("msg","");
+            clearTimeout(rb._armTimer);
+            rb._armTimer=setTimeout(()=>{delete rb.dataset.armed;rb.textContent=retryLabel;},15000);
+            return;}
+          clearTimeout(rb._armTimer);delete rb.dataset.armed;
+          rb.disabled=true;rb.textContent="Adding money… please wait";
+          const ok=await act("staff-retry",dep.id);
+          if(!ok){rb.disabled=false;rb.textContent=retryLabel;}});}
+      if(dep.archived)dmk("Unarchive deposit","alt",()=>act("staff-unarchive",dep.id));
+      else dmk("Archive deposit","grey",()=>{
+        if(confirm("Archive this deposit record? The group box stays. Money and notes do not change."))
+          act("staff-archive",dep.id);});
+      body.appendChild(da);
+    }
+    const note=document.createElement("div");note.className="gnote";
+    note.textContent=col.name.charAt(0)+col.name.slice(1).toLowerCase()+
+      " box = Group "+gnum+" only. "+
+      (g.status==="completed"
+        ?"This "+g.collected+" is already in "+g.recipientName+"'s account."
+        :g.status==="open"
+        ?"This "+g.collected+" is NOT in "+g.recipientName+"'s account yet."
+        :"Check the status above before telling the customer.");
+    body.appendChild(note);
+    list.appendChild(card);
+  });
+}
+async function groupAct(action,body){
+  show("msg","");show("ok","");
+  try{const d=await api(action,body);show("ok",d.message||"Done.");
+    $("ok").scrollIntoView({behavior:"smooth",block:"center"});
+    loadGroups();search();return true;}
+  catch(e){show("msg",e.message);
+    $("msg").scrollIntoView({behavior:"smooth",block:"center"});
+    return false;}
+}
+async function act(action,orderId,extra){
+  show("msg","");show("ok","");
+  try{const d=await api(action,{orderId,...(extra||{})});show("ok",d.message||"Done.");
+    $("ok").scrollIntoView({behavior:"smooth",block:"center"});
+    search();loadGroups();return true;}
+  catch(e){show("msg",e.message);
+    $("msg").scrollIntoView({behavior:"smooth",block:"center"});
+    return false;}
+}
+restoreSession();
+</script>
+</body>
+</html>
