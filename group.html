@@ -21,6 +21,7 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:800
 .amounts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0}
 .amounts button{background:#fff;border:2px solid #e3e3e3;color:#222;padding:16px 2px}
 .amounts button.picked{border-color:#c2437f;background:#fdeef4}
+.amounts button:disabled{background:#ededed;color:#a3a3a3;border-color:#e2e2e2;text-decoration:line-through;cursor:not-allowed}
 .customrow{display:flex;align-items:center;gap:6px;border:1.5px solid #ccc;border-radius:12px;padding:0 13px;background:#fff}
 .customrow:focus-within{border-color:#c2437f;box-shadow:0 0 0 3px #fdeef4}
 .customrow span{flex:0 0 auto;font-size:20px;font-weight:800;color:#c2437f}
@@ -35,6 +36,13 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:800
 .payopts button small{display:block;font-weight:400;color:#666;margin-top:3px}.payopts button.picked{border-color:#c2437f;background:#fdeef4}
 .err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0;display:none;font-weight:700}
 .err .give-yourself-btn{margin-top:12px;background:#c2437f;color:#fff;line-height:1.35}
+.err .warn-title{font-size:23px;line-height:1.25;margin:0 0 12px;color:#8a1f1f}
+.err .warn-line{font-size:18px;line-height:1.45;margin:0 0 8px;color:#5f1a1a;font-weight:400}
+.err .warn-choose{font-size:16px;font-weight:800;color:#8a1f1f;margin:16px 0 10px}
+.err .btn-main{background:#c2437f;color:#fff;border:2px solid #c2437f;border-radius:16px;padding:16px 14px;font-size:19px;box-shadow:0 3px 0 #93315f}
+.err .btn-self{background:#fff;color:#c2437f;border:3px solid #c2437f;border-radius:16px;padding:14px 14px 12px;margin-top:12px;box-shadow:0 3px 0 rgba(194,67,127,.35)}
+.err .btn-self .big{display:block;font-size:20px;font-weight:800;line-height:1.25}
+.err .btn-self .small{display:block;font-size:15px;font-weight:600;color:#7a7a7a;margin-top:4px;line-height:1.3}
 .ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:12px;padding:14px;margin:12px 0;display:none;font-weight:700}
 .field-error{border-color:#d92d20!important;outline:3px solid #f3b8b8!important;background:#fff5f5!important}
 .hidden{display:none!important}
@@ -216,35 +224,74 @@ async function giveByYourself(btn){
   // "That search expired" (Mike, Dec 21 2026 night).
   let token="";
   if(groupCode){
-    if(btn){btn.disabled=true;btn.textContent="One moment — saving your information…";}
+    if(btn){btn.disabled=true;const big=btn.querySelector(".big");
+      if(big)big.textContent="One moment — saving your information…";
+      else btn.textContent="One moment — saving your information…";}
     try{const d=await api("group-single-token",{code:groupCode});token=d.selectionToken||"";}
     catch(e){token="";}
   }else token=selectionToken;
-  location.href="send.html?v=20261222d"+(token?"#sel="+encodeURIComponent(token):"");
+  location.href="send.html?v=20261222e"+(token?"#sel="+encodeURIComponent(token):"");
 }
-function err(t,field,showGiveYourselfButton){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
+// Mike Dec 22 2026 (group-clear v3, approved sample): allowed chip-in
+// max is remaining-$10 before anyone has paid (leave at least $10 for
+// a second person), then the full remaining amount once someone paid.
+// Backend enforces the same rule by distinct cell, incl. same person.
+function chipMaxCents(){
+  if(!group)return Infinity;
+  const rem=group.remainingCents??Math.max(0,(group.goalCents||0)-(group.collectedCents||0));
+  return group.paidContributorCount>0?rem:Math.max(0,rem-1000);
+}
+function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
   m.textContent="";m.style.display=t?"block":"none";
-  if(t){m.appendChild(document.createTextNode(t));
-    // Mike Dec 21 2026: only after trying to pay the full gift amount
-    // alone does the warning offer the give-by-yourself escape button.
-    if(showGiveYourselfButton){const b=document.createElement("button");
-      b.type="button";b.className="give-yourself-btn";
-      b.textContent="Did you make a mistake and want to give by yourself? Click here to continue.";
-      b.onclick=()=>giveByYourself(b);
-      m.appendChild(b);}}
-  if(t&&field){const el=$(field);el.classList.add("field-error");
-    el.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>el.focus(),300);}}
+  if(t&&showGiveYourselfButton&&group){
+    // Only after a full/over-amount solo attempt: simple wording with
+    // the actual amounts and two big real buttons (Mike Dec 22 2026).
+    const rem=group.remainingCents??Math.max(0,(group.goalCents||0)-(group.collectedCents||0));
+    const max=maxOverrideCents??chipMaxCents();
+    const add=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;m.appendChild(e);return e;};
+    add("h2","warn-title","You cannot pay all "+moneyC(rem)+" by yourself.");
+    add("p","warn-line","This is a group gift. Goal: "+moneyC(group.goalCents||0)+".");
+    add("p","warn-line","A group gift needs 2 or more people.");
+    if(max>=1000){
+      add("p","warn-line","You can pay up to "+moneyC(max)+".");
+      add("p","warn-line","Leave $10 or more for someone else.");
+    }else{
+      add("p","warn-line","Please share the link and invite another person to chip in.");
+    }
+    add("p","warn-choose","Please choose one:");
+    if(max>=1000){
+      const okBtn=add("button","btn-main","OK \u2014 I will chip in "+moneyC(max)+" or less \u2193");
+      okBtn.type="button";
+      okBtn.onclick=()=>{m.textContent="";m.style.display="none";
+        document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
+        chip=max/100;$("chipCustom").value=chip;renderAmounts();
+        $("chipAmounts").scrollIntoView({behavior:"smooth",block:"center"});};
+    }
+    const selfBtn=document.createElement("button");
+    selfBtn.type="button";selfBtn.className="btn-self";
+    selfBtn.innerHTML='<span class="big">I want to give by myself instead &nbsp;\u2192</span>'+
+      '<span class="small">Tap here to send your own gift.<br>Your information is saved.</span>';
+    selfBtn.onclick=()=>giveByYourself(selfBtn);
+    m.appendChild(selfBtn);
+    m.scrollIntoView({behavior:"smooth",block:"center"});
+  }else if(t){m.appendChild(document.createTextNode(t));}
+  if(t&&field&&!showGiveYourselfButton){const el=$(field);el.classList.add("field-error");
+    el.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>el.focus(),300);}
+  else if(t&&field){$(field).classList.add("field-error");}}
 function ok(t){const m=$("done");m.textContent=t||"";m.style.display=t?"block":"none";
   if(t)m.scrollIntoView({behavior:"smooth",block:"center"});}
 document.addEventListener("input",e=>{e.target.classList&&e.target.classList.remove("field-error");});
-function amountButtons(el,values,get,set){
-  el.innerHTML=values.map(v=>'<button type="button" data-v="'+v+'" class="'+(get()===v?"picked":"")+'">$'+v+"</button>").join("");
-  el.querySelectorAll("button").forEach(b=>b.onclick=()=>{set(+b.dataset.v);renderAmounts();});
+function amountButtons(el,values,get,set,maxCents){
+  const max=maxCents??Infinity;
+  el.innerHTML=values.map(v=>{const dis=v*100>max;
+    return '<button type="button" data-v="'+v+'"'+(dis?" disabled":"")+
+      ' class="'+(!dis&&get()===v?"picked":"")+'">$'+v+"</button>";}).join("");
+  el.querySelectorAll("button:not(:disabled)").forEach(b=>b.onclick=()=>{set(+b.dataset.v);renderAmounts();});
 }
 const venmoCents=c=>c+Math.round(c*0.019)+10;
 function renderAmounts(){
   amountButtons($("goalAmounts"),[250,500,750,1000],()=>goal,v=>{goal=v;$("goalCustom").value="";});
-  amountButtons($("chipAmounts"),[25,50,100,150],()=>chip,v=>{chip=v;$("chipCustom").value="";});
+  amountButtons($("chipAmounts"),[25,50,100,150],()=>chip,v=>{chip=v;$("chipCustom").value="";},chipMaxCents());
   $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+moneyC(chip*100)+" chip in = "+moneyC(venmoCents(chip*100));
   $("chipBtn").textContent="Chip In "+moneyC(method==="venmo"?venmoCents(chip*100):chip*100);
   document.querySelectorAll("#payOptions button").forEach(b=>b.classList.toggle("picked",b.dataset.method===method));
@@ -357,6 +404,9 @@ function renderGroup(){
     (group.pendingCount?'<p class="hint center">'+group.pendingCount+" payment(s) waiting for staff to check.</p>":"");
   const link=location.origin+location.pathname+"?g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
+  const maxChip=chipMaxCents();
+  if(maxChip>=1000&&chip*100>maxChip&&!$("chipCustom").value)chip=maxChip/100;
+  renderAmounts();
   $("chipTitle").textContent="Chip In — "+group.title;
   $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+group.remaining+" to go";
   $("goChipBtn").classList.toggle("hidden",group.status!=="open"||!!group.archived);
@@ -384,14 +434,14 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261222d");
+  history.replaceState(null,"","group.html?v=20261222e");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html?v=20261222d"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261222e"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
@@ -399,7 +449,7 @@ $("chipBtn").onclick=async()=>{
   if(group&&group.archived)return err("This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.");
   if(!(chip>=10))return err("Please chip in $10 or more.","chipCustom");
   if(group&&!(group.paidContributorCount>0)&&chip*100>=group.remainingCents)
-    return err("A group gift needs at least 2 people. Enter an amount less than the gift amount. Please share the link and invite another person to chip in.","chipCustom",true);
+    return err("group-clear","chipCustom",true);
   if(group&&chip*100>group.remainingCents)
     return err("Only "+group.remaining+" is left to reach the goal. Please chip in "+group.remaining+" or less.","chipCustom");
   if(!$("chipName").value.trim())return err("Please enter your name.","chipName");
@@ -432,7 +482,9 @@ $("chipBtn").onclick=async()=>{
       $("payQr").src="zelle-qr.png";$("payQr").classList.remove("hidden");
     }
     show("Pay");
-  }catch(e){err(e.message,"chipCustom",/Enter an amount less than the gift amount/i.test(e.message));}
+  }catch(e){const solo=/Enter an amount less than the gift amount/i.test(e.message);
+    const mm=solo&&e.message.match(/chip in up to \$([0-9]+(?:\.[0-9]{2})?)/i);
+    err(e.message,"chipCustom",solo,mm?Math.round(parseFloat(mm[1])*100):undefined);}
   $("chipBtn").disabled=false;
 };
 $("iPaidBtn").onclick=async()=>{
