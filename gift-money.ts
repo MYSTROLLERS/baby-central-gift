@@ -3773,13 +3773,30 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
 // Internal gift/birth funding sales carry payments only, no
 // negative SaleLines, so they never alert. Dedupe: return_alerts
 // PK sale_id, row claimed before email, deleted if email fails so
-// the next poll retries. Watermark in return_alert_state advances
-// only after a fully successful poll; 15-min overlap + dedupe make
-// re-scans harmless. Starts DISABLED (enabled=false): deploy, run
-// {dryRun:true,daysBack:90}, Mike eyeballs would-alert list, then
-// {action:"return-alert-enable"} sets enabled + watermark=now so
-// only future returns alert. Same cron secret + shared Lightspeed
+// the next poll retries. Same cron secret + shared Lightspeed
 // token (ls()) as daily-summary — no second token refresher.
+//
+// BOUNDED CHUNKS (Dec 22 late): one invocation never scans the
+// whole window. Hard caps per call: pages of sales, return sales
+// processed, Lightspeed calls, and a wall-clock budget well under
+// the 60s pg_net cron timeout — so a 90-day dry run or a post-
+// blackout backlog can never time out mid-scan. Lookups are
+// batched: the sales page loads SaleLines + SaleLines.Item +
+// Customer relations inline, parent SaleLines and original Sales
+// and Employees are fetched with ONE IN,[...] query each per page
+// (max 100 ids/field), and dedupe is one .in() query per page —
+// no per-line/per-sale lookups. Progress is a cursor
+// {since, scanStart, path, doneIds}: dry runs return nextCursor
+// for the caller to pass back until done=true; live polls persist
+// the cursor in return_alert_state.poll_cursor and the next 5-min
+// poll resumes exactly there. The watermark advances ONLY when a
+// scan completes (to scanStart, so sales updated mid-scan are
+// caught by the next scan's 15-min overlap + dedupe) — a partial
+// chunk, email failure, or exhausted 429 never skips a return.
+// Starts DISABLED (enabled=false): deploy, loop the dry run with
+// nextCursor, Mike eyeballs would-alert list, then
+// {action:"return-alert-enable"} sets enabled + watermark=now so
+// only future returns alert.
 // RETURN_ALERT_PURE_START
 const returnNyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
@@ -3799,6 +3816,42 @@ const returnBackoffMs = (attempt: number) =>
 const returnUpdateMs = (sale: any) => new Date(
   sale?.updateTime ?? sale?.updatetime ?? sale?.timeStamp ??
   sale?.completeTime).getTime() || 0;
+// Per-invocation caps. Caller may only shrink them (chunk:{...});
+// defaults: 3 pages (300 sales), 25 returns, 30 LS calls, 40s.
+const returnChunkLimits = (c: any) => {
+  const clamp = (v: any, def: number, lo: number, hi: number) =>
+    Math.min(hi, Math.max(lo, Math.floor(Number(v)) || def));
+  return {
+    pages: clamp(c?.pages, 3, 1, 5),
+    returns: clamp(c?.returns, 25, 1, 50),
+    lsCalls: clamp(c?.lsCalls, 30, 5, 40),
+    budgetMs: clamp(c?.budgetMs, 40_000, 5_000, 45_000),
+  };
+};
+// One IN query for up to 100 ids (Lightspeed max per field).
+const returnInPath = (kind: string, field: string, ids: any[]) =>
+  `${kind}.json?limit=100&${field}=` +
+  encodeURIComponent(`IN,[${ids.join(",")}]`);
+const returnUniqIds = (vals: any[]) => [...new Set(vals
+  .map((v) => String(v ?? "")).filter((v) => v && v !== "0"))];
+// Cursor is opaque to callers; only our own Sale.json page paths
+// are accepted back, so a tampered cursor cannot aim ls() elsewhere.
+const returnCursorEncode = (cur: any) =>
+  btoa(JSON.stringify(cur)).replace(/\+/g, "-").replace(/\//g, "_")
+    .replace(/=+$/, "");
+const returnCursorDecode = (s: any) => {
+  try {
+    if (typeof s !== "string" || !s || s.length > 20_000) return null;
+    const cur = JSON.parse(atob(s.replace(/-/g, "+").replace(/_/g, "/")));
+    if (!cur || cur.v !== 1 || typeof cur.since !== "string" ||
+      typeof cur.scanStart !== "string" ||
+      !(cur.path === null || (typeof cur.path === "string" &&
+        cur.path.startsWith("Sale.json?"))) ||
+      !Array.isArray(cur.doneIds)) return null;
+    cur.doneIds = cur.doneIds.map(String).slice(0, 200);
+    return cur;
+  } catch { return null; }
+};
 // RETURN_ALERT_PURE_END
 const RETURN_ALERT_EMAILS = (env("RETURN_ALERT_EMAILS") ||
   [...GIFT_NOTIFY_EMAILS, "mike@mystrollers.com"].join(","))
@@ -3809,46 +3862,39 @@ const RETURN_ALERT_EMAILS = (env("RETURN_ALERT_EMAILS") ||
 // isolate), throttled to >=1.1s between starts (Lightspeed leaky
 // bucket refills ~1/sec), and 429s retry with exponential backoff
 // (2s/4s/8s/16s, honoring Retry-After up to 60s) instead of
-// failing the poll or masquerading as a manual return.
+// failing the poll or masquerading as a manual return. A chunk
+// deadline caps every wait: if throttle/backoff would cross it,
+// throw {budgetExceeded:true} and the caller ends the chunk with
+// a resumable cursor instead of running into the cron timeout.
 const returnSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let returnLsQueue: Promise<unknown> = Promise.resolve();
 let returnLsLastStart = 0;
-async function returnLs(path: string, stage: string): Promise<any> {
+async function returnLs(path: string, stage: string, deadline = 0): Promise<any> {
   const run = async () => {
     for (let attempt = 0; ; attempt++) {
       const wait = returnLsLastStart + 1_100 - Date.now();
-      if (wait > 0) await returnSleep(wait);
+      if (wait > 0) {
+        if (deadline && Date.now() + wait > deadline)
+          throw Object.assign(new Error("return-alert chunk budget"), { budgetExceeded: true });
+        await returnSleep(wait);
+      }
       returnLsLastStart = Date.now();
       try { return await ls(path, {}, stage); }
       catch (e) {
         if ((e as any)?.status !== 429 || attempt >= 4) throw e;
         const retryAfter = Number((e as any)?.retryAfterMs) || 0;
+        const backoff = Math.min(60_000,
+          Math.max(returnBackoffMs(attempt), retryAfter));
+        if (deadline && Date.now() + backoff > deadline)
+          throw Object.assign(new Error("return-alert chunk budget"), { budgetExceeded: true });
         console.error("gift-money return-alert 429 backoff attempt", attempt + 1);
-        await returnSleep(Math.min(60_000,
-          Math.max(returnBackoffMs(attempt), retryAfter)));
+        await returnSleep(backoff);
       }
     }
   };
   const result = returnLsQueue.then(run, run);
   returnLsQueue = result.catch(() => {});
   return result;
-}
-async function returnAlertSalesSince(sinceIso: string): Promise<any[]> {
-  const sales: any[] = [];
-  let path = `Sale.json?completed=true&voided=false&limit=100` +
-    `&updateTime=${encodeURIComponent(">," + sinceIso)}` +
-    `&load_relations=${encodeURIComponent('["SaleLines"]')}`;
-  for (let page = 0; page < 20 && path; page++) {
-    const d = await returnLs(path, "return-alert-sales");
-    sales.push(...asArray(d.Sale));
-    const next = d?.["@attributes"]?.next;
-    path = "";
-    if (typeof next === "string" && next) {
-      const m = next.match(/\/Account\/\d+\/(.+)$/);
-      if (m) path = m[1];
-    }
-  }
-  return sales;
 }
 async function returnAlertCheck(req: Request, b: any) {
   const given = req.headers.get("x-gift-cron-secret") ?? "";
@@ -3865,7 +3911,7 @@ async function returnAlertCheck(req: Request, b: any) {
   if (!dryRun) {
     if (!state.enabled)
       return json(req, { ok: true, skipped: "return alert not enabled yet (dry run first)" });
-    let blackout = true; // fail closed, watermark holds for after havdalah
+    let blackout = true; // fail closed, cursor/watermark hold for after havdalah
     try { blackout = await dailySummaryBlackout(now); }
     catch (e) { console.error("gift-money return-alert blackout check failed", String(e).slice(0, 160)); }
     if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout" });
@@ -3873,142 +3919,220 @@ async function returnAlertCheck(req: Request, b: any) {
     if (b?.forceTime !== true && (hour < 8 || hour >= 22))
       return json(req, { ok: true, skipped: "outside store hours" });
   }
+  const limits = returnChunkLimits(b?.chunk);
+  const deadline = Date.now() + limits.budgetMs;
+  let lsCalls = 0;
+  const countedLs = async (path: string, stage: string) => {
+    if (lsCalls >= limits.lsCalls || Date.now() > deadline)
+      throw Object.assign(new Error("return-alert chunk budget"), { budgetExceeded: true });
+    lsCalls++;
+    return await returnLs(path, stage, deadline);
+  };
+  // Resume: dry cursor from caller, live cursor persisted in state.
+  const resumed = returnCursorDecode(dryRun ? b?.cursor : state.poll_cursor);
   const daysBack = Math.min(180, Math.max(1, Number(b?.daysBack) || 90));
-  const since = dryRun
+  const since = resumed ? new Date(resumed.since) : dryRun
     ? new Date(now.getTime() - daysBack * 86400_000)
     : new Date(new Date(state.watermark).getTime() - 15 * 60_000);
-  const sales = await returnAlertSalesSince(since.toISOString());
-  const returns = sales.filter((s) => returnNegLines(s).length &&
-    isTrue(s.completed) && !isTrue(s.voided));
-  // Dry run scans by update time; keep only returns completed in window.
-  const inWindow = dryRun ? returns.filter((s) =>
-    new Date(s.completeTime).getTime() >= since.getTime()) : returns;
-  const lineCache = new Map<string, any>(), saleCache = new Map<string, any>(),
-    itemCache = new Map<string, string>(), nameCache = new Map<string, string>();
-  const cachedLs = async (cache: Map<string, any>, key: string, path: string) => {
-    if (!cache.has(key)) cache.set(key, await returnLs(path, "return-alert-lookup")
-        .catch((e) => { if ((e as any)?.status === 429) throw e; return null; }));
-    return cache.get(key);
-  };
-  const personName = async (kind: string, id: string) => {
-    if (!id || id === "0") return "";
-    const key = `${kind}:${id}`;
-    if (!nameCache.has(key)) {
-      const d = await cachedLs(saleCache, key, `${kind}/${id}.json`);
-      const p = d?.[kind] ?? {};
-      nameCache.set(key, clean([p.firstName, p.lastName].filter(Boolean).join(" ") || p.company, 120));
-    }
-    return nameCache.get(key) ?? "";
-  };
+  const scanStart = resumed?.scanStart ?? now.toISOString();
+  let path: string | null = resumed ? resumed.path
+    : `Sale.json?completed=true&voided=false&limit=100` +
+      `&updateTime=${encodeURIComponent(">," + since.toISOString())}` +
+      `&load_relations=${encodeURIComponent('["SaleLines","SaleLines.Item","Customer"]')}`;
+  let doneIds: string[] = resumed ? [...resumed.doneIds] : [];
   const alerts: any[] = [];
-  let emailed = 0, alreadyAlerted = 0;
-  for (const sale of inWindow) {
-    const saleId = String(sale.saleID);
-    if (!dryRun) {
-      const { data: prior } = await db.from("return_alerts")
-        .select("sale_id").eq("sale_id", saleId).maybeSingle();
-      if (prior) { alreadyAlerted++; continue; }
+  let scanned = 0, returnsSeen = 0, emailed = 0, alreadyAlerted = 0,
+    pages = 0, returnsDone = 0, partial = "";
+  // Batched IN lookup; a non-429 failure reads as "not found"
+  // (manual-return alert) exactly like the old per-id lookup, an
+  // exhausted 429 / budget stop ends the chunk resumably.
+  const batchById = async (kind: string, field: string, ids: string[]) => {
+    const map = new Map<string, any>();
+    for (let i = 0; i < ids.length; i += 100) {
+      const part = ids.slice(i, i + 100);
+      const d = await countedLs(returnInPath(kind, field, part),
+        "return-alert-lookup")
+        .catch((e) => {
+          if ((e as any)?.status === 429 || (e as any)?.budgetExceeded) throw e;
+          console.error("gift-money return-alert batch lookup failed", kind,
+            String(e).slice(0, 160));
+          return null;
+        });
+      for (const rec of asArray(d?.[kind]))
+        map.set(String(rec[field]), rec);
     }
-    const returnedAt = new Date(sale.completeTime);
-    const lines: any[] = [];
-    let maxAge = -1, manual = false;
-    for (const l of returnNegLines(sale)) {
-      const parentId = String(l.parentSaleLineID ?? "0");
-      let original: any = null, age: number | null = null;
-      if (parentId && parentId !== "0") {
-        const pl = await cachedLs(lineCache, parentId, `SaleLine/${parentId}.json`);
-        const origSaleId = String(pl?.SaleLine?.saleID ?? "");
-        if (origSaleId && origSaleId !== "0") {
-          const os = await cachedLs(saleCache, `sale:${origSaleId}`,
-            `Sale/${origSaleId}.json`);
-          if (os?.Sale?.completeTime) {
-            original = os.Sale;
+    return map;
+  };
+  try {
+    while (path && pages < limits.pages && returnsDone < limits.returns) {
+      if (Date.now() > deadline) { partial = "budget"; break; }
+      const pagePath: string = path;
+      const d = await countedLs(pagePath, "return-alert-sales");
+      pages++;
+      const pageSales = asArray(d.Sale)
+        .filter((s: any) => !doneIds.includes(String(s.saleID)));
+      const next = d?.["@attributes"]?.next;
+      let nextPath: string | null = null;
+      if (typeof next === "string" && next) {
+        const m = next.match(/\/Account\/\d+\/(.+)$/);
+        if (m) nextPath = m[1];
+      }
+      // This page's returns, capped by the chunk return budget.
+      const pageReturns = pageSales.filter((s: any) =>
+        returnNegLines(s).length && isTrue(s.completed) && !isTrue(s.voided) &&
+        (!dryRun || new Date(s.completeTime).getTime() >= since.getTime()));
+      const take = pageReturns.slice(0, limits.returns - returnsDone);
+      const takeIds = new Set(take.map((s: any) => String(s.saleID)));
+      // One dedupe query for the page (live only).
+      const priorIds = new Set<string>();
+      if (!dryRun && take.length) {
+        const { data: prior } = await db.from("return_alerts")
+          .select("sale_id").in("sale_id", [...takeIds]);
+        for (const r of prior ?? []) priorIds.add(String(r.sale_id));
+      }
+      const fresh = take.filter((s: any) => !priorIds.has(String(s.saleID)));
+      alreadyAlerted += take.length - fresh.length;
+      // Batched relations for the whole page: parent lines, then
+      // original sales, then employees. Items + customers already
+      // rode in on the sales page relations.
+      const parentIds = returnUniqIds(fresh.flatMap((s: any) =>
+        returnNegLines(s).map((l: any) => l.parentSaleLineID)));
+      const parentLines = parentIds.length
+        ? await batchById("SaleLine", "saleLineID", parentIds) : new Map();
+      const origIds = returnUniqIds([...parentLines.values()]
+        .map((pl: any) => pl.saleID));
+      const origSales = origIds.length
+        ? await batchById("Sale", "saleID", origIds) : new Map();
+      const empIds = returnUniqIds(fresh.map((s: any) => s.employeeID));
+      const employees = empIds.length
+        ? await batchById("Employee", "employeeID", empIds) : new Map();
+      const person = (p: any) => clean(
+        [p?.firstName, p?.lastName].filter(Boolean).join(" ") || p?.company, 120);
+      let stoppedMidPage = false;
+      for (const sale of take) {
+        const saleId = String(sale.saleID);
+        if (priorIds.has(saleId)) { doneIds.push(saleId); returnsDone++; continue; }
+        if (Date.now() > deadline) { partial = "budget"; stoppedMidPage = true; break; }
+        returnsSeen++;
+        const returnedAt = new Date(sale.completeTime);
+        const lines: any[] = [];
+        let maxAge = -1, manual = false;
+        for (const l of returnNegLines(sale)) {
+          const parentId = String(l.parentSaleLineID ?? "0");
+          let original: any = null, age: number | null = null;
+          const pl = parentId !== "0" ? parentLines.get(parentId) : null;
+          const os = pl ? origSales.get(String(pl.saleID)) : null;
+          if (os?.completeTime) {
+            original = os;
             age = returnAgeDays(new Date(original.completeTime), returnedAt);
           }
+          if (age === null) manual = true; else maxAge = Math.max(maxAge, age);
+          lines.push({
+            item: clean(l.Item?.description, 160) ||
+              (l.itemID && String(l.itemID) !== "0" ? `Item ${l.itemID}` : "Item"),
+            qty: Math.abs(Number(l.unitQuantity) || 0),
+            refundCents: returnLineCents(l), ageDays: age,
+            originalTicket: original ? clean(original.ticketNumber, 40) : "",
+            originalDate: original ? returnNyDay(new Date(original.completeTime)) : "",
+          });
         }
-      }
-      if (age === null) manual = true; else maxAge = Math.max(maxAge, age);
-      let item = clean(l.Item?.description, 160);
-      if (!item && l.itemID && String(l.itemID) !== "0") {
-        const iid = String(l.itemID);
-        if (!itemCache.has(iid)) {
-          const d = await cachedLs(saleCache, `item:${iid}`, `Item/${iid}.json`);
-          itemCache.set(iid, clean(d?.Item?.description, 160) || `Item ${iid}`);
+        doneIds.push(saleId); returnsDone++;
+        if (!manual && maxAge <= 21) continue;
+        const alert = {
+          saleId, kind: manual && maxAge <= 21 ? "manual-no-original" : "over-21-days",
+          maxAgeDays: maxAge >= 0 ? maxAge : null, manual,
+          returnTicket: clean(sale.ticketNumber, 40),
+          returnDate: returnNyDay(returnedAt),
+          refundCents: lines.reduce((t, x) => t + x.refundCents, 0),
+          employee: person(employees.get(String(sale.employeeID))),
+          customer: person(sale.Customer),
+          lines,
+        };
+        alerts.push(alert);
+        if (dryRun) continue;
+        // Claim dedupe row first; delete it if the email fails (retry).
+        const { error: claimErr } = await db.from("return_alerts").insert({
+          sale_id: saleId, kind: alert.kind, detail: alert,
+        });
+        if (claimErr) { alreadyAlerted++; continue; }
+        const headline = alert.kind === "manual-no-original"
+          ? "Return with no original sale linked"
+          : `Return after ${alert.maxAgeDays} days (over 21-day policy)`;
+        const rows: [string, string][] = [
+          ["Return ticket", alert.returnTicket || saleId],
+          ["Return date", alert.returnDate],
+          ["Refund amount", money(alert.refundCents)],
+          ...(alert.maxAgeDays !== null ? [["Original sale age", `${alert.maxAgeDays} days`] as [string, string]] : []),
+          ...(alert.manual ? [["Warning", "At least one returned item has no original sale linked — age cannot be checked"] as [string, string]] : []),
+          ["Employee", alert.employee || "Unknown"],
+          ["Customer", alert.customer || "Not attached"],
+          ...lines.map((x, i) => [`Item ${i + 1}`,
+            `${x.item} x${x.qty} — ${money(x.refundCents)}` +
+            (x.ageDays !== null ? `, bought ${x.originalDate} (ticket ${x.originalTicket}), ${x.ageDays} days old`
+              : ", no original sale linked")] as [string, string]),
+        ];
+        const sent = await sendResend({ from: GIFT_EMAIL_FROM, to: RETURN_ALERT_EMAILS,
+          subject: `Baby Central return alert: ${headline} — ${money(alert.refundCents)}`,
+          text: `${headline}\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
+          html: `<h2>${escHtml(headline)}</h2><table>` +
+            rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
+            `</table>` });
+        if (!sent) {
+          await db.from("return_alerts").delete().eq("sale_id", saleId);
+          console.error("gift-money return-alert email failed sale", saleId);
+          // Un-mark this sale: watermark not advanced, cursor stays
+          // on it, next poll retries the email before moving on.
+          doneIds = doneIds.filter((id) => id !== saleId);
+          partial = "email-failed";
+          stoppedMidPage = true;
+          break;
         }
-        item = itemCache.get(iid) ?? "";
+        await db.from("return_alerts").update({ emailed_at: new Date().toISOString() })
+          .eq("sale_id", saleId);
+        emailed++;
       }
-      lines.push({ item: item || "Item", qty: Math.abs(Number(l.unitQuantity) || 0),
-        refundCents: returnLineCents(l), ageDays: age,
-        originalTicket: original ? clean(original.ticketNumber, 40) : "",
-        originalDate: original ? returnNyDay(new Date(original.completeTime)) : "" });
+      scanned += pageSales.filter((s: any) =>
+        !returnNegLines(s).length || takeIds.has(String(s.saleID)) &&
+        doneIds.includes(String(s.saleID))).length;
+      const pageFullyDone = !stoppedMidPage && take.length === pageReturns.length;
+      if (pageFullyDone) {
+        path = nextPath; doneIds = [];
+      } else {
+        // Resume re-fetches this page, skipping doneIds.
+        path = pagePath;
+        if (!partial) partial = "chunk-limit";
+        break;
+      }
     }
-    if (!manual && maxAge <= 21) continue;
-    const alert = {
-      saleId, kind: manual && maxAge <= 21 ? "manual-no-original" : "over-21-days",
-      maxAgeDays: maxAge >= 0 ? maxAge : null, manual,
-      returnTicket: clean(sale.ticketNumber, 40),
-      returnDate: returnNyDay(returnedAt),
-      refundCents: lines.reduce((t, x) => t + x.refundCents, 0),
-      employee: await personName("Employee", String(sale.employeeID ?? "")),
-      customer: await personName("Customer", String(sale.customerID ?? "")),
-      lines,
-    };
-    alerts.push(alert);
-    if (dryRun) continue;
-    // Claim dedupe row first; delete it if the email fails (retry).
-    const { error: claimErr } = await db.from("return_alerts").insert({
-      sale_id: saleId, kind: alert.kind, detail: alert,
-    });
-    if (claimErr) { alreadyAlerted++; continue; }
-    const headline = alert.kind === "manual-no-original"
-      ? "Return with no original sale linked"
-      : `Return after ${alert.maxAgeDays} days (over 21-day policy)`;
-    const rows: [string, string][] = [
-      ["Return ticket", alert.returnTicket || saleId],
-      ["Return date", alert.returnDate],
-      ["Refund amount", money(alert.refundCents)],
-      ...(alert.maxAgeDays !== null ? [["Original sale age", `${alert.maxAgeDays} days`] as [string, string]] : []),
-      ...(alert.manual ? [["Warning", "At least one returned item has no original sale linked — age cannot be checked"] as [string, string]] : []),
-      ["Employee", alert.employee || "Unknown"],
-      ["Customer", alert.customer || "Not attached"],
-      ...lines.map((x, i) => [`Item ${i + 1}`,
-        `${x.item} x${x.qty} — ${money(x.refundCents)}` +
-        (x.ageDays !== null ? `, bought ${x.originalDate} (ticket ${x.originalTicket}), ${x.ageDays} days old`
-          : ", no original sale linked")] as [string, string]),
-    ];
-    const sent = await sendResend({ from: GIFT_EMAIL_FROM, to: RETURN_ALERT_EMAILS,
-      subject: `Baby Central return alert: ${headline} — ${money(alert.refundCents)}`,
-      text: `${headline}\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
-      html: `<h2>${escHtml(headline)}</h2><table>` +
-        rows.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td>${escHtml(v)}</td></tr>`).join("") +
-        `</table>` });
-    if (!sent) {
-      await db.from("return_alerts").delete().eq("sale_id", saleId);
-      console.error("gift-money return-alert email failed sale", saleId);
-      return fail(req, GENERIC, 502); // watermark not advanced; retry next poll
-    }
-    await db.from("return_alerts").update({ emailed_at: new Date().toISOString() })
-      .eq("sale_id", saleId);
-    emailed++;
+  } catch (e) {
+    if ((e as any)?.budgetExceeded) partial = "budget";
+    else if ((e as any)?.status === 429) partial = "rate-limited";
+    else throw e;
   }
+  if (path && !partial) partial = "chunk-limit";
+  const done = !path && !partial;
+  const nextCursor = done ? null : returnCursorEncode({
+    v: 1, since: since.toISOString(), scanStart, path, doneIds,
+  });
   if (!dryRun) {
-    const maxUpdate = sales.reduce((m, s) =>
-      Math.max(m, returnUpdateMs(s)), 0);
-    const watermark = new Date(Math.max(maxUpdate, since.getTime())).toISOString();
-    await db.from("return_alert_state").update({
-      watermark, last_poll_at: now.toISOString(),
-    }).eq("id", 1);
+    const patch: any = { last_poll_at: now.toISOString(), poll_cursor: nextCursor };
+    if (done) patch.watermark = scanStart; // only a completed scan advances it
+    const { error: updErr } = await db.from("return_alert_state")
+      .update(patch).eq("id", 1);
+    if (updErr) console.error("gift-money return-alert state update failed",
+      updErr.message);
   }
-  return json(req, { ok: true, dryRun, scanned: sales.length,
-    returns: inWindow.length, wouldAlert: alerts.length, emailed,
-    alreadyAlerted, alerts: alerts.slice(0, 50) });
+  return json(req, { ok: true, dryRun, done, partial: partial || null,
+    nextCursor, scanned, returns: returnsSeen, wouldAlert: alerts.length,
+    emailed, alreadyAlerted, pages, lsCalls, limits,
+    alerts: alerts.slice(0, 50) });
 }
 async function returnAlertEnable(req: Request) {
   const given = req.headers.get("x-gift-cron-secret") ?? "";
   if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
     return fail(req, GENERIC, 403);
   const { error } = await db.from("return_alert_state").update({
-    enabled: true, watermark: new Date().toISOString(),
+    enabled: true, watermark: new Date().toISOString(), poll_cursor: null,
   }).eq("id", 1);
   if (error) return fail(req, GENERIC, 500);
   return json(req, { ok: true, enabled: true,
