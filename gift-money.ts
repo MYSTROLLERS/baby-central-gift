@@ -4027,7 +4027,7 @@ async function museMarkTextSent(req: Request, b: any) {
 
 // ---------- birth welcome BABY gift card (Mike Dec 22 2026) ----------
 // Parent fills birth announcement -> staff approve first -> Lightspeed
-// gift card BABY-XXXXXX $10 (twins $20). Staff know BABY code =
+// gift card BABY-123456 $10 (twins $20). Staff know BABY code =
 // purchase must be $100 or more; customer redeems it like a normal
 // gift card in the Lightspeed sale (NO staff-page redeem step, and
 // Lightspeed itself does not block under-$100 or enforce expiry --
@@ -4040,8 +4040,10 @@ async function museMarkTextSent(req: Request, b: any) {
 const BIRTH_COUPON_MIN_CENTS = 10000; // staff rule: purchase >= $100
 const BIRTH_COUPON_EXPIRY_DAYS = 90;
 const birthCouponCents = (kind: string) => kind === "twins" ? 2000 : 1000;
+// Mike Dec 22 2026: numbers after BABY- (BABY-123456). Existing
+// letter codes stay valid (validation below still accepts them).
 const birthGiftCardCode = () =>
-  "BABY-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+  "BABY-" + String(100000 + Math.floor(Math.random() * 900000));
 // Human dates MM-DD-YYYY everywhere staff/parents see them (Mike
 // Dec 22 2026); DB/API keep ISO YYYY-MM-DD.
 const birthDateLabel = (iso: string) => {

@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff TEST</title>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222l -->
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222o -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -35,7 +35,7 @@ small{color:#666}
 <div class="stripes"></div><main>
 <div class="testbar">TEST STAFF PAGE — test announcements only, no real gift card, no text sent</div>
 <h1>🎁 Birth Welcome Gift Card — Staff</h1>
-<p class="sub">Parent fills birth announcement → staff approve → <b>BABY-XXXXXX</b>
+<p class="sub">Parent fills birth announcement → staff approve → <b>BABY-123456</b>
 Lightspeed gift card $10 (twins $20). <b>BABY code = purchase must be $100 or more.</b>
 Enter it like a normal gift card in the Lightspeed sale — no redeem step here.
 Expires <b>90 days</b> (staff rule). Name + cell must match or it is held.</p>
@@ -45,7 +45,7 @@ Expires <b>90 days</b> (staff rule). Name + cell must match or it is held.</p>
   <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
   <label>Password</label><input id="password" type="password" autocomplete="current-password">
   <p><button id="loginBtn" style="width:100%">Log in</button></p>
-  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222l">Open demo with sample rows</a> (no login, nothing saved).</small></p>
+  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222o">Open demo with sample rows</a> (no login, nothing saved).</small></p>
 </section>
 
 <section class="hidden" id="queueWrap">
@@ -75,7 +75,7 @@ var demoRows=[
  {code:"BN-DEMO01",mode:"test",status:"pending",parentName:"Sarah Cohen",cellLast4:"1234",babyName:"Chana",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
  {code:"BN-DEMO02",mode:"test",status:"pending",parentName:"Rachel Levi",cellLast4:"5678",babyName:"",kind:"twins",birthDate:"2026-12-21",parentConfirm:true,tvPermission:false,whatsappPermission:false,welcomeText:true,photoAttached:false,matchStatus:"test",matchedName:"",duplicateWarning:"Same cell got a welcome gift card before (2025-06-01) - another baby is allowed, staff check.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
  {code:"BN-DEMO03",mode:"test",status:"needs_staff",parentName:"Someone Else",cellLast4:"9999",babyName:"Baby",kind:"boy",birthDate:"2026-12-19",parentConfirm:true,tvPermission:true,whatsappPermission:false,welcomeText:false,photoAttached:false,matchStatus:"name_mismatch",matchedName:"Different Name",duplicateWarning:"",error:"Held: cell belongs to a different name in Lightspeed. Call the parents to confirm.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
- {code:"BN-DEMO04",mode:"test",status:"approved",parentName:"Miriam Gold",cellLast4:"4321",babyName:"Yosef",kind:"boy",birthDate:"2026-12-15",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:"BABY-DEMO10",coupon:"$10",couponCents:1000,couponMin:"$100",couponStatus:"active",couponExpiresAt:new Date(Date.now()+90*864e5).toISOString(),decidedBy:"Frieda",createdAt:new Date().toISOString()}
+ {code:"BN-DEMO04",mode:"test",status:"approved",parentName:"Miriam Gold",cellLast4:"4321",babyName:"Yosef",kind:"boy",birthDate:"2026-12-15",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:"BABY-100010",coupon:"$10",couponCents:1000,couponMin:"$100",couponStatus:"active",couponExpiresAt:new Date(Date.now()+90*864e5).toISOString(),decidedBy:"Frieda",createdAt:new Date().toISOString()}
 ];
 function demoApi(action,body){
   if(action==="staff-birth-list")return Promise.resolve({ok:true,mode:"test",
@@ -84,7 +84,7 @@ function demoApi(action,body){
   var row=demoRows.find(function(r){return r.code===body.code});
   if(action==="staff-birth-approve"&&row){
     if(row.status==="needs_staff")return Promise.reject(new Error("Held: this cell is under a different name. Call the parents before approving."));
-    row.status="approved";row.couponCode="BABY-"+Math.random().toString(36).slice(2,8).toUpperCase();
+    row.status="approved";row.couponCode="BABY-"+String(100000+Math.floor(Math.random()*900000));
     row.couponCents=row.kind==="twins"?2000:1000;row.coupon="$"+(row.couponCents/100);
     row.couponStatus="active";row.couponExpiresAt=new Date(Date.now()+90*864e5).toISOString();row.decidedBy="Demo";
     return Promise.resolve({ok:true,announcement:row,message:"TEST gift card "+row.couponCode+": "+row.coupon+" Lightspeed gift card, purchase $100 or more, expires in 90 days. Test only - no real gift card made, no text sent."});
@@ -94,7 +94,7 @@ function demoApi(action,body){
   return Promise.reject(new Error("Demo: unknown action"));
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222l";
+var PAGE_VERSION="20261222o";
 function fmtDate(v){
   var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");

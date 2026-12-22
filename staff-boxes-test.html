@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff — Boxes (Test)</title>
-<!-- Staff boxes test v=20261222n. Sample approved by Mike Dec 22 2026.
+<!-- Staff boxes test v=20261222o. Sample approved by Mike Dec 22 2026.
      TEST page, REAL data: same staff login/session and same backend
      actions as staff.html / birth-staff.html. Old staff page untouched. -->
 <style>
@@ -191,7 +191,7 @@ function demoData(){
     {code:"BN-DEMO02",status:"approved",parentName:"Levy family",cell:"9175557777",cellLast4:"7777",
      babyName:"",kind:"twins",birthDate:"2026-12-18",parentConfirm:true,tvPermission:true,
      whatsappPermission:false,welcomeText:true,photoAttached:false,duplicateWarning:"",error:"",
-     couponCode:"BABY-DEMO20",coupon:"$20",couponStatus:"active",couponExpiresAt:"2027-03-18",createdAt:now}],
+     couponCode:"BABY-100020",coupon:"$20",couponStatus:"active",couponExpiresAt:"2027-03-18",createdAt:now}],
    registries:[{code:"DEMO01",parents:"Allison Y.",dueDate:"2026-12-25",archived:false,
      wantedQty:21,purchasedQty:8,neededQty:13,totalCents:172000,purchasedCents:64000}],
    regStats:{registries:1}};
@@ -229,7 +229,7 @@ function demoApi(action,body){
     if(g.id===body.groupId&&action==="staff-group-archive")g.archived=true;}
   const b=D.births.find(x=>x.code===body.code);
   if(b&&action==="staff-birth-approve"){b.status="approved";b.couponStatus="active";
-    b.coupon=b.kind==="twins"?"$20":"$10";b.couponCode="BABY-DEMO"+(b.kind==="twins"?"20":"10");
+    b.coupon=b.kind==="twins"?"$20":"$10";b.couponCode=b.kind==="twins"?"BABY-100020":"BABY-100010";
     b.couponExpiresAt="2027-03-22";}
   if(b&&action==="staff-birth-reject"){b.status="rejected";b.rejectReason=body.reason||"";}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
