@@ -28,6 +28,7 @@
 //   staff-group-confirm | staff-group-not-seen |
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
+//   staff-registries | staff-registry-detail (read-only) |
 //   daily-summary (cron secret header, 6:30 PM NY collected total) |
 //   muse-pending-texts | muse-mark-text-sent (Muse signature headers:
 //   Muse sends waiting recipient texts in Ikeono, Mike Dec 21 2026)
@@ -3208,6 +3209,140 @@ async function staffBalanceLookup(req: Request, b: any, ip: string) {
     return fail(req, "No customer matched. Check the cell number or last name and try again.", 404);
   return json(req, { ok: true, ...r });
 }
+// ---------- staff registry backend (Mike Dec 22 2026) ----------
+// Read-only view of gift registries for staff, behind the SAME gift
+// staff login/session as staff-search. Registry data lives in the
+// same Supabase project (registries.items jsonb + profiles.phone);
+// the service key stays server-side here, never in the page.
+// Nothing here writes to registries/profiles.
+const regMoney = (cents: number) => money(Math.round(cents));
+function registryItemView(it: any) {
+  const qty = Math.max(1, Math.min(99, Math.floor(Number(it?.qty) || 1)));
+  const priceCents = Math.max(0, Math.round((Number(it?.price) || 0) * 100));
+  const purchased = it?.purchased === true;
+  const httpsOnly = (u: any) => {
+    const s = clean(u, 500);
+    return /^https:\/\//i.test(s) ? s : "";
+  };
+  return {
+    id: clean(it?.id, 80), name: clean(it?.name, 200) || "Item",
+    priceCents, price: regMoney(priceCents), qty,
+    totalCents: priceCents * qty, total: regMoney(priceCents * qty),
+    purchased, purchasedQty: purchased ? qty : 0,
+    neededQty: purchased ? 0 : qty,
+    by: purchased ? clean(it?.by, 120) : "",
+    must: it?.must === true, group: it?.group === true,
+    giftCard: it?.giftCard === true,
+    link: httpsOnly(it?.link), image: httpsOnly(it?.image),
+  };
+}
+function registrySummary(r: any, profile: any, email: string) {
+  const items = (Array.isArray(r.items) ? r.items : []).map(registryItemView);
+  const sum = (f: (i: any) => number) => items.reduce((a, i) => a + f(i), 0);
+  const phone = digits(profile?.phone);
+  return {
+    code: clean(r.short_code, 20), parents: clean(r.parents, 160),
+    firstName: clean(r.first_name, 80),
+    partnerFirstName: clean(r.partner_first_name, 80),
+    lastName: clean(r.last_name, 80),
+    dueDate: r.due_date ?? null, baby: clean(r.baby, 80),
+    searchable: r.searchable !== false,
+    phone: phone.length === 10 ? phone : "",
+    phoneLast4: phone.length >= 4 ? phone.slice(-4) : "",
+    email: clean(email, 160),
+    createdAt: r.created_at, updatedAt: r.updated_at,
+    itemCount: items.length,
+    wantedQty: sum((i) => i.qty),
+    purchasedQty: sum((i) => i.purchasedQty),
+    neededQty: sum((i) => i.neededQty),
+    totalCents: sum((i) => i.totalCents),
+    purchasedCents: sum((i) => i.purchased ? i.totalCents : 0),
+    neededCents: sum((i) => i.purchased ? 0 : i.totalCents),
+    items,
+  };
+}
+async function registryOwnerEmails(ownerIds: string[]): Promise<Map<string, string>> {
+  // Email lives in auth.users; service-key admin API, fail-soft so a
+  // hiccup there never blocks the registry list itself.
+  const out = new Map<string, string>();
+  try {
+    const wanted = new Set(ownerIds);
+    for (let page = 1; page <= 5 && out.size < wanted.size; page++) {
+      const { data, error } = await db.auth.admin.listUsers({ page, perPage: 200 });
+      if (error || !data?.users?.length) break;
+      for (const u of data.users)
+        if (wanted.has(u.id) && u.email) out.set(u.id, u.email);
+      if (data.users.length < 200) break;
+    }
+  } catch (e) { console.error("gift-money registry-emails", String(e).slice(0, 200)); }
+  return out;
+}
+async function loadRegistries(limit: number) {
+  const { data, error } = await db.from("registries")
+    .select("id,owner_id,short_code,parents,first_name,partner_first_name,last_name,due_date,baby,searchable,items,created_at,updated_at")
+    .order("created_at", { ascending: false }).limit(limit);
+  if (error) { logDbError("staff-registries", error); return null; }
+  const rows = data ?? [];
+  const ownerIds = [...new Set(rows.map((r: any) => r.owner_id).filter(Boolean))];
+  const profiles = new Map<string, any>();
+  if (ownerIds.length) {
+    const { data: ps, error: pErr } = await db.from("profiles")
+      .select("id,phone").in("id", ownerIds);
+    logDbError("staff-registry-profiles", pErr);
+    for (const p of ps ?? []) profiles.set(p.id, p);
+  }
+  const emails = await registryOwnerEmails(ownerIds);
+  return rows.map((r: any) =>
+    registrySummary(r, profiles.get(r.owner_id), emails.get(r.owner_id) ?? ""));
+}
+async function staffRegistries(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const all = await loadRegistries(500);
+  if (!all) return fail(req, GENERIC, 500);
+  const q = clean(b.query, 80).toLowerCase();
+  const qDigits = digits(q);
+  const rows = all.filter((r: any) => {
+    if (!q) return true;
+    const hay = [r.code, r.parents, r.firstName, r.partnerFirstName,
+      r.lastName, r.baby, r.email, r.dueDate ?? ""].join(" ").toLowerCase();
+    return hay.includes(q) ||
+      (qDigits.length >= 4 && r.phone.endsWith(qDigits));
+  });
+  await audit("gift-staff-registries", `gift-staff:${ip}`,
+    { by: staff.name, results: rows.length });
+  const stats = {
+    registries: all.length,
+    wantedQty: all.reduce((a: number, r: any) => a + r.wantedQty, 0),
+    purchasedQty: all.reduce((a: number, r: any) => a + r.purchasedQty, 0),
+    purchasedCents: all.reduce((a: number, r: any) => a + r.purchasedCents, 0),
+    neededQty: all.reduce((a: number, r: any) => a + r.neededQty, 0),
+  };
+  // List rows carry totals only; full items come from detail action.
+  return json(req, { ok: true, stats, truncated: all.length >= 500,
+    registries: rows.map(({ items, ...rest }: any) => rest) });
+}
+async function staffRegistryDetail(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  if (!/^[A-Z0-9]{4,10}$/.test(code))
+    return fail(req, "Registry code is not right.", 400);
+  const { data, error } = await db.from("registries")
+    .select("id,owner_id,short_code,parents,first_name,partner_first_name,last_name,due_date,baby,searchable,items,created_at,updated_at")
+    .eq("short_code", code).maybeSingle();
+  if (error) { logDbError("staff-registry-detail", error); return fail(req, GENERIC, 500); }
+  if (!data) return fail(req, "Registry not found.", 404);
+  const { data: profile } = await db.from("profiles")
+    .select("id,phone").eq("id", data.owner_id).maybeSingle();
+  const emails = await registryOwnerEmails([data.owner_id]);
+  await audit("gift-staff-registry-detail", `gift-staff:${ip}`,
+    { by: staff.name, code });
+  return json(req, { ok: true,
+    registry: registrySummary(data, profile, emails.get(data.owner_id) ?? "") });
+}
 async function staffOrderAction(req: Request, b: any, ip: string, action: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -3893,6 +4028,7 @@ Deno.serve(async (req: Request) => {
         multiGiftConfigured: true,
         birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
         groupCarryOverConfigured: true,
+        registryStaffConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -3932,6 +4068,8 @@ Deno.serve(async (req: Request) => {
       case "staff-unlock": return await staffUnlock(req, b, ip);
       case "staff-search": return await staffSearch(req, b, ip);
       case "staff-balance-lookup": return await staffBalanceLookup(req, b, ip);
+      case "staff-registries": return await staffRegistries(req, b, ip);
+      case "staff-registry-detail": return await staffRegistryDetail(req, b, ip);
       case "staff-resend-receipt":
       case "staff-resend-text":
       case "staff-mark-text-sent":

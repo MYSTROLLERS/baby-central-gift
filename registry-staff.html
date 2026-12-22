@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Central — Gift Registry Staff</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#f7f7f7;color:#222}
+.stripes{height:12px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:24px;margin:8px 0}.card{background:#fff;border:1px solid #e3e3e3;border-radius:16px;padding:16px;margin:12px 0}
+label{display:block;font-weight:600;margin:12px 0 6px}
+input{width:100%;font-size:17px;padding:12px;border:1.5px solid #ccc;border-radius:12px}
+button{cursor:pointer;border:0;border-radius:12px;font-size:16px;font-weight:700;padding:13px 16px;background:#c2437f;color:#fff}
+button.alt{background:#eef6fb;color:#14507a}button.grey{background:#eee;color:#444}
+button.chip{background:#fff;color:#444;border:2px solid #ddd;padding:9px 14px;border-radius:999px;font-size:14px}
+button.chip.on{background:#c2437f;border-color:#c2437f;color:#fff}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1}
+.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;display:none;margin:12px 0}
+small{color:#666}.hidden{display:none!important}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:12px 0}
+.stat{background:#fff;border:1px solid #e3e3e3;border-radius:14px;padding:12px;text-align:center}
+.stat b{display:block;font-size:24px}.stat span{color:#666;font-size:13px;font-weight:700}
+.reg{cursor:pointer}.reg h3{margin:0 0 4px;font-size:19px}
+.badge{display:inline-block;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;background:#eee;margin:2px 4px 2px 0}
+.badge.pink{background:#fdeef6;color:#7c1d4c}.badge.good{background:#d9f2e2}.badge.wait{background:#fff3cd}
+.bar{height:12px;background:#f1f1f1;border:1.5px solid #ddd;border-radius:999px;margin:10px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;background:#c2437f}
+.item{display:flex;gap:12px;border:1px solid #eee;border-radius:14px;padding:12px;margin:10px 0;background:#fff}
+.item img{width:64px;height:64px;object-fit:contain;border-radius:10px;background:#fafafa;flex:none}
+.item .nm{font-weight:700}.item.done .nm{text-decoration:line-through;color:#666}
+a{color:#14507a;font-weight:700}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.actions button,.actions a{flex:1;min-width:140px;text-align:center;text-decoration:none}
+.actions a{border-radius:12px;padding:13px 16px;background:#eef6fb}
+</style>
+</head>
+<body>
+<div class="stripes"></div>
+<main>
+  <h1>Gift Registry — Staff</h1>
+  <p><small>Read-only. Same login as Gift Certificate staff.
+  <a href="staff.html">← Gift Certificate staff</a></small></p>
+  <div id="msg" class="err"></div>
+
+  <section class="card" id="loginCard">
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" autocapitalize="none">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <p><button id="loginBtn" style="width:100%">Log in</button></p>
+  </section>
+
+  <section class="hidden" id="app">
+    <div class="card">
+      <div class="row" style="align-items:center">
+        <div><b id="who"></b><br><small id="lockIn"></small></div>
+        <button id="logoutBtn" class="grey">Log out now</button>
+      </div>
+      <label for="q">Search parent name, code, phone, or email</label>
+      <input id="q" type="search" placeholder="Sarah, ABC123, 1234">
+      <p><button id="searchBtn" style="width:100%">Search registries</button></p>
+      <div class="row" id="filters">
+        <button class="chip on" data-f="all">All</button>
+        <button class="chip" data-f="due">Due soon</button>
+        <button class="chip" data-f="needs">Still needs items</button>
+        <button class="chip" data-f="done">All purchased</button>
+      </div>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div id="list"></div>
+    <div id="detail"></div>
+  </section>
+</main>
+<script src="config.js"></script>
+<script>
+"use strict";
+const CFG=window.GIFT_CONFIG||{}; const $=(id)=>document.getElementById(id);
+const DEMO=new URLSearchParams(location.search).has("demo");
+let staffToken="",expiresAt=0,lockTimer=null,filter="all",rows=[];
+const SESSION_KEY="bc_gift_staff_session_v1"; // same session as staff.html
+function saveSession(d){if(DEMO)return;try{localStorage.setItem(SESSION_KEY,JSON.stringify({
+  staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,
+  role:d.role,needsSetup:!!d.needsSetup}));}catch(e){}}
+function clearSavedSession(){try{localStorage.removeItem(SESSION_KEY);}catch(e){}}
+function show(t){const e=$("msg");e.textContent=t||"";e.style.display=t?"block":"none";}
+const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=(c)=>"$"+(Math.round(c||0)/100).toLocaleString("en-US",{minimumFractionDigits:(c%100)?2:0,maximumFractionDigits:2});
+const fmtDate=(d)=>{if(!d)return "—";const t=new Date(String(d).length<=10?d+"T12:00:00":d);
+  return isNaN(t)?esc(d):t.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});};
+const fmtPhone=(p)=>p&&p.length===10?p.slice(0,3)+"-"+p.slice(3,6)+"-"+p.slice(6):(p||"—");
+async function api(action,body){
+  if(DEMO) return demoApi(action,body);
+  const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action,staffToken,...body})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||"Something went wrong.");
+  return d;
+}
+function demoApi(action,body){
+  const item=(name,price,qty,purchased,by)=>({id:name,name,priceCents:price*100,price:money(price*100),
+    qty,totalCents:price*qty*100,total:money(price*qty*100),purchased,
+    purchasedQty:purchased?qty:0,neededQty:purchased?0:qty,by:by||"",
+    must:false,group:false,giftCard:false,link:"https://www.mystrollers.com/",image:""});
+  const regs=[
+    {code:"DEMO01",parents:"Sarah & David Cohen",dueDate:"2027-02-14",baby:"",searchable:true,
+     phone:"9175551234",phoneLast4:"1234",email:"sarah@example.com",
+     createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
+     items:[item("Demo Stroller",899,1,false),item("Demo Crib",549,1,true,"Aunt Rachel"),
+            item("Demo Bottles set",39,2,false)]},
+    {code:"DEMO02",parents:"Rachel Gold",dueDate:"2026-12-30",baby:"",searchable:true,
+     phone:"7185559876",phoneLast4:"9876",email:"rachel@example.com",
+     createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
+     items:[item("Demo Car Seat",329,1,true,"Grandma")]}];
+  for(const r of regs){r.itemCount=r.items.length;
+    r.wantedQty=r.items.reduce((a,i)=>a+i.qty,0);
+    r.purchasedQty=r.items.reduce((a,i)=>a+i.purchasedQty,0);
+    r.neededQty=r.items.reduce((a,i)=>a+i.neededQty,0);
+    r.totalCents=r.items.reduce((a,i)=>a+i.totalCents,0);
+    r.purchasedCents=r.items.reduce((a,i)=>a+(i.purchased?i.totalCents:0),0);
+    r.neededCents=r.totalCents-r.purchasedCents;}
+  if(action==="staff-login")return Promise.resolve({ok:true,staffToken:"demo",
+    employeeName:"Mike",role:"admin",expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
+  if(action==="staff-logout")return Promise.resolve({ok:true});
+  if(action==="staff-registries"){
+    const q=String(body.query||"").toLowerCase();
+    const hit=regs.filter(r=>!q||(r.parents+" "+r.code+" "+r.email).toLowerCase().includes(q));
+    return Promise.resolve({ok:true,truncated:false,stats:{registries:regs.length,
+      wantedQty:regs.reduce((a,r)=>a+r.wantedQty,0),
+      purchasedQty:regs.reduce((a,r)=>a+r.purchasedQty,0),
+      purchasedCents:regs.reduce((a,r)=>a+r.purchasedCents,0),
+      neededQty:regs.reduce((a,r)=>a+r.neededQty,0)},
+      registries:hit.map(({items,...rest})=>rest)});}
+  if(action==="staff-registry-detail"){
+    const r=regs.find(x=>x.code===body.code);
+    return r?Promise.resolve({ok:true,registry:r})
+            :Promise.reject(new Error("Registry not found."));}
+  return Promise.reject(new Error("Demo: unknown action"));
+}
+function setLoggedIn(d){
+  staffToken=d.staffToken;expiresAt=new Date(d.expiresAt).getTime();
+  saveSession(d);
+  $("who").textContent="Logged in as "+(d.employeeName||"staff");
+  $("loginCard").classList.add("hidden");$("app").classList.remove("hidden");
+  clearInterval(lockTimer);
+  const tick=()=>{const ms=expiresAt-Date.now();
+    if(ms<=0){logout(true);return;}
+    $("lockIn").textContent="Auto log out in "+Math.floor(ms/3600e3)+"h "+
+      String(Math.floor(ms/60e3)%60).padStart(2,"0")+"m";};
+  tick();lockTimer=setInterval(tick,30000);
+  load();
+}
+function logout(expired){
+  const t=staffToken;staffToken="";clearInterval(lockTimer);clearSavedSession();
+  if(t&&!expired)api("staff-logout",{}).catch(()=>{});
+  $("app").classList.add("hidden");$("loginCard").classList.remove("hidden");
+  $("list").innerHTML="";$("detail").innerHTML="";$("stats").innerHTML="";
+  if(expired)show("Staff sign-in expired. Log in again.");
+}
+async function load(){
+  show("");
+  try{
+    const d=await api("staff-registries",{query:$("q").value.trim()});
+    rows=d.registries||[];
+    const s=d.stats||{};
+    $("stats").innerHTML=
+      stat(s.registries,"Registries")+stat(s.wantedQty,"Items wanted")+
+      stat(s.purchasedQty,"Purchased")+stat(money(s.purchasedCents),"Purchased $");
+    renderList();
+    if(d.truncated)show("Showing newest 500 registries. Search to narrow down.");
+  }catch(e){
+    if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
+  }
+}
+const stat=(v,l)=>'<div class="stat"><b>'+esc(v??0)+'</b><span>'+esc(l)+'</span></div>';
+function dueSoon(r){if(!r.dueDate)return false;
+  const t=new Date(r.dueDate+"T12:00:00").getTime(),now=Date.now();
+  return t>=now-86400e3&&t<=now+60*86400e3;}
+function renderList(){
+  $("detail").innerHTML="";
+  const hit=rows.filter(r=>filter==="all"||(filter==="due"&&dueSoon(r))||
+    (filter==="needs"&&r.neededQty>0)||
+    (filter==="done"&&r.wantedQty>0&&r.neededQty===0));
+  $("list").innerHTML=hit.length?hit.map(card).join(""):
+    '<div class="card">No registries found.</div>';
+  document.querySelectorAll("[data-code]").forEach(el=>
+    el.addEventListener("click",()=>openDetail(el.dataset.code)));
+}
+function card(r){
+  const pct=r.wantedQty?Math.round(100*r.purchasedQty/r.wantedQty):0;
+  return '<section class="card reg" data-code="'+esc(r.code)+'"><h3>'+esc(r.parents)+'</h3>'+
+    '<span class="badge pink">Code '+esc(r.code)+'</span>'+
+    '<span class="badge">Due '+fmtDate(r.dueDate)+'</span>'+
+    (r.searchable?"":'<span class="badge wait">Not searchable</span>')+
+    '<div><small>Phone '+esc(fmtPhone(r.phone))+
+    (r.email?" · "+esc(r.email):"")+' · Created '+fmtDate(r.createdAt)+'</small></div>'+
+    '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
+    '<small><b>'+r.purchasedQty+' purchased</b> · '+r.neededQty+' still needed · '+
+    money(r.purchasedCents)+' of '+money(r.totalCents)+'</small></section>';
+}
+async function openDetail(code){
+  show("");
+  try{
+    const d=await api("staff-registry-detail",{code});
+    const r=d.registry,url="https://registry.mystrollers.com/r/"+encodeURIComponent(r.code);
+    const pct=r.wantedQty?Math.round(100*r.purchasedQty/r.wantedQty):0;
+    $("list").innerHTML="";
+    $("detail").innerHTML='<section class="card"><button class="grey" id="backBtn">← All registries</button>'+
+      '<h3 style="font-size:22px;margin:12px 0 4px">'+esc(r.parents)+'</h3>'+
+      '<span class="badge pink">Code '+esc(r.code)+'</span>'+
+      '<span class="badge">Due '+fmtDate(r.dueDate)+'</span>'+
+      (r.baby?'<span class="badge">'+esc(r.baby)+'</span>':"")+
+      (r.searchable?"":'<span class="badge wait">Not searchable</span>')+
+      '<p><small>Phone '+esc(fmtPhone(r.phone))+(r.email?" · "+esc(r.email):"")+
+      '<br>Created '+fmtDate(r.createdAt)+' · Updated '+fmtDate(r.updatedAt)+'</small></p>'+
+      '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
+      '<p><b>'+r.purchasedQty+' purchased</b> ('+money(r.purchasedCents)+') · '+
+      r.neededQty+' still needed ('+money(r.neededCents)+') of '+money(r.totalCents)+'</p>'+
+      '<div class="actions"><a href="'+url+'" target="_blank" rel="noopener">Open registry</a>'+
+      '<button class="alt" id="copyBtn">Copy registry link</button>'+
+      (r.phone?'<a href="tel:+1'+esc(r.phone)+'">Call parent</a>':"")+'</div></section>'+
+      (r.items.length?r.items.map(itemHtml).join(""):
+        '<div class="card">No items yet.</div>');
+    $("backBtn").addEventListener("click",renderList);
+    $("copyBtn").addEventListener("click",async()=>{
+      try{await navigator.clipboard.writeText(url);$("copyBtn").textContent="Copied ✓";}
+      catch(e){show(url);}});
+    window.scrollTo(0,0);
+  }catch(e){
+    if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
+  }
+}
+function itemHtml(i){
+  return '<div class="item'+(i.purchased?" done":"")+'">'+
+    (i.image?'<img src="'+esc(i.image)+'" alt="" loading="lazy" onerror="this.remove()">':"")+
+    '<div><div class="nm">'+esc(i.name)+'</div>'+
+    '<small>'+esc(i.price)+' × '+i.qty+' = '+esc(i.total)+'</small><br>'+
+    (i.purchased?'<span class="badge good">Purchased'+(i.by?" by "+esc(i.by):"")+'</span>'
+                :'<span class="badge wait">Still needed</span>')+
+    (i.must?'<span class="badge pink">Must-have</span>':"")+
+    (i.group?'<span class="badge">Group gift</span>':"")+
+    (i.link?'<br><a href="'+esc(i.link)+'" target="_blank" rel="noopener">View item</a>':"")+
+    '</div></div>';
+}
+$("loginBtn").addEventListener("click",async()=>{
+  show("");
+  try{setLoggedIn(await api("staff-login",
+    {username:$("username").value.trim(),password:$("password").value}));}
+  catch(e){show(e.message);}
+});
+$("password").addEventListener("keydown",(e)=>{if(e.key==="Enter")$("loginBtn").click();});
+$("logoutBtn").addEventListener("click",()=>logout(false));
+$("searchBtn").addEventListener("click",load);
+$("q").addEventListener("keydown",(e)=>{if(e.key==="Enter")load();});
+document.querySelectorAll("#filters .chip").forEach(b=>b.addEventListener("click",()=>{
+  filter=b.dataset.f;
+  document.querySelectorAll("#filters .chip").forEach(x=>x.classList.toggle("on",x===b));
+  renderList();
+}));
+(function restore(){
+  if(DEMO){setLoggedIn({staffToken:"demo",employeeName:"Mike",
+    expiresAt:new Date(Date.now()+6*3600e3).toISOString()});return;}
+  try{
+    const s=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");
+    if(s&&s.staffToken&&new Date(s.expiresAt).getTime()>Date.now())setLoggedIn(s);
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
