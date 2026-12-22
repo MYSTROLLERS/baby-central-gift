@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff TEST</title>
-<script>/* cache self-bust af */(function(){var V="20261222ag";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222ag -->
+<script>/* cache self-bust af */(function(){var V="20261222ah";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222ah -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -47,7 +47,7 @@ Good <b>60 days from approval</b> (staff rule). Archive hides only — gift card
   <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
   <label>Password</label><input id="password" type="password" autocomplete="current-password">
   <p><button id="loginBtn" style="width:100%">Log in</button></p>
-  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222ag">Open demo with sample rows</a> (no login, nothing saved).</small></p>
+  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222ah">Open demo with sample rows</a> (no login, nothing saved).</small></p>
 </section>
 
 <section class="hidden" id="queueWrap">
@@ -70,7 +70,7 @@ async function api(action,body){
   var r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify(Object.assign({action:action,staffToken:staffToken},body||{}))});
   var d=await r.json().catch(function(){return{}});
-  if(!r.ok||d.ok===false)throw new Error(d.error||"Something went wrong.");
+  if(!r.ok||d.ok===false)throw new Error(d.error||("Something went wrong (HTTP "+r.status+")."));
   return d;
 }
 /* ---- demo rows (sample only, nothing saved) ---- */
@@ -104,7 +104,7 @@ function demoApi(action,body){
   return Promise.reject(new Error("Demo: unknown action"));
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222ag";
+var PAGE_VERSION="20261222ah";
 function fmtDate(v){
   var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");

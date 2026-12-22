@@ -81,7 +81,7 @@ input.bad{border-color:#c2437f;background:#fdf2f7}
   <section class="card hidden" id="sessionCard">
     <div class="row" style="align-items:center">
       <div><b id="who"></b><br><small id="lockIn"></small></div>
-      <a href="birth-staff.html?v=20261222ag" style="flex:1;text-align:center;border-radius:12px;padding:13px 16px;background:#eefaf2;color:#14532d;font-weight:800;text-decoration:none">🎁 Birth welcome queue</a>
+      <a href="birth-staff.html?v=20261222ah" style="flex:1;text-align:center;border-radius:12px;padding:13px 16px;background:#eefaf2;color:#14532d;font-weight:800;text-decoration:none">🎁 Birth welcome queue</a>
       <a href="registry-staff.html" style="flex:1;text-align:center;border-radius:12px;padding:13px 16px;background:#fdeef6;color:#7c1d4c;font-weight:800;text-decoration:none">Gift Registry backend</a>
       <button id="logoutBtn" class="grey">Log out now</button>
     </div>
@@ -168,7 +168,7 @@ async function api(action,body){
   const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({action,staffToken,...body})});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(d.error||"Something went wrong.");
+  if(!r.ok) throw new Error(d.error||("Something went wrong (HTTP "+r.status+")."));
   return d;
 }
 function demoApi(action,body){

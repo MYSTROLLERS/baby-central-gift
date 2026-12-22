@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261222ag";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261222ag. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261222ah";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261222ah. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -155,7 +155,7 @@ async function api(action,body){
   const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({action,staffToken,...(body||{})})});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok||d.ok===false)throw new Error(d.error||"Something went wrong.");
+  if(!r.ok||d.ok===false)throw new Error(d.error||("Something went wrong (HTTP "+r.status+")."));
   return d;
 }
 /* ---------- demo data (mock only, nothing saved) ---------- */
@@ -273,8 +273,10 @@ function demoApi(action,body){
     b.coupon=String(b.kind).indexOf("twins")===0?"$20":"$10";b.couponCode=String(b.kind).indexOf("twins")===0?"BABY-022027-1020":"BABY-022027-1010";
     b.couponExpiresAt="2027-02-20";}
   if(b&&action==="staff-birth-reject"){b.status="rejected";b.rejectReason=body.reason||"";b.archived=false;b.archivedBy=null;b.archivedAt=null;}
-  if(b&&action==="staff-birth-archive"){b.archived=true;b.archivedBy="Mike";b.archivedAt=new Date().toISOString();}
-  if(b&&action==="staff-birth-unarchive"){b.archived=false;b.archivedBy=null;b.archivedAt=null;}
+  if(b&&action==="staff-birth-archive"){b.archived=true;b.archivedBy="Mike";b.archivedAt=new Date().toISOString();
+    return Promise.resolve({ok:true,archived:true,announcement:b,message:"Archived. Hidden unless Show archived is on. Gift cards and money did not change. (demo)"});}
+  if(b&&action==="staff-birth-unarchive"){b.archived=false;b.archivedBy=null;b.archivedAt=null;
+    return Promise.resolve({ok:true,archived:false,announcement:b,message:"Moved back to the list. (demo)"});}
   if(b&&(action==="staff-birth-approve")){b.archived=false;b.archivedBy=null;b.archivedAt=null;}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
 }

@@ -4642,7 +4642,9 @@ async function staffBirthList(req: Request, b: any, ip: string) {
 async function staffBirthApprove(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff rate limit here (ah): staff loadAll audits
+  // search+registries under gift-staff:ip, so normal testing tripped
+  // 120/hr and Archive failed GENERIC. Authenticated staff only.
   const code = clean(b.code, 20).toUpperCase();
   const { data: row, error: findErr } = await db.from("birth_announcements")
     .select("*").eq("public_code", code).maybeSingle();
@@ -4950,12 +4952,14 @@ async function staffBirthReject(req: Request, b: any, ip: string) {
 async function staffBirthArchive(req: Request, b: any, ip: string, archiving: boolean) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  // No shared gift-staff rate limit here (ah): staff loadAll audits
+  // search+registries under gift-staff:ip, so normal testing tripped
+  // 120/hr and Archive failed GENERIC. Authenticated staff only.
   const code = clean(b.code, 20).toUpperCase();
   const { data: row, error: findErr } = await db.from("birth_announcements")
     .select("*").eq("public_code", code).maybeSingle();
   if (findErr) { logDbError("staff-birth-archive-find", findErr);
-    return fail(req, "Birth archive setup is pending: run sql/birth-archive-migration.sql in Supabase first.", 503); }
+    return fail(req, `Archive did not save (${findErr.code ?? "db"}: ${String(findErr.message ?? findErr).slice(0,160)}). Tell Muse this message.`, 503); }
   if (!row) return fail(req, "Announcement not found.", 404);
   if (archiving && row.archived_at)
     return json(req, { ok: true, archived: true, message: "Already archived.", announcement: birthStaffView(row) });
@@ -4970,7 +4974,7 @@ async function staffBirthArchive(req: Request, b: any, ip: string, archiving: bo
   q = archiving ? q.is("archived_at", null) : q.not("archived_at", "is", null);
   const { data: updated, error } = await q.select("*").maybeSingle();
   if (error) { logDbError("staff-birth-archive", error);
-    return fail(req, "Birth archive setup is pending: run sql/birth-archive-migration.sql in Supabase first.", 503); }
+    return fail(req, `Archive did not save (${error.code ?? "db"}: ${String(error.message ?? error).slice(0,160)}). Tell Muse this message.`, 503); }
   if (!updated) return fail(req, "This birth just changed. Refresh and try again.", 409);
   await audit(archiving ? "birth-archived" : "birth-unarchived",
     `birth:${code}`, { by: staff.name, status: row.status });
@@ -5151,7 +5155,7 @@ Deno.serve(async (req: Request) => {
         birthNewCustomerConfigured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
-        giftOrderArchiveConfigured: true, birthArchiveConfigured: true,
+        giftOrderArchiveConfigured: true, birthArchiveConfigured: true, birthArchiveAhConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
