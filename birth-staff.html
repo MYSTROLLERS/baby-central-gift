@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261222af";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222af -->
+<script>/* cache self-bust af */(function(){var V="20261222ag";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222ag -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -73,7 +73,7 @@ async function api(action,body){
   return d;
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222af";
+var PAGE_VERSION="20261222ag";
 var SESSION_KEY="bc_gift_staff_session_v1";
 function saveSession(d){try{localStorage.setItem(SESSION_KEY,JSON.stringify({staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,role:d.role}))}catch(e){}}
 function fmtDate(v){
@@ -108,6 +108,8 @@ function card(r){
     +' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")
     +' · Text gift card: '+(r.welcomeText?"YES":"No")
     +'</small></p>';
+  if(friend&&!friendDone)h+='<div class="note y">'+(r.friendMatchStatus==="created"?"New customer added to Lightspeed ✓ (friend)":"New customer will be added to Lightspeed if the friend cell is not there.")+'</div>';
+  if(!parentsDone&&r.status!=="rejected")h+='<div class="note y">'+(r.matchStatus==="created"?"New customer added to Lightspeed ✓ (parents)":"New customer will be added to Lightspeed if the parents cell is not there.")+'</div>';
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+'</div>';
   if(r.friendError)h+='<div class="note r">'+esc(r.friendError)+'</div>';
   if(r.error)h+='<div class="note r">'+esc(r.error)+'</div>';

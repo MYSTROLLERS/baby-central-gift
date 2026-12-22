@@ -462,6 +462,7 @@ type CustomerFetch = { customers: any[]; pages: number; failures: number; trunca
 async function fetchCustomerPages(
   initialUrls: string[], maxPagesPerQuery: number,
   stopWhen: (customers: any[]) => boolean,
+  includeArchived = false,
 ): Promise<CustomerFetch> {
   const byId = new Map<string, any>();
   let pages = 0, failures = 0, truncated = false;
@@ -496,7 +497,8 @@ async function fetchCustomerPages(
       }
       pages++;
       for (const c of asArray(d?.Customer))
-        if (c.customerID && notArchived(c)) byId.set(String(c.customerID), c);
+        if (c.customerID && (includeArchived || notArchived(c)))
+          byId.set(String(c.customerID), c);
       if (stopWhen([...byId.values()])) return { customers: [...byId.values()], pages, failures, truncated };
       url = nextCustomerPage(d);
       if (url && page === maxPagesPerQuery - 1) truncated = true;
@@ -4181,8 +4183,9 @@ async function museMarkTextSent(req: Request, b: any) {
 // Lightspeed itself does not block under-$100 or enforce expiry --
 // both are staff rules, written in the card name/description and the
 // customer note). Expires 60 days after approval (staff rule; Mike Dec 22 2026). Cards already issued keep the expiry date stored on their row.
-// Name + cell must match the Lightspeed account or held
-// (needs_staff). Another baby later may get another card; same baby
+// Exact cell checked first: existing name+cell used, different
+// name/archived/unchecked held, clean no-account adds the new
+// Lightspeed customer on approve (Mike Dec 22 2026). Another baby later may get another card; same baby
 // twice blocked. TEST mode: fake BABY code only, never touches
 // Lightspeed, no text. DB columns keep coupon_* names (already live).
 const BIRTH_COUPON_MIN_CENTS = 10000; // staff rule: purchase >= $100
@@ -4248,25 +4251,196 @@ function birthNameMatches(parentName: string, accountName: string): boolean {
   return normalizeName(parentName).split(" ")
     .filter((t) => t.length >= 3).some((t) => acct.includes(t));
 }
-// Read-only Lightspeed match by exact cell (same proven last-4 query
-// + exact verify as gift search). Never writes to Lightspeed.
+// Exact-cell Lightspeed match (same proven last-4 query + exact
+// verify as gift search). Active AND archived accounts are checked
+// before any new customer is created, so an archived duplicate is
+// held for staff instead of silently duplicated.
 async function birthMatchAccount(parentName: string, cell: string) {
-  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
   const exact = (rows: any[]) => rows.filter((c) =>
     customerPhones(c).some((ph: any) => phoneDigits(ph.number) === cell));
-  const urls = ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"]
-    .map((f) => `${base}${f}=${likePattern(`%${cell.slice(-4)}%`)}`);
-  const fetched = await fetchCustomerPages(urls, 5, (rows) => exact(rows).length >= 8);
+  const urls = [false, true].flatMap((archived) =>
+    ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"].map((f) =>
+      `Customer.json?load_relations=["Contact"]&archived=${archived}&limit=100&` +
+      `${f}=${likePattern(`%${cell.slice(-4)}%`)}`));
+  const fetched = await fetchCustomerPages(urls, 5,
+    (rows) => exact(rows).length >= 8, true);
   const matches = exact(fetched.customers);
   if (!matches.length)
     return { matchStatus: (fetched.failures || fetched.truncated) ? "unchecked" : "no_account",
-      customerId: null as string | null, matchedName: "" };
-  const named = matches.filter((c) => birthNameMatches(parentName, fullName(c)));
-  if (!named.length)
-    return { matchStatus: "name_mismatch", customerId: null, matchedName: fullName(matches[0]) };
-  return { matchStatus: named.length > 1 ? "multiple" : "matched",
-    customerId: String(named[0].customerID), matchedName: fullName(named[0]) };
+      customerId: null as string | null, matchedName: "", created: false };
+  const active = matches.filter(notArchived);
+  const named = active.filter((c) => birthNameMatches(parentName, fullName(c)));
+  if (named.length)
+    return { matchStatus: named.length > 1 ? "multiple" : "matched",
+      customerId: String(named[0].customerID), matchedName: fullName(named[0]),
+      created: false };
+  if (active.length)
+    return { matchStatus: "name_mismatch", customerId: null,
+      matchedName: fullName(active[0]), created: false };
+  return { matchStatus: "archived_account", customerId: null,
+    matchedName: fullName(matches[0]), created: false };
 }
+type BirthCustomerMatch = { matchStatus: string; customerId: string | null;
+  matchedName: string; created: boolean };
+// Mike Dec 22 2026: staff approve adds the new customer to
+// Lightspeed automatically when the exact cell is not there, then
+// the gift card is made. Safety order is fixed: (1) exact-cell
+// duplicate check, (2) existing cell under a different name /
+// archived / unchecked = HOLD, never create, (3) only a clean
+// no_account creates. Retry cannot duplicate: a DB claim
+// (optimistic updated_at) stops two staff creating at once, the
+// exact cell is re-checked after the claim and again after any
+// create error/lost response, and a created customerID is saved
+// on the row immediately and re-verified by id on retry.
+async function birthEnsureCustomer(row: any, target: "parents" | "friend",
+    name: string, cell: string): Promise<BirthCustomerMatch> {
+  const friend = target === "friend";
+  const statusField = friend ? "friend_match_status" : "match_status";
+  const idField = friend ? "friend_customer_id" : "matched_customer_id";
+  const nameField = friend ? "friend_matched_name" : "matched_name";
+  const errorField = friend ? "friend_error" : "error";
+  const codeField = friend ? "friend_code" : "coupon_code";
+  const who = friend ? "friend" : "parents";
+  const saveMatch = async (m: BirthCustomerMatch, error: string | null) => {
+    const { error: saveErr } = await db.from("birth_announcements").update({
+      [statusField]: m.matchStatus, [idField]: m.customerId,
+      [nameField]: m.matchedName, [errorField]: error,
+      updated_at: new Date().toISOString(),
+    }).eq("public_code", row.public_code).is(codeField, null);
+    if (saveErr) throw new LsError("birth-customer-save", 0,
+      `customer ${m.customerId ?? ""} found/created but saving it failed - tap approve again, exact cell is checked first so no duplicate`);
+    row[statusField] = m.matchStatus; row[idField] = m.customerId;
+    row[nameField] = m.matchedName; row[errorField] = error;
+  };
+  // Retry with a saved customerID: verify that exact customer
+  // (cell + name) instead of searching/creating again. A changed
+  // parents cell falls through to a fresh exact-cell check.
+  const savedId = clean(row[idField], 20);
+  if (savedId && ["created", "created_unverified", "matched", "multiple"]
+      .includes(row[statusField])) {
+    let cust: any = null;
+    try {
+      const d = await ls(`Customer/${savedId}.json?load_relations=["Contact"]`,
+        {}, "birth-customer-verify");
+      cust = d?.Customer;
+    } catch { return { matchStatus: "unchecked", customerId: null,
+      matchedName: "", created: false }; }
+    if (cust && customerPhones(cust).some((ph: any) =>
+        phoneDigits(ph.number) === cell)) {
+      if (!notArchived(cust))
+        return { matchStatus: "archived_account", customerId: null,
+          matchedName: fullName(cust), created: false };
+      if (!birthNameMatches(name, fullName(cust)))
+        return { matchStatus: "name_mismatch", customerId: null,
+          matchedName: fullName(cust), created: false };
+      const m = { matchStatus: row[statusField] === "created_unverified"
+          ? "created" : row[statusField], customerId: savedId,
+        matchedName: fullName(cust),
+        created: String(row[statusField]).startsWith("created") };
+      await saveMatch(m, null);
+      return m;
+    }
+  }
+  let match = await birthMatchAccount(name, cell);
+  if (match.matchStatus !== "no_account") return match;
+  // Clean no_account only: claim this approval before creating.
+  // eq(updated_at) is the optimistic lock - of two staff tapping
+  // at once exactly one claim wins; a claim older than 2 minutes
+  // (crashed attempt) may be reclaimed the same way.
+  const claimAge = Date.now() - new Date(row.updated_at ?? 0).getTime();
+  if (row[statusField] === "creating_customer" && claimAge < 120_000)
+    return { matchStatus: "unchecked", customerId: null, matchedName: "",
+      created: false };
+  const { data: claimed, error: claimErr } = await db
+    .from("birth_announcements").update({
+      [statusField]: "creating_customer", [idField]: null,
+      [nameField]: clean(name, 160),
+      [errorField]: `Adding new ${who} customer to Lightspeed...`,
+      updated_at: new Date().toISOString(),
+    }).eq("public_code", row.public_code).is(codeField, null)
+    .eq("updated_at", row.updated_at).select("public_code").maybeSingle();
+  if (claimErr) { logDbError("birth-customer-claim", claimErr);
+    throw new LsError("birth-customer-claim", 0,
+      "could not claim this approval - tap approve again in a minute"); }
+  if (!claimed)
+    return { matchStatus: "unchecked", customerId: null, matchedName: "",
+      created: false };
+  row[statusField] = "creating_customer";
+  // Re-check exact cell after the claim: another path may have
+  // added this customer between the first check and the claim.
+  match = await birthMatchAccount(name, cell);
+  if (match.matchStatus !== "no_account") {
+    if (["matched", "multiple"].includes(match.matchStatus))
+      await saveMatch(match, null);
+    return match;
+  }
+  const parts = clean(name, 160).split(/\s+/).filter(Boolean);
+  let createdCust: any = null;
+  try {
+    // Kiosk-proven payload (findOrCreateCustomer) + Lightspeed
+    // R-Series Relations example. No email was submitted.
+    const created = await ls("Customer.json", { method: "POST",
+      body: JSON.stringify({
+        firstName: parts[0] || clean(name, 80),
+        lastName: parts.slice(1).join(" "),
+        Contact: { Phones: { ContactPhone: [
+          { number: cell, useType: "Mobile" }] } },
+      }) }, "birth-customer-create");
+    createdCust = created?.Customer;
+  } catch (e) {
+    // Lost response may still have created the customer: exact
+    // cell re-check decides, never a blind second POST.
+    const again = await birthMatchAccount(name, cell);
+    if (["matched", "multiple"].includes(again.matchStatus)) {
+      await saveMatch(again, null);
+      return again;
+    }
+    if (again.matchStatus !== "no_account") return again;
+    const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
+    throw new LsError("birth-customer-create", 0,
+      `could not add new ${who} customer to Lightspeed (${msg}) - tap approve again, exact cell is checked first so no duplicate`);
+  }
+  const customerId = clean(createdCust?.customerID, 20);
+  if (!customerId) {
+    const again = await birthMatchAccount(name, cell);
+    if (["matched", "multiple"].includes(again.matchStatus)) {
+      await saveMatch(again, null);
+      return again;
+    }
+    throw new LsError("birth-customer-create", 0,
+      `Lightspeed did not return the new ${who} customer - tap approve again, exact cell is checked first so no duplicate`);
+  }
+  // Verify the created customer carries the exact cell + name
+  // before any gift card. POST response first, read-back if the
+  // response has no Contact phones.
+  let verifyCust = createdCust;
+  if (!customerPhones(verifyCust).length) {
+    try {
+      const d = await ls(`Customer/${customerId}.json?load_relations=["Contact"]`,
+        {}, "birth-customer-verify");
+      verifyCust = d?.Customer ?? verifyCust;
+    } catch { /* saved as created_unverified below */ }
+  }
+  const exactCell = customerPhones(verifyCust).some((ph: any) =>
+    phoneDigits(ph.number) === cell);
+  if (!exactCell || !birthNameMatches(name, fullName(verifyCust))) {
+    const held = { matchStatus: "created_unverified", customerId,
+      matchedName: fullName(verifyCust) || clean(name, 160), created: true };
+    await saveMatch(held,
+      `New ${who} customer was added to Lightspeed but could not be verified yet. Tap approve again - the same customer is re-checked, no duplicate.`);
+    throw new LsError("birth-customer-verify", 0,
+      `new ${who} customer added but not verified yet - tap approve again, no duplicate will be made`);
+  }
+  const done = { matchStatus: "created", customerId,
+    matchedName: fullName(verifyCust) || clean(name, 160), created: true };
+  await saveMatch(done, null);
+  return done;
+}
+const birthStaffError = (v: any) => String(v ?? "")
+  .replace("Held: no Lightspeed account with this cell. Add the parents, then approve.",
+    "New customer will be added to Lightspeed when you approve.")
+  .replace("Held: no Lightspeed account with the friend cell. Add the friend, then approve friend $5.",
+    "New customer will be added to Lightspeed when you approve friend $5.") || null;
 const birthStaffView = (r: any) => ({
   code: r.public_code, mode: r.mode, status: r.status,
   submittedBy: r.submitted_by === "friend" ? "friend" : "parent",
@@ -4286,11 +4460,11 @@ const birthStaffView = (r: any) => ({
   friendCents: r.friend_cents ?? null, friendStatus: r.friend_status ?? null,
   friendExpiresAt: r.friend_expires_at ?? null,
   friendMatchStatus: r.friend_match_status ?? null,
-  friendMatchedName: r.friend_matched_name ?? "", friendError: r.friend_error ?? null,
+  friendMatchedName: r.friend_matched_name ?? "", friendError: birthStaffError(r.friend_error),
   archived: !!r.archived_at, archivedAt: r.archived_at ?? null,
   archivedBy: r.archived_by ?? null,
   decidedBy: r.decided_by, decidedAt: r.decided_at,
-  rejectReason: r.reject_reason, error: r.error, createdAt: r.created_at,
+  rejectReason: r.reject_reason, error: birthStaffError(r.error), createdAt: r.created_at,
 });
 
 // Live only: create + fund the real Lightspeed gift card.
@@ -4556,23 +4730,34 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
       (r.cell || "") === (row.cell || ""));
     if (fDup) return fail(req,
       `Duplicate: this friend already got $5 gift card ${fDup.friend_code} (${fDup.public_code}) for this baby. No second $5.`, 409);
-    let fMatch = { matchStatus: "test", customerId: null as string | null, matchedName: "" };
+    let fMatch: BirthCustomerMatch = { matchStatus: "test",
+      customerId: null, matchedName: "", created: false };
     if (row.mode === "live") {
-      fMatch = await birthMatchAccount(row.submitter_name, row.submitter_cell);
-      if (!["matched", "multiple"].includes(fMatch.matchStatus)) {
+      try {
+        fMatch = await birthEnsureCustomer(row, "friend",
+          row.submitter_name, row.submitter_cell);
+      } catch (e) {
+        const msg = e instanceof LsError ? e.lsMessage : GENERIC;
         await db.from("birth_announcements").update({
+          friend_status: "needs_staff", friend_error: msg,
+          updated_at: new Date().toISOString() }).eq("public_code", code);
+        return fail(req, msg, 502);
+      }
+      if (!["matched", "multiple", "created"].includes(fMatch.matchStatus)) {
+        await db.from("birth_announcements").update({
+          friend_status: "needs_staff",
           friend_match_status: fMatch.matchStatus,
           friend_matched_name: fMatch.matchedName,
-          friend_error: fMatch.matchStatus === "no_account"
-            ? "Held: no Lightspeed account with the friend cell. Add the friend, then approve friend $5."
-            : fMatch.matchStatus === "name_mismatch"
+          friend_error: fMatch.matchStatus === "name_mismatch"
             ? "Held: friend cell belongs to a different name in Lightspeed. Call the friend to confirm."
+            : fMatch.matchStatus === "archived_account"
+            ? "Held: friend cell is on an archived Lightspeed customer. Unarchive or fix that customer, then approve friend $5. No duplicate was added."
             : "Held: could not check Lightspeed. Try approve friend $5 again in a minute.",
           updated_at: new Date().toISOString() }).eq("public_code", code);
-        return fail(req, fMatch.matchStatus === "no_account"
-          ? "Held: no account with the friend cell. Add the friend to Lightspeed, then approve friend $5."
-          : fMatch.matchStatus === "name_mismatch"
+        return fail(req, fMatch.matchStatus === "name_mismatch"
           ? "Held: friend cell is under a different name. Call the friend before approving $5."
+          : fMatch.matchStatus === "archived_account"
+          ? "Held: friend cell is on an archived customer. No duplicate was added."
           : "Held: Lightspeed check failed. Try again in a minute.", 409);
       }
     }
@@ -4600,9 +4785,10 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
               updated_at: new Date().toISOString(),
             }).eq("public_code", code).select("*").maybeSingle();
             await audit("birth-friend-approved", `birth:${code}`,
-              { by: staff.name, mode: "live", friendCode: fCode });
+              { by: staff.name, mode: "live", friendCode: fCode,
+                customerCreated: fMatch.created });
             return json(req, { ok: true, announcement: birthStaffView(done ?? upd),
-              message: `Friend gift card ${fCode} ready in Lightspeed: $5, purchase $100 or more, expires ${birthDateLabel(upd.friend_expires_at)}. Text the friend their FRIEND code (staff send manually). Parents $10/$20 still needs staff call + approve parents.` });
+              message: `${fMatch.created ? "New customer added to Lightspeed. " : ""}Friend gift card ${fCode} ready in Lightspeed: $5, purchase $100 or more, expires ${birthDateLabel(upd.friend_expires_at)}. Text the friend their FRIEND code (staff send manually). Parents $10/$20 still needs staff call + approve parents.` });
           } catch (e) {
             const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
             await db.from("birth_announcements").update({
@@ -4642,7 +4828,7 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
       .update({ cell: parentsCell, updated_at: new Date().toISOString() })
       .eq("public_code", code);
     if (cellErr) { logDbError("staff-birth-parents-cell", cellErr); return fail(req, GENERIC, 500); }
-    row.cell = parentsCell;
+    row.cell = parentsCell; row.updated_at = new Date().toISOString();
   }
   // Same baby already approved (same mode+cell+birth date+kind)?
   const { data: dupRows } = await db.from("birth_announcements").select("public_code,coupon_code,kind")
@@ -4652,25 +4838,36 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
     (birthIsTwins(r.kind) && birthIsTwins(row.kind)));
   if (dup) return fail(req,
     `Duplicate: this baby already got gift card ${dup.coupon_code} (${dup.public_code}). No second gift card.`, 409);
-  // Live: name + cell must match a Lightspeed account, else HOLD.
+  // Live: exact cell first. Existing name+cell = use it; cell
+  // under a different name / archived / unchecked = HOLD; clean
+  // no_account = add the new customer, then the gift card.
   // Test: no Lightspeed write ever; match is shown as TEST only.
-  let match = { matchStatus: row.match_status, customerId: row.matched_customer_id,
-    matchedName: row.matched_name };
+  let match: BirthCustomerMatch = { matchStatus: row.match_status,
+    customerId: row.matched_customer_id, matchedName: row.matched_name,
+    created: false };
   if (row.mode === "live") {
-    match = await birthMatchAccount(row.parent_name, row.cell);
-    if (!["matched", "multiple"].includes(match.matchStatus)) {
+    try {
+      match = await birthEnsureCustomer(row, "parents", row.parent_name, row.cell);
+    } catch (e) {
+      const msg = e instanceof LsError ? e.lsMessage : GENERIC;
+      await db.from("birth_announcements").update({ status: "needs_staff",
+        error: msg, updated_at: new Date().toISOString() })
+        .eq("public_code", code);
+      return fail(req, msg, 502);
+    }
+    if (!["matched", "multiple", "created"].includes(match.matchStatus)) {
       await db.from("birth_announcements").update({ status: "needs_staff",
         match_status: match.matchStatus, matched_name: match.matchedName,
-        error: match.matchStatus === "no_account"
-          ? "Held: no Lightspeed account with this cell. Add the parents, then approve."
-          : match.matchStatus === "name_mismatch"
+        error: match.matchStatus === "name_mismatch"
           ? "Held: cell belongs to a different name in Lightspeed. Call the parents to confirm."
+          : match.matchStatus === "archived_account"
+          ? "Held: this cell is on an archived Lightspeed customer. Unarchive or fix that customer, then approve. No duplicate was added."
           : "Held: could not check Lightspeed. Try approve again in a minute.",
         updated_at: new Date().toISOString() }).eq("public_code", code);
-      return fail(req, match.matchStatus === "no_account"
-        ? "Held: no account with this cell. Add the parents to Lightspeed, then approve."
-        : match.matchStatus === "name_mismatch"
+      return fail(req, match.matchStatus === "name_mismatch"
         ? "Held: this cell is under a different name. Call the parents before approving."
+        : match.matchStatus === "archived_account"
+        ? "Held: this cell is on an archived customer. No duplicate was added."
         : "Held: Lightspeed check failed. Try again in a minute.", 409);
     }
   }
@@ -4702,9 +4899,10 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
             updated_at: new Date().toISOString(),
           }).eq("public_code", code).select("*").maybeSingle();
           await audit("birth-welcome-approved", `birth:${code}`,
-            { by: staff.name, mode: "live", coupon, couponCents });
+            { by: staff.name, mode: "live", coupon, couponCents,
+              customerCreated: match.created });
           return json(req, { ok: true, announcement: birthStaffView(done ?? updated),
-            message: `Gift card ${coupon} ready in Lightspeed: ${money(couponCents)}, purchase $100 or more, expires ${birthDateLabel(updated.coupon_expires_at)}. Text the parents their BABY code (staff send manually).` });
+            message: `${match.created ? "New customer added to Lightspeed. " : ""}Gift card ${coupon} ready in Lightspeed: ${money(couponCents)}, purchase $100 or more, expires ${birthDateLabel(updated.coupon_expires_at)}. Text the parents their BABY code (staff send manually).` });
         } catch (e) {
           const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
           await db.from("birth_announcements").update({
@@ -4950,6 +5148,7 @@ Deno.serve(async (req: Request) => {
         birthWelcomeConfigured: true, birthWelcomeTestConfigured: true,
         birthGiftCardConfigured: true, birthBabyCodeConfigured: true,
         birthParentFriendConfigured: true, birthFriend5Configured: true,
+        birthNewCustomerConfigured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
         giftOrderArchiveConfigured: true, birthArchiveConfigured: true,

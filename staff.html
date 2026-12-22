@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261222af";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261222af. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261222ag";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261222ag. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -98,7 +98,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="groupsList"></div></section>
 
 <section class="view" id="v-birth"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">👶 Birth approvals</div><p class="vsub">Approve = real BABY gift card made in Lightspeed. $10 one baby, $20 twins. Purchase $100 or more. Text the code to parents by hand. Archive hides only — cards and money do not change.</p>
+<div class="vtitle">👶 Birth approvals</div><p class="vsub">Approve = real BABY gift card made in Lightspeed. New customer will be added to Lightspeed if the cell is not there. $10 one baby, $20 twins. Purchase $100 or more. Text the code to parents by hand. Archive hides only — cards and money do not change.</p>
 <label class="check"><input type="checkbox" id="showArchivedBirths"> Show archived</label>
 <div id="birthList"></div></section>
 
@@ -485,6 +485,8 @@ function birthCard(r){
       :'<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO"))+
     ' · Babies TV: '+(r.tvPermission?"YES":"No")+
     ' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")+(r.archived?'<br>Archived'+(r.archivedBy?" by "+esc(r.archivedBy):"")+"</div>"+badge+' <span class="badge b-info">ARCHIVED</span>':"</div>"+badge);
+  if(friend&&!friendDone)h+='<div class="note y">'+(r.friendMatchStatus==="created"?"New customer added to Lightspeed ✓ (friend)":"New customer will be added to Lightspeed if the friend cell is not there.")+"</div>";
+  if(!parentsDone&&r.status!=="rejected")h+='<div class="note y">'+(r.matchStatus==="created"?"New customer added to Lightspeed ✓ (parents)":"New customer will be added to Lightspeed if the parents cell is not there.")+"</div>";
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+"</div>";
   if(r.friendError)h+='<div class="note r">'+esc(r.friendError)+"</div>";
   if(r.error)h+='<div class="note r">'+esc(r.error)+"</div>";
@@ -493,13 +495,13 @@ function birthCard(r){
     if(friend&&!friendDone)
       a.push('<button class="btn green" data-act="staff-birth-approve" data-code="'+esc(r.code)+
         '" data-target="friend" data-confirm="Approve $5 thank-you gift card for friend '+
-        esc(r.submitterName||"")+'? This makes a REAL $5 gift card in Lightspeed.">'+
+        esc(r.submitterName||"")+'? New customer will be added to Lightspeed if the friend cell is not there. This makes a REAL $5 gift card in Lightspeed.">'+
         (r.friendStatus==="needs_staff"?"Retry friend $5 gift card":"Approve friend $5 ✓")+'</button>');
     if(!parentsDone)
       a.push('<button class="btn green" data-act="staff-birth-approve" data-code="'+esc(r.code)+
         '" data-target="parents" data-cell="'+esc(r.cell||"")+
         '" data-confirm="'+(friend?"Did you CALL the parents and confirm? Approve "+amt+" BABY gift card for the parents? This makes a REAL gift card in Lightspeed."
-          :"Approve "+amt+" BABY gift card for "+esc(r.parentName)+'? This makes a REAL gift card in Lightspeed.')+'">'+
+          :"Approve "+amt+" BABY gift card for "+esc(r.parentName)+'? New customer will be added to Lightspeed if the parents cell is not there. This makes a REAL gift card in Lightspeed.')+'">'+
         (r.couponStatus==="needs_staff"?"Retry parents gift card"
           :friend?"Parents confirmed — approve "+amt+" ✓":"Approve "+amt+" ✓")+'</button>');
     if(!r.couponCode&&!r.friendCode)
