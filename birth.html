@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<!-- BABY gift card, birth date MM-DD-YYYY v=20261222o -->
+<!-- BABY gift card, birth date MM-DD-YYYY v=20261222q -->
 <title>We Had Our Baby! — Baby Central</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
@@ -25,6 +25,13 @@
   .choice{font-size:18px;font-weight:800;padding:16px 6px;border:2px solid #d9e2ef;border-radius:14px;background:#fbfdff;color:#26324a;cursor:pointer;min-height:60px}
   .choice.boy{border-color:#7fc8e8}.choice.girl{border-color:#f7a8c4}.choice.twins{border-color:#f0c94e}
   .choice.on{background:#26324a;color:#fff;border-color:#26324a}
+  .heart{display:inline-block;position:relative;width:15px;height:15px;margin:0 9px 2px 3px;transform:rotate(45deg);vertical-align:middle;border-radius:2px}
+  .heart:before,.heart:after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:inherit}
+  .heart:before{left:-8px;top:0}.heart:after{left:0;top:-8px}
+  .heart.blue{background:#2f9be8}.heart.pink{background:#f06ba8}
+  .heart.sm{width:12px;height:12px;margin:0 7px 1px 2px}
+  .heart.sm:before,.heart.sm:after{width:12px;height:12px}
+  .heart.sm:before{left:-6px}.heart.sm:after{top:-6px}
   .photo{border:2px dashed #c9d6e8;border-radius:14px;padding:18px;text-align:center;background:#fbfdff;color:#5b6b87;font-size:16px;line-height:1.4}
   .photo b{color:#26324a;font-size:17px}
   .check{display:flex;gap:14px;align-items:flex-start;background:#fff8fb;border:2px solid #f3d7e4;border-radius:14px;padding:16px;margin-top:14px;cursor:pointer}
@@ -64,9 +71,9 @@
       <input id="baby" type="text" placeholder="Baby's name">
       <label>Boy, girl, or twins?</label>
       <div class="choices">
-        <button type="button" class="choice boy" data-kind="boy" onclick="pick(this)">💙 Boy</button>
-        <button type="button" class="choice girl" data-kind="girl" onclick="pick(this)">🩷 Girl</button>
-        <button type="button" class="choice twins" data-kind="twins" onclick="pick(this)">👶👶 Twins</button>
+        <button type="button" class="choice boy" data-kind="boy" onclick="pick(this)"><span class="heart blue" aria-hidden="true"></span>Boy</button>
+        <button type="button" class="choice girl" data-kind="girl" onclick="pick(this)"><span class="heart pink" aria-hidden="true"></span>Girl</button>
+        <button type="button" class="choice twins" data-kind="twins" onclick="pick(this)"><span class="heart sm pink" aria-hidden="true"></span><span class="heart sm blue" aria-hidden="true"></span>Twins</button>
       </div>
       <label for="date">Birth date</label>
       <input id="date" type="text" placeholder="MM-DD-YYYY" inputmode="numeric" autocomplete="bday" maxlength="10" pattern="[0-9]{2}-[0-9]{2}-[0-9]{4}" aria-describedby="dateHint">
@@ -97,7 +104,7 @@
 var kind="";
 function pick(btn){document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');kind=btn.dataset.kind}
 function showErr(m){var e=document.getElementById('err');e.textContent=m;e.style.display='block';e.scrollIntoView({behavior:'smooth',block:'center'})}
-var PAGE_VERSION='20261222o';
+var PAGE_VERSION='20261222q';
 function formatBirthDate(value){
   var raw=String(value||'').trim();
   var iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
