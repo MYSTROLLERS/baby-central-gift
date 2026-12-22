@@ -29,6 +29,7 @@
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
 //   staff-birth-list | staff-birth-approve | staff-birth-reject |
+//   staff-birth-archive | staff-birth-unarchive |
 //   staff-birth-redeem retired (BABY gift card redeemed in Lightspeed)
 //   staff-registries | staff-registry-detail |
 //   staff-registry-archive | staff-registry-unarchive |
@@ -3583,19 +3584,21 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     return json(req, { ok: true, message: "Marked as texted." });
   }
   if (action === "staff-archive" || action === "staff-unarchive") {
-    // Mike Dec 22 2026: Archive is for unpaid/test gifts only. A paid
-    // or fulfilled gift can NEVER be archived (it must stay visible
-    // for text/receipt/retry). Expired/cancelled unpaid may archive.
+    // Mike Dec 22 2026: paid/deposited gifts may archive too.
+    // Hide only — money, note and text do not change. A gift that
+    // still needs staff action stays visible (auto-unarchive):
+    // payment check, stuck/needs-staff, refund, text or note failed.
+    // Later action transitions (claim/payment/fulfilment/refund)
+    // clear archived_at, so action needed brings it back by itself.
     const archiving = action === "staff-archive";
-    const ARCHIVABLE = ["pending_payment", "manual_pending", "expired", "cancelled"];
+    const actionNeeded = (o: any) =>
+      ["manual_pending", "needs_staff", "refund_flagged", "paid", "fulfilling"].includes(o.status) ||
+      (o.status === "fulfilled" && ["manual_pending", "failed"].includes(o.text_status)) ||
+      o.note_status === "failed";
     if (archiving && order.archived_at)
       return json(req, { ok: true, message: "Already archived.", order: staffOrderView(order) });
     if (!archiving && !order.archived_at)
       return json(req, { ok: true, message: "Not archived.", order: staffOrderView(order) });
-    if (archiving && (order.paid_at || order.fulfilled_at ||
-        !ARCHIVABLE.includes(order.status)))
-      return fail(req,
-        "Paid gifts cannot be archived. Archive is only for unpaid / test gifts.", 409);
     const nowIso = new Date().toISOString();
     // Multi-gift checkout: archive/unarchive every gift bought
     // together (same archived_at stamp), never just one of them.
@@ -3604,11 +3607,10 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
       const { data: sibs } = await db.from("gift_money_orders").select("*")
         .eq("checkout_id", order.checkout_id);
       siblings = sibs?.length ? sibs : [order];
-      if (archiving && siblings.some((s: any) =>
-          s.paid_at || s.fulfilled_at || !ARCHIVABLE.includes(s.status)))
-        return fail(req,
-          "Paid gifts cannot be archived. Archive is only for unpaid / test gifts.", 409);
     }
+    if (archiving && siblings.some(actionNeeded))
+      return fail(req,
+        "This gift still needs staff action, so it stays on the list. Finish the payment check / text / retry first, then archive.", 409);
     let q = db.from("gift_money_orders").update({
       archived_at: archiving ? nowIso : null,
       archived_by: archiving ? staff.name : null,
@@ -3620,7 +3622,7 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     // Conditional: if payment lands mid-tap, the update matches
     // nothing instead of hiding a paid gift.
     q = archiving
-      ? q.in("status", ARCHIVABLE).is("paid_at", null).is("archived_at", null)
+      ? q.is("archived_at", null)
       : q.not("archived_at", "is", null);
     if (!archiving && order.checkout_id)
       q = q.eq("archived_at", order.archived_at);
@@ -3637,8 +3639,8 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     return json(req, { ok: true,
       message: archiving
         ? ((rows ?? []).length > 1
-            ? `Archived ${(rows ?? []).length} unpaid gifts bought together. Hidden unless Show archived is on.`
-            : "Archived. It is hidden unless Show archived is on.")
+            ? `Archived ${(rows ?? []).length} gifts bought together. Hidden unless Show archived is on. Money, notes and texts did not change.`
+            : "Archived. It is hidden unless Show archived is on. Money, note and text did not change.")
         : "Moved back to the list.",
       order: staffOrderView(after) });
   }
@@ -4273,6 +4275,8 @@ const birthStaffView = (r: any) => ({
   friendExpiresAt: r.friend_expires_at ?? null,
   friendMatchStatus: r.friend_match_status ?? null,
   friendMatchedName: r.friend_matched_name ?? "", friendError: r.friend_error ?? null,
+  archived: !!r.archived_at, archivedAt: r.archived_at ?? null,
+  archivedBy: r.archived_by ?? null,
   decidedBy: r.decided_by, decidedAt: r.decided_at,
   rejectReason: r.reject_reason, error: r.error, createdAt: r.created_at,
 });
@@ -4438,7 +4442,7 @@ async function staffBirthList(req: Request, b: any, ip: string) {
   if (error) { logDbError("staff-birth-list", error);
     return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
   const rows = data ?? [];
-  const rank = (r: any) => (r.status === "pending" || r.status === "needs_staff" ||
+  const rank = (r: any) => r.archived_at ? 2 : (r.status === "pending" || r.status === "needs_staff" ||
     r.status === "announcement_approved" || r.coupon_status === "needs_staff" ||
     r.friend_status === "needs_staff" ||
     (r.submitted_by === "friend" && r.status !== "rejected" &&
@@ -4459,6 +4463,14 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
   if (findErr) { logDbError("staff-birth-approve-find", findErr);
     return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
   if (!row) return fail(req, "Announcement not found.", 404);
+  if (row.archived_at) {
+    // Staff action on an archived birth brings it back (hide only;
+    // cards/money unchanged) so follow-up text/copy stays visible.
+    await db.from("birth_announcements").update({
+      archived_at: null, archived_by: null, updated_at: new Date().toISOString(),
+    }).eq("public_code", code);
+    row.archived_at = null; row.archived_by = null;
+  }
   if (row.status === "approved" && row.coupon_status === "active")
     return json(req, { ok: true, already: true, announcement: birthStaffView(row),
       message: `Already approved. Gift card ${row.coupon_code}.` });
@@ -4715,7 +4727,7 @@ async function staffBirthReject(req: Request, b: any, ip: string) {
   const now = new Date().toISOString();
   const { data: updated, error } = await db.from("birth_announcements").update({
     status: "rejected", reject_reason: reason, decided_by: staff.name,
-    decided_at: now, updated_at: now,
+    decided_at: now, updated_at: now, archived_at: null, archived_by: null,
   }).eq("public_code", code).in("status", ["pending", "needs_staff", "announcement_approved"])
     .is("coupon_code", null).is("friend_code", null)
     .select("*").maybeSingle();
@@ -4724,6 +4736,38 @@ async function staffBirthReject(req: Request, b: any, ip: string) {
   await audit("birth-welcome-rejected", `birth:${code}`, { by: staff.name, reason });
   return json(req, { ok: true, announcement: birthStaffView(updated),
     message: "Rejected. No gift card, nothing sent." });
+}
+async function staffBirthArchive(req: Request, b: any, ip: string, archiving: boolean) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
+  const code = clean(b.code, 20).toUpperCase();
+  const { data: row, error: findErr } = await db.from("birth_announcements")
+    .select("*").eq("public_code", code).maybeSingle();
+  if (findErr) { logDbError("staff-birth-archive-find", findErr);
+    return fail(req, "Birth archive setup is pending: run sql/birth-archive-migration.sql in Supabase first.", 503); }
+  if (!row) return fail(req, "Announcement not found.", 404);
+  if (archiving && row.archived_at)
+    return json(req, { ok: true, message: "Already archived.", announcement: birthStaffView(row) });
+  if (!archiving && !row.archived_at)
+    return json(req, { ok: true, message: "Not archived.", announcement: birthStaffView(row) });
+  const now = new Date().toISOString();
+  let q = db.from("birth_announcements").update({
+    archived_at: archiving ? now : null,
+    archived_by: archiving ? staff.name : null,
+    updated_at: now,
+  }).eq("public_code", code);
+  q = archiving ? q.is("archived_at", null) : q.not("archived_at", "is", null);
+  const { data: updated, error } = await q.select("*").maybeSingle();
+  if (error) { logDbError("staff-birth-archive", error);
+    return fail(req, "Birth archive setup is pending: run sql/birth-archive-migration.sql in Supabase first.", 503); }
+  if (!updated) return fail(req, "This birth just changed. Refresh and try again.", 409);
+  await audit(archiving ? "birth-archived" : "birth-unarchived",
+    `birth:${code}`, { by: staff.name, status: row.status });
+  return json(req, { ok: true, announcement: birthStaffView(updated),
+    message: archiving
+      ? "Archived. Hidden unless Show archived is on. Gift cards and money did not change."
+      : "Moved back to the list." });
 }
 async function staffBirthRedeem(req: Request, b: any, ip: string) {
   // Retired Dec 22 2026 (Mike): BABY gift card is redeemed like a
@@ -4896,7 +4940,7 @@ Deno.serve(async (req: Request) => {
         birthParentFriendConfigured: true, birthFriend5Configured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
-        giftOrderArchiveConfigured: true,
+        giftOrderArchiveConfigured: true, birthArchiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -4904,6 +4948,8 @@ Deno.serve(async (req: Request) => {
       case "staff-birth-list": return await staffBirthList(req, b, ip);
       case "staff-birth-approve": return await staffBirthApprove(req, b, ip);
       case "staff-birth-reject": return await staffBirthReject(req, b, ip);
+      case "staff-birth-archive": return await staffBirthArchive(req, b, ip, true);
+      case "staff-birth-unarchive": return await staffBirthArchive(req, b, ip, false);
       case "staff-birth-redeem": return await staffBirthRedeem(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);

@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff</title>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222w -->
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222ab -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -39,7 +39,7 @@ small{color:#666}
 Lightspeed gift card $10 (twins $20). <b>BABY code = purchase must be $100 or more.</b>
 The date in the code (MMDDYY) is the expiry date — staff read it right off the code.
 Enter it like a normal gift card in the Lightspeed sale — no redeem step here.
-Good <b>60 days from approval</b> (staff rule). Exact expiry date is on the card below, in the Lightspeed gift card name/description, and in the customer note. Name + cell must match or it is held.</p>
+Good <b>60 days from approval</b> (staff rule). Archive hides only — gift cards and money do not change. Exact expiry date is on the card below, in the Lightspeed gift card name/description, and in the customer note. Name + cell must match or it is held.</p>
 <div id="msg" class="msg"></div>
 
 <section class="card" id="loginCard">
@@ -53,6 +53,7 @@ Good <b>60 days from approval</b> (staff rule). Exact expiry date is on the card
   <p><span class="pill" id="waitingPill">0 waiting</span>
      <button class="alt" id="refreshBtn">Refresh queue</button>
      <button class="grey" id="logoutBtn">Log out</button></p>
+  <p><label><input type="checkbox" id="showArchivedBirths" style="width:auto"> Show archived</label></p>
   <div id="queue"></div>
 
 </section>
@@ -71,7 +72,7 @@ async function api(action,body){
   return d;
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222w";
+var PAGE_VERSION="20261222ab";
 var SESSION_KEY="bc_gift_staff_session_v1";
 function saveSession(d){try{localStorage.setItem(SESSION_KEY,JSON.stringify({staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,role:d.role}))}catch(e){}}
 function fmtDate(v){
@@ -96,7 +97,7 @@ function card(r){
     :r.status==="needs_staff"||r.couponStatus==="needs_staff"?'<span class="badge hold">HELD — CHECK NAME/CELL</span>'
     :r.status==="approved"?'<span class="badge good">APPROVED — GIFT CARD READY</span>'
     :'<span class="badge wait">WAITING FOR APPROVAL</span>';
-  var h='<section class="card"><p>'+badge+' <small>'+esc(r.code)+'</small></p>'
+  var h='<section class="card"><p>'+badge+(r.archived?' <span class="badge">ARCHIVED</span>':"")+' <small>'+esc(r.code)+'</small>'+(r.archived&&r.archivedBy?' <small>archived by '+esc(r.archivedBy)+'</small>':"")+'</p>'
     +'<p style="font-size:19px"><b>'+esc(r.parentName)+'</b> · '+(friend?'parents cell '+(r.cell?esc(r.cell):"not given"):'cell '+esc(r.cell||('…'+r.cellLast4)))+'</p>'
     +(friend?'<div class="note y">👋 FRIEND POSTED by <b>'+esc(r.submitterName||"friend")+'</b> · friend cell '+esc(r.submitterCell||"not given")+'<br>Friend gets <b>$5 thank-you</b>. Parents get <b>'+amt+'</b> after you call them to confirm. TV / WhatsApp permission from a friend is NOT valid — call the parents before posting.</div>':"")
     +'<p>Baby: <b>'+esc(r.babyName||"name not given")+'</b> · '+kindLabel(r.kind)
@@ -116,6 +117,8 @@ function card(r){
     acts+='<button onclick="approve(\''+r.code+'\',\'parents\')">'+(r.couponStatus==="needs_staff"?"Retry parents gift card":friend?"Parents confirmed — approve "+amt+" ✓":"Approve "+amt+" gift card")+'</button>';
   if(!r.couponCode&&!r.friendCode&&r.status!=="rejected")
     acts+='<button class="warn" onclick="rejectIt(\''+r.code+'\')">Reject</button>';
+  acts+=r.archived?'<button class="alt" onclick="archiveBirth(\''+r.code+'\',false)">Unarchive</button>'
+    :'<button class="grey" onclick="archiveBirth(\''+r.code+'\',true)">Archive</button>';
   if(acts)h+='<div class="actions">'+acts+'</div>';
   if(r.friendCode){
     h+='<div class="note g"><span class="coupon">'+esc(r.friendCode)+'</span><br>'
@@ -135,14 +138,19 @@ function card(r){
   if(r.status==="rejected")h+='<p><small>Reason: '+esc(r.rejectReason||"")+'</small></p>';
   return h+"</section>";
 }
-var lastRows=[];
+var lastRows=[],showArchivedBirths=false;
+function renderQueue(){var rows=lastRows.filter(function(r){return showArchivedBirths||!r.archived});
+  $("queue").innerHTML=rows.length?rows.map(card).join(""):'<section class="card">'+(showArchivedBirths?"No birth announcements yet.":"No birth announcements. Archived births are hidden.")+"</section>";}
 async function load(){
   try{var d=await api("staff-birth-list",{mode:"live"});lastRows=d.announcements||[];
     $("waitingPill").textContent=d.waiting+" waiting for approval";
-    $("queue").innerHTML=lastRows.length?lastRows.map(card).join("")
-      :'<section class="card">No birth announcements yet.</section>';
+    renderQueue();
   }catch(e){show("err",e.message)}
 }
+async function archiveBirth(code,archiving){
+  if(archiving&&!confirm("Archive this birth ("+code+")? It will be hidden unless Show archived is on. Gift cards and money do not change."))return;
+  try{var d=await api(archiving?"staff-birth-archive":"staff-birth-unarchive",{code:code});
+  show("ok",d.message);await load();}catch(e){show("err",e.message)}}
 async function approve(code,target){try{
   var body={code:code,target:target||"parents"};
   if(body.target==="parents"){body.staffConfirmedParents=true;
@@ -178,6 +186,7 @@ $("loginBtn").onclick=async function(){
     await load();
   }catch(e){show("err",e.message)}};
 $("refreshBtn").onclick=load;
+$("showArchivedBirths").onchange=function(e){showArchivedBirths=e.target.checked;renderQueue()};
 $("logoutBtn").onclick=function(){staffToken="";try{localStorage.removeItem(SESSION_KEY)}catch(e){}location.reload()};
 try{var saved=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");
   if(saved&&saved.staffToken&&new Date(saved.expiresAt).getTime()>Date.now()){

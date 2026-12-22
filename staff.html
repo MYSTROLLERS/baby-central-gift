@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<!-- Staff boxes LIVE v=20261222aa. Mike approved Dec 22 2026 ("much easier").
+<!-- Staff boxes LIVE v=20261222ab. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -77,7 +77,6 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="app" class="hidden">
 <div class="who"><div><b id="who"></b><br><span class="meta" id="lockIn"></span></div><span class="sp"></span>
 <button class="smallbtn" id="refreshBtn">↻ Refresh</button>
-<a class="smallbtn" href="staff-old.html?v=20261222aa">Old staff page</a>
 <button class="smallbtn" id="logoutBtn">Log out</button></div>
 
 <section class="view on" id="v-home"><h1>Baby Central Staff</h1>
@@ -88,7 +87,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="needsList"></div></section>
 
 <section class="view" id="v-orders"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides an unpaid / test gift. Paid gifts cannot be archived.</p>
+<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides a gift (paid too). Money, note and text do not change. A gift that still needs staff action stays on the list.</p>
 <label class="check"><input type="checkbox" id="showArchivedOrders"> Show archived</label>
 <div id="ordersList"></div></section>
 
@@ -97,7 +96,8 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="groupsList"></div></section>
 
 <section class="view" id="v-birth"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">👶 Birth approvals</div><p class="vsub">Approve = real BABY gift card made in Lightspeed. $10 one baby, $20 twins. Purchase $100 or more. Text the code to parents by hand.</p>
+<div class="vtitle">👶 Birth approvals</div><p class="vsub">Approve = real BABY gift card made in Lightspeed. $10 one baby, $20 twins. Purchase $100 or more. Text the code to parents by hand. Archive hides only — cards and money do not change.</p>
+<label class="check"><input type="checkbox" id="showArchivedBirths"> Show archived</label>
 <div id="birthList"></div></section>
 
 <section class="view" id="v-texts"><button class="back" onclick="go('home')">← All boxes</button>
@@ -125,7 +125,6 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <input id="q" type="search" placeholder="Type here…" autocomplete="off">
 <button class="btn pinkb" id="searchBtn" style="width:100%">Search</button>
 <div id="searchList" style="margin-top:14px"></div></section>
-<p class="foot">Need the old page? <a href="staff-old.html?v=20261222aa">Old staff page</a><br>Add a staff login there.</p>
 </div>
 </div>
 <nav class="bottomnav hidden" id="bottomnav">
@@ -141,7 +140,7 @@ const DEMO=new URLSearchParams(location.search).has("demo");
 const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
 let staffToken="",expiresAt=0,lockTimer=null;
 let DATA={orders:[],groups:[],births:[],registries:[],regStats:null};
-let showArchivedOrders=false;
+let showArchivedOrders=false,showArchivedBirths=false;
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const moneyNum=(t)=>{const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;};
 const fmtDate=(v)=>{const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");};
@@ -177,6 +176,10 @@ function demoData(){
      recipientName:"Old Test",recipientPhone:"9175550005",buyerName:"Test Buyer",buyerPhone:"7185550005",
      fromName:"Test Buyer",message:"",amount:"$25",archived:true,archivedBy:"Mike",
      archivedAt:now,noteStatus:"pending",textStatus:"pending",error:"",createdAt:now,textPreview:""},
+    {id:"6",code:"GM-DEMO06",status:"fulfilled",paymentMethod:"stripe",paymentAmount:"$126",fee:"$0",
+     recipientName:"Gaby C.",recipientPhone:"9175556788",buyerName:"Debbie T.",buyerPhone:"7185556666",
+     fromName:"Debbie T.",message:"Mabrook on your baby",amount:"$126",archived:false,noteStatus:"done",
+     textStatus:"manual_sent",error:"",createdAt:now,textPreview:""},
     {id:"2",code:"GM-DEMO02",status:"manual_pending",paymentMethod:"zelle",paymentAmount:"$100",fee:"$0",
      recipientName:"Allison Y.",recipientPhone:"9175554821",buyerName:"The Cohens",buyerPhone:"7185552222",
      fromName:"The Cohens",message:"",amount:"$100",archived:false,noteStatus:"pending",
@@ -210,7 +213,12 @@ function demoData(){
      parentName:"Gold family",cell:"",cellLast4:"",
      babyName:"",kind:"boy",birthDate:"2026-12-21",parentConfirm:false,tvPermission:false,
      whatsappPermission:false,welcomeText:false,duplicateWarning:"",error:"",
-     couponCode:null,coupon:null,couponStatus:null,couponExpiresAt:null,createdAt:now}],
+     couponCode:null,coupon:null,couponStatus:null,couponExpiresAt:null,createdAt:now},
+    {code:"BN-DEMO04",status:"approved",parentName:"Archived family",cell:"9175554444",cellLast4:"4444",
+     babyName:"",kind:"boy",birthDate:"2026-12-10",parentConfirm:true,tvPermission:false,
+     whatsappPermission:false,welcomeText:true,duplicateWarning:"",error:"",archived:true,
+     archivedBy:"Mike",archivedAt:now,
+     couponCode:"BABY-022027-1010",coupon:"$10",couponStatus:"active",couponExpiresAt:"2027-02-20",createdAt:now}],
    registries:[{code:"DEMO01",parents:"Allison Y.",dueDate:"2026-12-25",archived:false,
      wantedQty:21,purchasedQty:8,neededQty:13,totalCents:172000,purchasedCents:64000}],
    regStats:{registries:1}};
@@ -229,7 +237,7 @@ function demoApi(action,body){
     return Promise.resolve({ok:true,orders:rows});}
   if(action==="staff-groups")return Promise.resolve({ok:true,groups:D.groups.filter(g=>!g.archived)});
   if(action==="staff-birth-list")
-    return Promise.resolve({ok:true,mode:"live",waiting:D.births.filter(birthWaiting).length,announcements:D.births});
+    return Promise.resolve({ok:true,mode:"live",waiting:D.births.filter(b=>!b.archived&&birthWaiting(b)).length,announcements:D.births});
   if(action==="staff-registries")
     return Promise.resolve({ok:true,stats:D.regStats,registries:D.registries});
   if(action==="staff-balance-lookup")
@@ -241,8 +249,8 @@ function demoApi(action,body){
     ord.textPreview="Hi "+ord.recipientName+"! Your gift is in your account at Baby Central.";}
   if(action==="staff-mark-text-sent"&&ord)ord.textStatus="manual_sent";
   if(action==="staff-archive"&&ord){
-    if(!["pending_payment","manual_pending","expired","cancelled"].includes(ord.status))
-      return Promise.reject(new Error("Paid gifts cannot be archived."));
+    if(orderActionNeeded(ord))
+      return Promise.reject(new Error("This gift still needs staff action, so it stays on the list. Finish the payment check / text / retry first, then archive."));
     ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();}
   if(action==="staff-unarchive"&&ord){ord.archived=false;ord.archivedBy=null;ord.archivedAt=null;}
   for(const g of D.groups){const c=(g.contributions||[]).find(x=>x.id===body.contributionId);
@@ -256,7 +264,10 @@ function demoApi(action,body){
   else if(b&&action==="staff-birth-approve"){b.status="approved";b.couponStatus="active";
     b.coupon=String(b.kind).indexOf("twins")===0?"$20":"$10";b.couponCode=String(b.kind).indexOf("twins")===0?"BABY-022027-1020":"BABY-022027-1010";
     b.couponExpiresAt="2027-02-20";}
-  if(b&&action==="staff-birth-reject"){b.status="rejected";b.rejectReason=body.reason||"";}
+  if(b&&action==="staff-birth-reject"){b.status="rejected";b.rejectReason=body.reason||"";b.archived=false;b.archivedBy=null;b.archivedAt=null;}
+  if(b&&action==="staff-birth-archive"){b.archived=true;b.archivedBy="Mike";b.archivedAt=new Date().toISOString();}
+  if(b&&action==="staff-birth-unarchive"){b.archived=false;b.archivedBy=null;b.archivedAt=null;}
+  if(b&&(action==="staff-birth-approve")){b.archived=false;b.archivedBy=null;b.archivedAt=null;}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
 }
 /* ---------- session (shared with staff.html) ---------- */
@@ -296,10 +307,12 @@ $("loginBtn").onclick=async()=>{
 $("logoutBtn").onclick=()=>logout(false);
 $("refreshBtn").onclick=()=>loadAll();
 $("showArchivedOrders").onchange=(e)=>{showArchivedOrders=e.target.checked;renderAll();};
+$("showArchivedBirths").onchange=(e)=>{showArchivedBirths=e.target.checked;renderAll();};
 /* ---------- load + counts ---------- */
 const singles=()=>DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived);
 const openGroups=()=>DATA.groups.filter(g=>g.status==="open"&&!g.archived);
-const birthWaiting=(r)=>r.status==="pending"||r.status==="needs_staff"||r.status==="announcement_approved"||r.couponStatus==="needs_staff"||r.friendStatus==="needs_staff"||(r.submittedBy==="friend"&&r.status!=="rejected"&&(!r.friendCode||!r.couponCode));
+const orderActionNeeded=(o)=>["manual_pending","needs_staff","refund_flagged","paid","fulfilling"].includes(o.status)||(o.status==="fulfilled"&&["manual_pending","failed"].includes(o.textStatus))||o.noteStatus==="failed";
+const birthWaiting=(r)=>!r.archived&&(r.status==="pending"||r.status==="needs_staff"||r.status==="announcement_approved"||r.couponStatus==="needs_staff"||r.friendStatus==="needs_staff"||(r.submittedBy==="friend"&&r.status!=="rejected"&&(!r.friendCode||!r.couponCode)));
 const textWaiting=(o)=>o.status==="fulfilled"&&!o.archived&&
   ["manual_pending","failed"].includes(o.textStatus);
 const stuck=(o)=>!o.archived&&o.paymentMethod!=="group"&&["needs_staff","paid"].includes(o.status);
@@ -388,10 +401,10 @@ function orderCard(o){
       '" data-confirm="Add '+esc(o.amount)+" to "+esc(o.recipientName)+'\'s account now?">Retry adding money</button>');
   if(o.archived)
     a.push('<button class="btn white" data-act="staff-unarchive" data-id="'+esc(o.id)+'">Unarchive</button>');
-  else if(["pending_payment","manual_pending","expired","cancelled"].includes(o.status))
+  else
     a.push('<button class="btn grey" data-act="staff-archive" data-id="'+esc(o.id)+
-      '" data-confirm="Archive this unpaid gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
-      'No money moves. If the buyer pays later, it comes back by itself.">Archive</button>');
+      '" data-confirm="Archive this gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
+      'Money, note and text do not change. If it still needs staff action, it stays on the list.">Archive</button>');
   if(o.recipientPhone)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
   if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
   return h+"</div>";
@@ -455,7 +468,7 @@ function birthCard(r){
       '<br>Friend gets <b>$5 thank-you</b>. Parents get <b>'+amt+'</b> after you call them to confirm. TV / WhatsApp permission NOT valid — call parents before posting.'
       :'<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO"))+
     ' · Babies TV: '+(r.tvPermission?"YES":"No")+
-    ' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")+"</div>"+badge;
+    ' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")+(r.archived?'<br>Archived'+(r.archivedBy?" by "+esc(r.archivedBy):"")+"</div>"+badge+' <span class="badge b-info">ARCHIVED</span>':"</div>"+badge);
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+"</div>";
   if(r.friendError)h+='<div class="note r">'+esc(r.friendError)+"</div>";
   if(r.error)h+='<div class="note r">'+esc(r.error)+"</div>";
@@ -508,6 +521,10 @@ function birthCard(r){
   }
   if(r.status==="rejected"&&r.rejectReason)
     h+='<div class="meta">Reason: '+esc(r.rejectReason)+"</div>";
+  h+='<div class="actions">'+(r.archived
+    ?'<button class="btn white" data-act="staff-birth-unarchive" data-code="'+esc(r.code)+'">Unarchive</button>'
+    :'<button class="btn grey" data-act="staff-birth-archive" data-code="'+esc(r.code)+
+      '" data-confirm="Archive this birth ('+esc(r.code)+')? It will be hidden unless Show archived is on. Gift cards and money do not change.">Archive</button>')+"</div>";
   return h+"</div>";
 }
 function payCard(t){
@@ -556,7 +573,8 @@ function renderAll(){
   $("ordersList").innerHTML=ord.length?ord.map(orderCard).join("")
     :empty(showArchivedOrders?"No gift orders found.":"No gift orders found. Archived gifts are hidden.");
   $("groupsList").innerHTML=DATA.groups.length?DATA.groups.map(groupCard).join(""):empty("No group gifts.");
-  $("birthList").innerHTML=DATA.births.length?DATA.births.map(birthCard).join(""):empty("No birth announcements yet.");
+  const birthsShown=DATA.births.filter(r=>showArchivedBirths||!r.archived);
+  $("birthList").innerHTML=birthsShown.length?birthsShown.map(birthCard).join(""):empty(showArchivedBirths?"No birth announcements yet.":"No birth announcements. Archived births are hidden.");
   const tx=DATA.orders.filter(textWaiting);
   $("textsList").innerHTML=tx.length?tx.map(orderCard).join(""):empty("No texts waiting ✓");
   const pay=payTasks();
