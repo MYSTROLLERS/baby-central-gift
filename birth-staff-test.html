@@ -3,8 +3,8 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>Birth Welcome Coupon — Staff TEST</title>
-<!-- birth dates MM-DD-YYYY v=20261222k -->
+<title>Birth Welcome Gift Card — Staff TEST</title>
+<!-- BABY gift card, dates MM-DD-YYYY v=20261222l -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -33,18 +33,19 @@ button.grey{background:#eee;color:#444}.hidden{display:none!important}
 small{color:#666}
 </style></head><body>
 <div class="stripes"></div><main>
-<div class="testbar">TEST STAFF PAGE — test announcements only, no real coupon, no text sent</div>
-<h1>🎁 Birth Welcome Coupon — Staff</h1>
-<p class="sub">Parent fills birth announcement → staff approve → $10 coupon
-(twins $20), one time, purchase <b>$100 or more</b>, expires <b>90 days</b>.
-Name + cell must match the account or it is held.</p>
+<div class="testbar">TEST STAFF PAGE — test announcements only, no real gift card, no text sent</div>
+<h1>🎁 Birth Welcome Gift Card — Staff</h1>
+<p class="sub">Parent fills birth announcement → staff approve → <b>BABY-XXXXXX</b>
+Lightspeed gift card $10 (twins $20). <b>BABY code = purchase must be $100 or more.</b>
+Enter it like a normal gift card in the Lightspeed sale — no redeem step here.
+Expires <b>90 days</b> (staff rule). Name + cell must match or it is held.</p>
 <div id="msg" class="msg"></div>
 
 <section class="card" id="loginCard">
   <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
   <label>Password</label><input id="password" type="password" autocomplete="current-password">
   <p><button id="loginBtn" style="width:100%">Log in</button></p>
-  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222k">Open demo with sample rows</a> (no login, nothing saved).</small></p>
+  <p><small>Same login as gift staff page. <a href="?demo=1&v=20261222l">Open demo with sample rows</a> (no login, nothing saved).</small></p>
 </section>
 
 <section class="hidden" id="queueWrap">
@@ -53,17 +54,6 @@ Name + cell must match the account or it is held.</p>
      <button class="grey" id="logoutBtn">Log out</button></p>
   <div id="queue"></div>
 
-  <section class="card">
-    <b style="font-size:19px">Redeem coupon at register</b>
-    <p class="sub">Customer buying $100 or more? Enter coupon code + sale total
-    <b>before</b> the discount. Then add the Lightspeed coupon item
-    (-$10, twins -$20) to the sale. Coupon closes after one use.</p>
-    <div class="row">
-      <div><label>Coupon code</label><input id="redeemCode" placeholder="BW-XXXXXX" autocapitalize="characters"></div>
-      <div><label>Sale total $</label><input id="redeemSale" type="number" min="0" step="0.01" placeholder="100.00" inputmode="decimal"></div>
-    </div>
-    <p><button id="redeemBtn" style="width:100%">Check $100+ and redeem</button></p>
-  </section>
 </section>
 </main><div class="stripes"></div>
 <script>
@@ -83,9 +73,9 @@ async function api(action,body){
 /* ---- demo rows (sample only, nothing saved) ---- */
 var demoRows=[
  {code:"BN-DEMO01",mode:"test",status:"pending",parentName:"Sarah Cohen",cellLast4:"1234",babyName:"Chana",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
- {code:"BN-DEMO02",mode:"test",status:"pending",parentName:"Rachel Levi",cellLast4:"5678",babyName:"",kind:"twins",birthDate:"2026-12-21",parentConfirm:true,tvPermission:false,whatsappPermission:false,welcomeText:true,photoAttached:false,matchStatus:"test",matchedName:"",duplicateWarning:"Same cell got a welcome coupon before (2025-06-01) - another baby is allowed, staff check.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
+ {code:"BN-DEMO02",mode:"test",status:"pending",parentName:"Rachel Levi",cellLast4:"5678",babyName:"",kind:"twins",birthDate:"2026-12-21",parentConfirm:true,tvPermission:false,whatsappPermission:false,welcomeText:true,photoAttached:false,matchStatus:"test",matchedName:"",duplicateWarning:"Same cell got a welcome gift card before (2025-06-01) - another baby is allowed, staff check.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
  {code:"BN-DEMO03",mode:"test",status:"needs_staff",parentName:"Someone Else",cellLast4:"9999",babyName:"Baby",kind:"boy",birthDate:"2026-12-19",parentConfirm:true,tvPermission:true,whatsappPermission:false,welcomeText:false,photoAttached:false,matchStatus:"name_mismatch",matchedName:"Different Name",duplicateWarning:"",error:"Held: cell belongs to a different name in Lightspeed. Call the parents to confirm.",couponCode:null,coupon:null,couponMin:"$100",couponStatus:null,createdAt:new Date().toISOString()},
- {code:"BN-DEMO04",mode:"test",status:"approved",parentName:"Miriam Gold",cellLast4:"4321",babyName:"Yosef",kind:"boy",birthDate:"2026-12-15",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:"BW-DEMO10",coupon:"$10",couponCents:1000,couponMin:"$100",couponStatus:"active",couponExpiresAt:new Date(Date.now()+90*864e5).toISOString(),decidedBy:"Frieda",createdAt:new Date().toISOString()}
+ {code:"BN-DEMO04",mode:"test",status:"approved",parentName:"Miriam Gold",cellLast4:"4321",babyName:"Yosef",kind:"boy",birthDate:"2026-12-15",parentConfirm:true,tvPermission:true,whatsappPermission:true,welcomeText:true,photoAttached:true,matchStatus:"test",matchedName:"",duplicateWarning:"",couponCode:"BABY-DEMO10",coupon:"$10",couponCents:1000,couponMin:"$100",couponStatus:"active",couponExpiresAt:new Date(Date.now()+90*864e5).toISOString(),decidedBy:"Frieda",createdAt:new Date().toISOString()}
 ];
 function demoApi(action,body){
   if(action==="staff-birth-list")return Promise.resolve({ok:true,mode:"test",
@@ -94,25 +84,17 @@ function demoApi(action,body){
   var row=demoRows.find(function(r){return r.code===body.code});
   if(action==="staff-birth-approve"&&row){
     if(row.status==="needs_staff")return Promise.reject(new Error("Held: this cell is under a different name. Call the parents before approving."));
-    row.status="approved";row.couponCode="BW-"+Math.random().toString(36).slice(2,8).toUpperCase();
+    row.status="approved";row.couponCode="BABY-"+Math.random().toString(36).slice(2,8).toUpperCase();
     row.couponCents=row.kind==="twins"?2000:1000;row.coupon="$"+(row.couponCents/100);
     row.couponStatus="active";row.couponExpiresAt=new Date(Date.now()+90*864e5).toISOString();row.decidedBy="Demo";
-    return Promise.resolve({ok:true,announcement:row,message:"TEST coupon "+row.couponCode+": "+row.coupon+" off a purchase of $100 or more, expires in 90 days. Test only - nothing deposited, no text sent."});
+    return Promise.resolve({ok:true,announcement:row,message:"TEST gift card "+row.couponCode+": "+row.coupon+" Lightspeed gift card, purchase $100 or more, expires in 90 days. Test only - no real gift card made, no text sent."});
   }
   if(action==="staff-birth-reject"&&row){row.status="rejected";row.rejectReason=body.reason;
-    return Promise.resolve({ok:true,announcement:row,message:"Rejected. No coupon, nothing sent to the parents."});}
-  if(action==="staff-birth-redeem"){
-    var c=demoRows.find(function(r){return r.couponCode===String(body.couponCode||"").toUpperCase()});
-    if(!c)return Promise.reject(new Error("Coupon not found. Check the code."));
-    if(c.couponStatus==="redeemed")return Promise.reject(new Error("Coupon already used."));
-    if(!(body.saleTotalCents>=10000))return Promise.reject(new Error("Purchase must be $100 or more to use this coupon (sale entered: $"+((body.saleTotalCents||0)/100).toFixed(2)+")."));
-    c.couponStatus="redeemed";c.redeemedSale="$"+(body.saleTotalCents/100).toFixed(2);c.redeemedBy="Demo";
-    return Promise.resolve({ok:true,announcement:c,message:"TEST coupon "+c.couponCode+" used: take "+c.coupon+" off this sale. One-time coupon is now closed."});
-  }
+    return Promise.resolve({ok:true,announcement:row,message:"Rejected. No gift card, nothing sent to the parents."});}
   return Promise.reject(new Error("Demo: unknown action"));
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222k";
+var PAGE_VERSION="20261222l";
 function fmtDate(v){
   var m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");
@@ -124,8 +106,9 @@ function kindLabel(k){return k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷
 function card(r){
   var badge=r.status==="pending"?'<span class="badge wait">WAITING FOR APPROVAL</span>'
     :r.status==="needs_staff"?'<span class="badge hold">HELD — CHECK NAME/CELL</span>'
-    :r.status==="approved"&&r.couponStatus==="redeemed"?'<span class="badge">COUPON USED</span>'
-    :r.status==="approved"?'<span class="badge good">APPROVED — COUPON ACTIVE</span>'
+    :r.status==="approved"&&r.couponStatus==="redeemed"?'<span class="badge">GIFT CARD USED</span>'
+    :r.status==="approved"&&(r.couponStatus==="needs_staff"||r.couponStatus==="creating")?'<span class="badge hold">APPROVED — GIFT CARD NEEDS STAFF</span>'
+    :r.status==="approved"?'<span class="badge good">APPROVED — GIFT CARD READY</span>'
     :'<span class="badge bad">REJECTED</span>';
   var h='<section class="card"><p>'+badge+' <small>'+esc(r.code)+' · TEST</small></p>'
     +'<p style="font-size:19px"><b>'+esc(r.parentName)+'</b> · cell …'+esc(r.cellLast4)+'</p>'
@@ -134,18 +117,18 @@ function card(r){
     +'<p><small>I am the parent: '+(r.parentConfirm?"YES":"NO")
     +' · TV board: '+(r.tvPermission?"YES":"No")
     +' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")
-    +' · Text coupon: '+(r.welcomeText?"YES":"No")
+    +' · Text gift card: '+(r.welcomeText?"YES":"No")
     +' · Photo: '+(r.photoAttached?"attached to staff email":"none")+'</small></p>';
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+'</div>';
   if(r.error)h+='<div class="note r">'+esc(r.error)+'</div>';
-  if(r.status==="pending"||r.status==="needs_staff"){
-    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">Approve '+(r.kind==="twins"?"$20":"$10")+' coupon</button>'
+  if(r.status==="pending"||r.status==="needs_staff"||r.couponStatus==="needs_staff"){
+    h+='<div class="actions"><button onclick="approve(\''+r.code+'\')">'+(r.couponStatus==="needs_staff"?"Retry gift card":"Approve "+(r.kind==="twins"?"$20":"$10")+" gift card")+'</button>'
       +'<button class="warn" onclick="rejectIt(\''+r.code+'\')">Reject</button></div>';
   }
   if(r.couponCode){
     h+='<div class="note g"><span class="coupon">'+esc(r.couponCode)+'</span><br>'
-      +esc(r.coupon)+' off a purchase of $100 or more · one time · expires '
-      +esc(fmtDate(r.couponExpiresAt))
+      +esc(r.coupon)+' Lightspeed gift card · BABY code = purchase $100 or more · enter like a gift card in the sale · expires '
+      +esc(fmtDate(r.couponExpiresAt))+' (staff rule)'
       +(r.couponStatus==="redeemed"?'<br>Used on '+esc(r.redeemedSale||"")+' sale by '+esc(r.redeemedBy||""):"")
       +'</div>';
     if(r.whatsappPermission&&r.couponStatus==="active")
@@ -181,11 +164,6 @@ $("loginBtn").onclick=async function(){
   }catch(e){show("err",e.message)}};
 $("refreshBtn").onclick=load;
 $("logoutBtn").onclick=function(){staffToken="";location.reload()};
-$("redeemBtn").onclick=async function(){
-  var cents=Math.round(parseFloat($("redeemSale").value||"0")*100);
-  try{var d=await api("staff-birth-redeem",{couponCode:$("redeemCode").value.trim().toUpperCase(),saleTotalCents:cents});
-    show("ok",d.message);await load();
-  }catch(e){show("err",e.message)}};
 if(demo){$("loginCard").classList.add("hidden");$("queueWrap").classList.remove("hidden");
-  show("ok","Demo rows. Approve, reject, and redeem work here; nothing is saved.");load();}
+  show("ok","Demo rows. Approve and reject work here; nothing is saved. No redeem step - BABY code is used like a gift card in Lightspeed.");load();}
 </script></body></html>

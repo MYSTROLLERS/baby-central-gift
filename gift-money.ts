@@ -29,7 +29,7 @@
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
 //   staff-birth-list | staff-birth-approve | staff-birth-reject |
-//   staff-birth-redeem (birth welcome coupon, Mike Dec 22 2026)
+//   staff-birth-redeem retired (BABY gift card redeemed in Lightspeed)
 //   staff-registries | staff-registry-detail |
 //   staff-registry-archive | staff-registry-unarchive |
 //   daily-summary (cron secret header, 6:30 PM NY collected total) |
@@ -1343,7 +1343,8 @@ async function paymentTypes(method = "stripe") {
   const credit = byName(/^credit account$/i) ?? types.find((t: any) => /credit.?account/i.test(clean(t.type, 40)));
   const tenderName = method === "venmo" ? "Gift Certificate - Venmo"
     : method === "zelle" ? "Gift Certificate - Zelle"
-    : method === "group" ? "Gift Certificate - Group" : "Gift Money - Stripe";
+    : method === "group" ? "Gift Certificate - Group"
+    : method === "birth" ? "Birth Welcome Gift Card" : "Gift Money - Stripe";
   let gift = method === "stripe" && LS_GIFT_PAYMENT_TYPE_ID
     ? types.find((t: any) => String(t.paymentTypeID) === LS_GIFT_PAYMENT_TYPE_ID)
     : method === "stripe" ? byName(/gift (money|certificate)|stripe/i)
@@ -4024,20 +4025,28 @@ async function museMarkTextSent(req: Request, b: any) {
 
 
 
-// ---------- birth welcome coupon (Mike Dec 22 2026) ----------
-// Parent fills birth announcement -> staff approve first -> coupon
-// credit $10 (twins $20), ONE time, purchase >= $100, expires 90 days
-// after approval. Coupon credit, NOT account balance: balance cannot
-// enforce the $100 minimum. Name + cell must match the Lightspeed
-// account or the coupon is held (needs_staff) -- someone else entering
-// the form must not collect the parents' coupon. Another baby later
-// (different birth date) may get another coupon; the same baby twice
-// is blocked (unique index + approve check). TEST mode rows are
-// isolated (mode in every query/index): test approve/redeem touch no
-// Lightspeed money and send no text.
-const BIRTH_COUPON_MIN_CENTS = 10000; // purchase >= $100, twins too
+// ---------- birth welcome BABY gift card (Mike Dec 22 2026) ----------
+// Parent fills birth announcement -> staff approve first -> Lightspeed
+// gift card BABY-XXXXXX $10 (twins $20). Staff know BABY code =
+// purchase must be $100 or more; customer redeems it like a normal
+// gift card in the Lightspeed sale (NO staff-page redeem step, and
+// Lightspeed itself does not block under-$100 or enforce expiry --
+// both are staff rules, written in the card name/description and the
+// customer note). Expires 90 days after approval (staff rule).
+// Name + cell must match the Lightspeed account or held
+// (needs_staff). Another baby later may get another card; same baby
+// twice blocked. TEST mode: fake BABY code only, never touches
+// Lightspeed, no text. DB columns keep coupon_* names (already live).
+const BIRTH_COUPON_MIN_CENTS = 10000; // staff rule: purchase >= $100
 const BIRTH_COUPON_EXPIRY_DAYS = 90;
 const birthCouponCents = (kind: string) => kind === "twins" ? 2000 : 1000;
+const birthGiftCardCode = () =>
+  "BABY-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+const birthExpiryLabel = (iso: string) => {
+  const d = new Date(iso);
+  return `${String(d.getUTCMonth() + 1).padStart(2, "0")}-` +
+    `${String(d.getUTCDate()).padStart(2, "0")}-${d.getUTCFullYear()}`;
+};
 // Parent name typed on the form vs Lightspeed account name: at least
 // one name token (len>=3) from the form must appear in the account
 // name (couples write both names; account may hold only one).
@@ -4045,21 +4054,6 @@ function birthNameMatches(parentName: string, accountName: string): boolean {
   const acct = normalizeName(accountName).split(" ").filter(Boolean);
   return normalizeName(parentName).split(" ")
     .filter((t) => t.length >= 3).some((t) => acct.includes(t));
-}
-// Redeem gate, pure so tests can run it: returns "" if redeemable,
-// else the staff-facing reason. Sale total is what staff type from
-// the register BEFORE adding the -$10/-$20 coupon item.
-function birthRedeemBlock(row: any, saleCents: number, nowMs: number): string {
-  if (!row || !row.coupon_code) return "No coupon on this announcement.";
-  if (row.coupon_status === "redeemed") return "Coupon already used.";
-  if (row.coupon_status === "expired" ||
-      (row.coupon_expires_at && new Date(row.coupon_expires_at).getTime() < nowMs))
-    return "Coupon expired (90 days after approval).";
-  if (row.status !== "approved" || row.coupon_status !== "active")
-    return "Coupon is not active.";
-  if (!(saleCents >= (row.coupon_min_cents ?? BIRTH_COUPON_MIN_CENTS)))
-    return `Purchase must be $100 or more to use this coupon (sale entered: ${money(Math.max(0, saleCents || 0))}).`;
-  return "";
 }
 // Read-only Lightspeed match by exact cell (same proven last-4 query
 // + exact verify as gift search). Never writes to Lightspeed.
@@ -4096,6 +4090,135 @@ const birthStaffView = (r: any) => ({
   decidedBy: r.decided_by, decidedAt: r.decided_at,
   rejectReason: r.reject_reason, error: r.error, createdAt: r.created_at,
 });
+
+// Live only: create + fund the real Lightspeed gift card.
+// Docs (developers.lightspeedhq.com/retail/endpoints/CreditAccount/,
+// checked Dec 22 2026): POST CreditAccount {name, code, customerID}
+// creates a gift card (giftCard:"true", balance 0; code = barcode/ID
+// scanned at POS, returned masked without the gift-card-numbers
+// scope). No expiry field exists. Funding = same proven deposit sale
+// as gift fulfilment: POST Sale with -amount Credit Account payment
+// (creditAccountID = card), PUT completed with +amount collected leg
+// (here the store-funded "Birth Welcome Gift Card" tender), then
+// balance must read exactly -amount. Idempotent/retry-safe: LS ids
+// are saved on the row as soon as known; a retry reuses the card and
+// sale instead of minting/funding twice, and any balance surprise
+// stops for staff instead of guessing.
+async function appendBirthCustomerNote(customerId: string, line: string,
+    code: string): Promise<boolean> {
+  try {
+    const readNotes = () => ls(
+      `Customer/${customerId}.json?load_relations=["Note"]`, {}, "birth-note-read");
+    const d = await readNotes();
+    if (notesIncludeCode(d?.Customer, code)) return true;
+    const existing = clean(noteTexts(d?.Customer)[0] ?? "", 20000);
+    await ls(`Customer/${customerId}.json`, { method: "PUT",
+      body: JSON.stringify({ Note: {
+        note: (existing ? existing + "\n" + line : line).slice(-8000),
+        isPublic: false } }) }, "birth-note-update");
+    const check = await readNotes();
+    return notesIncludeCode(check?.Customer, code);
+  } catch (e) {
+    console.error("gift-money birth note failed", code,
+      e instanceof LsError ? `${e.stage} ${e.status} ${e.lsMessage}` : "");
+    return false;
+  }
+}
+async function createBirthGiftCard(row: any): Promise<{ noteOk: boolean }> {
+  if (!("ls_credit_account_id" in row) || !("ls_sale_id" in row))
+    throw new LsError("birth-setup", 0,
+      "run updated sql/birth-welcome-migration.sql in Supabase first");
+  const customerId = clean(row.matched_customer_id, 20);
+  const code = clean(row.coupon_code, 20).toUpperCase();
+  const cents = Number(row.coupon_cents) || birthCouponCents(row.kind);
+  const amount = cents / 100;
+  if (!customerId || !/^BABY-[A-Z0-9]{6}$/.test(code))
+    throw new LsError("birth-setup", 0, "missing matched customer or BABY code");
+  const expiry = birthExpiryLabel(row.coupon_expires_at ??
+    new Date(Date.now() + BIRTH_COUPON_EXPIRY_DAYS * 86400_000).toISOString());
+  const rule = `Birth Welcome ${money(cents)} gift card - purchase $100 or more - expires ${expiry}`;
+  let cardId = clean(row.ls_credit_account_id, 20);
+  if (!cardId) {
+    const created = await ls("CreditAccount.json", { method: "POST",
+      body: JSON.stringify({ name: rule, code, customerID: customerId }),
+    }, "birth-giftcard-create");
+    const card = created?.CreditAccount;
+    cardId = clean(card?.creditAccountID, 20);
+    if (!cardId || !isTrue(card?.giftCard))
+      throw new LsError("birth-giftcard-create", 0,
+        "Lightspeed did not return a gift card");
+    const { error } = await db.from("birth_announcements")
+      .update({ ls_credit_account_id: cardId,
+        updated_at: new Date().toISOString() })
+      .eq("public_code", row.public_code);
+    if (error) throw new LsError("birth-save-card", 0,
+      `gift card ${code} created in Lightspeed (id ${cardId}) but saving it failed - do not approve again, tell Muse`);
+    // Description carries the staff rule where staff see the card.
+    await ls(`CreditAccount/${cardId}.json`, { method: "PUT",
+      body: JSON.stringify({ description:
+        `${rule}. BABY code: staff check purchase is $100+ before redeeming. Announcement ${row.public_code}.` }),
+    }, "birth-giftcard-description").catch((e) =>
+      console.error("gift-money birth card description failed",
+        e instanceof LsError ? e.lsMessage : ""));
+  }
+  const cardNow = await ls(`CreditAccount/${cardId}.json`, {}, "birth-giftcard-read");
+  const cardAcct = cardNow?.CreditAccount;
+  if (!cardAcct || !isTrue(cardAcct.giftCard) || !notArchived(cardAcct))
+    throw new LsError("birth-giftcard-read", 0, "gift card missing/archived in Lightspeed");
+  const balance = Number(cardAcct.balance) || 0;
+  if (Math.abs(balance + amount) < 0.005) {
+    // Already funded (retry after a lost response): verify only.
+  } else if (Math.abs(balance) < 0.005) {
+    const types = await paymentTypes("birth");
+    let saleId = clean(row.ls_sale_id, 20);
+    if (!saleId) {
+      const sale = await ls("Sale.json", { method: "POST",
+        body: JSON.stringify({ customerID: customerId, shopID: await shopId(),
+          employeeID: await employeeId(), registerID: await registerId(),
+          SalePayments: { SalePayment: [{ amount: -amount,
+            paymentTypeID: types.credit, creditAccountID: cardId }] } }),
+      }, "birth-giftcard-sale-create");
+      saleId = String(sale.Sale.saleID);
+      const { error } = await db.from("birth_announcements")
+        .update({ ls_sale_id: saleId, updated_at: new Date().toISOString() })
+        .eq("public_code", row.public_code);
+      if (error) throw new LsError("birth-save-sale", 0,
+        `funding sale ${saleId} created but saving it failed - do not approve again, tell Muse`);
+    }
+    const existing = await ls(`Sale/${saleId}.json?load_relations=["SalePayments"]`,
+      {}, "birth-giftcard-sale-read");
+    const payments = asArray(existing?.Sale?.SalePayments?.SalePayment)
+      .filter((x: any) => !isTrue(x.archived));
+    const depositLeg = payments.some((x: any) =>
+      Math.abs(Number(x.amount) + amount) < 0.005 &&
+      String(x.paymentTypeID) === types.credit &&
+      String(x.creditAccountID ?? cardId) === cardId);
+    if (!depositLeg)
+      throw new LsError("birth-giftcard-sale-read", 0,
+        `funding sale ${saleId} has no deposit leg for this card - needs staff/Muse, not retrying blind`);
+    const alreadyCollected = payments.some((x: any) =>
+      Number(x.amount) > 0 && Math.abs(Number(x.amount) - amount) < 0.005 &&
+      String(x.paymentTypeID) === types.gift);
+    if (!isTrue(existing?.Sale?.completed))
+      await ls(`Sale/${saleId}.json`, { method: "PUT",
+        body: JSON.stringify(alreadyCollected ? { completed: true } : {
+          completed: true, SalePayments: { SalePayment: [{
+            amount, paymentTypeID: types.gift }] } }),
+      }, "birth-giftcard-sale-complete");
+    const after = await ls(`CreditAccount/${cardId}.json`, {}, "birth-giftcard-verify");
+    const balanceAfter = Number(after?.CreditAccount?.balance) || 0;
+    if (Math.abs(balanceAfter + amount) >= 0.005)
+      throw new LsError("birth-giftcard-verify", 0,
+        `gift card balance is ${balanceAfter}, expected ${-amount} - needs staff/Muse`);
+  } else {
+    throw new LsError("birth-giftcard-verify", 0,
+      `gift card balance is ${balance}, expected 0 or ${-amount} - needs staff/Muse`);
+  }
+  const noteOk = await appendBirthCustomerNote(customerId,
+    `[${birthExpiryLabel(new Date().toISOString())}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
+    code);
+  return { noteOk };
+}
 async function staffBirthList(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -4123,9 +4246,32 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
   if (findErr) { logDbError("staff-birth-approve-find", findErr);
     return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
   if (!row) return fail(req, "Announcement not found.", 404);
-  if (row.status === "approved")
+  if (row.status === "approved" && row.coupon_status === "active")
     return json(req, { ok: true, already: true, announcement: birthStaffView(row),
-      message: `Already approved. Coupon ${row.coupon_code}.` });
+      message: `Already approved. Gift card ${row.coupon_code}.` });
+  if (row.status === "approved" && row.mode === "live" &&
+      ["creating", "needs_staff"].includes(row.coupon_status)) {
+    // Retry of a half-finished live card: reuse BABY code + saved LS
+    // ids, never mint a second card for this baby.
+    try {
+      const { noteOk } = await createBirthGiftCard(row);
+      const { data: updated } = await db.from("birth_announcements").update({
+        coupon_status: "active", error: noteOk ? null :
+          "Gift card ready. Customer note did not verify - add by hand.",
+        updated_at: new Date().toISOString(),
+      }).eq("public_code", code).select("*").maybeSingle();
+      await audit("birth-welcome-approved", `birth:${code}`,
+        { by: staff.name, mode: "live", coupon: row.coupon_code, retry: true });
+      return json(req, { ok: true, announcement: birthStaffView(updated ?? row),
+        message: `Gift card ${row.coupon_code} ready in Lightspeed: ${money(row.coupon_cents)}, purchase $100 or more. Text the parents their BABY code (staff send manually).` });
+    } catch (e) {
+      const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
+      await db.from("birth_announcements").update({ coupon_status: "needs_staff",
+        error: `Gift card not finished: ${msg}. Tap Retry gift card.`,
+        updated_at: new Date().toISOString() }).eq("public_code", code);
+      return fail(req, `Gift card not finished: ${msg}. Tap Retry gift card.`, 502);
+    }
+  }
   if (row.status === "rejected") return fail(req, "This announcement was rejected.", 409);
   if (!row.parent_confirm)
     return fail(req, "Held: form did not confirm 'I am the parent'. Call the parents before approving.", 409);
@@ -4134,7 +4280,7 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
     .eq("mode", row.mode).eq("cell", row.cell).eq("birth_date", row.birth_date)
     .eq("kind", row.kind).eq("status", "approved").neq("public_code", code).maybeSingle();
   if (dup) return fail(req,
-    `Duplicate: this baby already got coupon ${dup.coupon_code} (${dup.public_code}). No second coupon.`, 409);
+    `Duplicate: this baby already got gift card ${dup.coupon_code} (${dup.public_code}). No second gift card.`, 409);
   // Live: name + cell must match a Lightspeed account, else HOLD.
   // Test: no Lightspeed write ever; match is shown as TEST only.
   let match = { matchStatus: row.match_status, customerId: row.matched_customer_id,
@@ -4162,24 +4308,44 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
   // Conditional claim pending/needs_staff -> approved: double-tap or
   // two staff mint exactly one coupon.
   for (let attempt = 0; attempt < 5; attempt++) {
-    const coupon = "BW-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+    const coupon = birthGiftCardCode();
     const { data: updated, error } = await db.from("birth_announcements").update({
       status: "approved", match_status: row.mode === "live" ? match.matchStatus : "test",
       matched_customer_id: match.customerId, matched_name: match.matchedName,
       coupon_code: coupon, coupon_cents: couponCents,
-      coupon_min_cents: BIRTH_COUPON_MIN_CENTS, coupon_status: "active",
+      coupon_min_cents: BIRTH_COUPON_MIN_CENTS,
+      coupon_status: row.mode === "live" ? "creating" : "active",
       coupon_expires_at: new Date(now.getTime() + BIRTH_COUPON_EXPIRY_DAYS * 86400_000).toISOString(),
       decided_by: staff.name, decided_at: now.toISOString(), error: null,
       updated_at: now.toISOString(),
     }).eq("public_code", code).in("status", ["pending", "needs_staff"])
       .select("*").maybeSingle();
     if (!error && updated) {
+      if (row.mode === "live") {
+        try {
+          const { noteOk } = await createBirthGiftCard(updated);
+          const { data: done } = await db.from("birth_announcements").update({
+            coupon_status: "active", error: noteOk ? null :
+              "Gift card ready. Customer note did not verify - add by hand.",
+            updated_at: new Date().toISOString(),
+          }).eq("public_code", code).select("*").maybeSingle();
+          await audit("birth-welcome-approved", `birth:${code}`,
+            { by: staff.name, mode: "live", coupon, couponCents });
+          return json(req, { ok: true, announcement: birthStaffView(done ?? updated),
+            message: `Gift card ${coupon} ready in Lightspeed: ${money(couponCents)}, purchase $100 or more, expires in 90 days. Text the parents their BABY code (staff send manually).` });
+        } catch (e) {
+          const msg = e instanceof LsError ? `${e.stage}: ${e.lsMessage}` : GENERIC;
+          await db.from("birth_announcements").update({
+            coupon_status: "needs_staff",
+            error: `Gift card not finished: ${msg}. Tap Retry gift card.`,
+            updated_at: new Date().toISOString() }).eq("public_code", code);
+          return fail(req, `Gift card not finished: ${msg}. Tap Retry gift card.`, 502);
+        }
+      }
       await audit("birth-welcome-approved", `birth:${code}`,
         { by: staff.name, mode: row.mode, coupon, couponCents });
       return json(req, { ok: true, announcement: birthStaffView(updated),
-        message: `${row.mode === "test" ? "TEST coupon" : "Coupon"} ${coupon}: ${money(couponCents)} off a purchase of $100 or more, expires in 90 days. ` +
-          (row.mode === "test" ? "Test only - nothing deposited, no text sent."
-            : "Text the parents their coupon code (staff send manually).") });
+        message: `TEST gift card ${coupon}: ${money(couponCents)} Lightspeed gift card, purchase $100 or more, expires in 90 days. Test only - no real gift card made, no text sent.` });
     }
     if (error && !/duplicate|unique/i.test(error.message ?? "")) {
       logDbError("staff-birth-approve", error); return fail(req, GENERIC, 500);
@@ -4190,7 +4356,7 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
     .eq("public_code", code).maybeSingle();
   if (again?.status === "approved")
     return json(req, { ok: true, already: true, announcement: birthStaffView(again),
-      message: `Already approved. Coupon ${again.coupon_code}.` });
+      message: `Already approved. Gift card ${again.coupon_code}.` });
   return fail(req, "Could not approve. Refresh the queue and try again.", 409);
 }
 async function staffBirthReject(req: Request, b: any, ip: string) {
@@ -4208,41 +4374,16 @@ async function staffBirthReject(req: Request, b: any, ip: string) {
   if (!updated) return fail(req, "Not waiting for approval (already decided?).", 409);
   await audit("birth-welcome-rejected", `birth:${code}`, { by: staff.name, reason });
   return json(req, { ok: true, announcement: birthStaffView(updated),
-    message: "Rejected. No coupon, nothing sent to the parents." });
+    message: "Rejected. No gift card, nothing sent to the parents." });
 }
 async function staffBirthRedeem(req: Request, b: any, ip: string) {
+  // Retired Dec 22 2026 (Mike): BABY gift card is redeemed like a
+  // normal gift card in the Lightspeed sale. Old cached staff pages
+  // get a clear answer instead of a second redeem step.
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
-  if (await rateLimited(`gift-staff:${ip}`, 120)) return fail(req, GENERIC, 429);
-  const coupon = clean(b.couponCode, 20).toUpperCase();
-  const saleCents = Math.round(Number(b.saleTotalCents) ||
-    (Number(b.saleTotal) ? Number(b.saleTotal) * 100 : 0));
-  if (!coupon) return fail(req, "Enter the coupon code (BW-...).");
-  const { data: row, error: findErr } = await db.from("birth_announcements")
-    .select("*").eq("coupon_code", coupon).maybeSingle();
-  if (findErr) { logDbError("staff-birth-redeem-find", findErr);
-    return fail(req, "Birth welcome setup is pending: run sql/birth-welcome-migration.sql in Supabase first.", 503); }
-  if (!row) return fail(req, "Coupon not found. Check the code.", 404);
-  const block = birthRedeemBlock(row, saleCents, Date.now());
-  if (block) {
-    if (/expired/i.test(block) && row.coupon_status === "active")
-      await db.from("birth_announcements").update({ coupon_status: "expired",
-        updated_at: new Date().toISOString() }).eq("coupon_code", coupon);
-    return fail(req, block, 409);
-  }
-  const now = new Date().toISOString();
-  const { data: updated, error } = await db.from("birth_announcements").update({
-    coupon_status: "redeemed", redeemed_at: now, redeemed_by: staff.name,
-    redeemed_sale_cents: saleCents, updated_at: now,
-  }).eq("coupon_code", coupon).eq("coupon_status", "active")
-    .select("*").maybeSingle();
-  if (error) { logDbError("staff-birth-redeem", error); return fail(req, GENERIC, 500); }
-  if (!updated) return fail(req, "Coupon already used.", 409);
-  await audit("birth-welcome-redeemed", `birth:${row.public_code}`,
-    { by: staff.name, mode: row.mode, coupon, saleCents });
-  return json(req, { ok: true, announcement: birthStaffView(updated),
-    message: `${row.mode === "test" ? "TEST coupon" : "Coupon"} ${coupon} used: take ${money(row.coupon_cents)} off this ${money(saleCents)} sale ` +
-      `(add the Lightspeed coupon item -$${(row.coupon_cents / 100).toFixed(0)}). One-time coupon is now closed.` });
+  return fail(req,
+    "No redeem step here. BABY code = purchase $100 or more, then enter it like a gift card in the Lightspeed sale.", 410);
 }
 
 // ---------- birth announcement (Mike Dec 21 2026) ----------
@@ -4276,7 +4417,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
   // page always sends this; live enforces it once the live page is
   // updated with the checkbox (old live page sends nothing).
   if (!live && !parentOk)
-    return fail(req, "Please check 'I am the parent' - the welcome coupon is for the parents.");
+    return fail(req, "Please check 'I am the parent' - the welcome gift card is for the parents.");
   let photo: { filename: string; content: string } | null = null;
   const rawPhoto = String(b?.photoBase64 ?? "");
   if (rawPhoto) {
@@ -4289,7 +4430,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
     kind, birthDate, tvPermission: tvOk, welcomeText: textOk,
     parentConfirm: parentOk, whatsappPermission: waOk,
     photoAttached: !!photo, submittedAt: new Date().toISOString() };
-  // Welcome-coupon queue row (Dec 22). If the migration has not run
+  // Welcome gift-card queue row (Dec 22). If the migration has not run
   // yet, the announcement still lands in audit + staff email exactly
   // as before; only the staff queue waits for the table.
   let queued = false, duplicateWarning = "";
@@ -4302,9 +4443,9 @@ async function birthNotify(req: Request, b: any, ip: string) {
       r.birth_date === birthDate && r.kind === kind && r.status === "approved");
     const earlier = (prior ?? []).find((r: any) => r.status === "approved");
     if (sameBaby) duplicateWarning =
-      `Same baby already approved (${sameBaby.coupon_code}) - no second coupon.`;
+      `Same baby already approved (${sameBaby.coupon_code}) - no second gift card.`;
     else if (earlier) duplicateWarning =
-      `Same cell got a welcome coupon before (${earlier.birth_date}) - another baby is allowed, staff check.`;
+      `Same cell got a welcome gift card before (${earlier.birth_date}) - another baby is allowed, staff check.`;
     const { error: qErr } = await db.from("birth_announcements").insert({
       public_code: code, mode: live ? "live" : "test", parent_name: parent,
       cell, baby_name: baby, kind, birth_date: birthDate,
@@ -4327,7 +4468,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
       ["Babies TV board", tvOk ? "YES" : "No"],
       ["I am the parent", parentOk ? "YES" : "Not checked"],
       ["WhatsApp Channel post", waOk ? "YES - may post announcement (no phone number)" : "No"],
-      ["Welcome coupon", `${money(birthCouponCents(kind))} coupon after staff approval, purchase $100+, 90 days` +
+      ["Welcome gift card", `${money(birthCouponCents(kind))} BABY gift card after staff approval, purchase $100+, 90 days` +
         (duplicateWarning ? ` | WARNING: ${duplicateWarning}` : "")],
       ["Welcome text opt-in", textOk ? (live ? "YES - staff: text congratulations + welcome gift (no automatic text sent)" : "YES (do not text yet - test)") : "No"],
       ["Photo", photo ? "Attached" : "None"],
@@ -4342,7 +4483,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
       ...(photo ? { attachments: [photo] } : {}) });
   }
   return json(req, { ok: true, code, stored: true, staffEmailed: emailed,
-    queued, welcomeCoupon: money(birthCouponCents(kind)),
+    queued, welcomeGiftCard: money(birthCouponCents(kind)), welcomeCoupon: money(birthCouponCents(kind)),
     test: !live, mode: live ? "live" : "test", customerTextSent: false });
 }
 
@@ -4376,6 +4517,7 @@ Deno.serve(async (req: Request) => {
         multiGiftConfigured: true,
         birthNotifyConfigured: true, birthNotifyLiveConfigured: true,
         birthWelcomeConfigured: true, birthWelcomeTestConfigured: true,
+        birthGiftCardConfigured: true, birthBabyCodeConfigured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),

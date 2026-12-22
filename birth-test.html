@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<!-- birth date MM-DD-YYYY v=20261222k -->
+<!-- BABY gift card, birth date MM-DD-YYYY v=20261222l -->
 <title>We Had Our Baby! — Baby Central (TEST)</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
@@ -54,9 +54,9 @@
       <h1>We Had Our Baby! 🎉</h1>
       <p class="sub">Tell Baby Central your happy news.<br>We would love to celebrate with you!</p>
       <div class="dots">🩷💙💛💚</div>
-      <div class="gift"><b>🎁 Tell us your baby arrived, get a $10 welcome coupon!</b>
-      <p>Twins get $20. Coupon is for the parents, one time, on a purchase of $100 or more.
-      Staff check first, then send your coupon code. Good for 90 days.</p></div>
+      <div class="gift"><b>🎁 Tell us your baby arrived, get a $10 welcome gift card!</b>
+      <p>Twins get $20. Gift card is for the parents. Use it on a purchase of $100 or more.
+      Staff check first, then send your BABY gift card code. Good for 90 days.</p></div>
       <label for="parent">Parents' names</label>
       <input id="parent" type="text" placeholder="Both parents' names" autocomplete="name">
       <label for="cell">Cell number</label>
@@ -74,19 +74,20 @@
       <p id="dateHint" style="color:#5b6b87;font-size:15px;margin-top:7px">Example: 12-24-2026</p>
       <label>Baby photo</label>
       <div class="photo"><b>📷 Add a baby photo (optional)</b><br><input id="photo" type="file" accept="image/*" style="margin-top:10px;font-size:16px;max-width:100%"><div id="photoName" style="margin-top:8px"></div></div>
-      <label class="check"><input id="parentConfirm" type="checkbox"><span><b>I am the parent.</b> The welcome coupon goes to the parents only, matched by name + cell number.</span></label>
+      <label class="check"><input id="parentConfirm" type="checkbox"><span><b>I am the parent.</b> The welcome gift card goes to the parents only, matched by name + cell number.</span></label>
       <label class="check"><input id="tv" type="checkbox" checked><span>Put our baby on the Babies TV board in the store</span></label>
       <label class="check" style="background:#f0fdf4;border-color:#a8dfc5"><input id="whatsapp" type="checkbox"><span>Yes — post our baby announcement on the Baby Central WhatsApp Channel<br><small style="color:#5b6b87">Only if checked. Names + photo only. Your phone number is never shown.</small></span></label>
-      <label class="check"><input id="welcome" type="checkbox" checked><span>Text me congratulations + my welcome coupon code</span></label>
+      <label class="check"><input id="welcome" type="checkbox" checked><span>Text me congratulations + my BABY gift card code</span></label>
       <div id="err" style="display:none;background:#ffe3e3;border:2px solid #e85d5d;color:#7a1f1f;border-radius:14px;padding:14px 16px;margin-top:18px;font-size:17px;font-weight:700"></div><button class="send" id="sendBtn" onclick="sendIt()">Send Our Happy News 💌</button>
-      <p class="small">Coupon is added after staff approval — usually same day the store is open.<br>TEST: this sends a test announcement to Baby Central staff only. No text is sent to you, no real coupon.</p>
+      <p class="small">Gift card is made after staff approval — usually same day the store is open.<br>TEST: this sends a test announcement to Baby Central staff only. No text is sent to you, no real gift card.</p>
     </div>
     <div id="thanks">
       <div class="big">🎉👶🎉</div>
       <h2>Congratulations!</h2>
       <p>We got your happy news.<br>Our staff has been notified.<br>We are so happy for your family! 🩷💙</p>
-      <div class="couponbox"><b>Your welcome coupon:</b> staff will check and send your coupon code by text.
-      Use it one time on a purchase of $100 or more, within 90 days.</div>
+      <div class="couponbox"><b>Your welcome gift card:</b> staff will check and send your
+      <b>BABY-XXXXXX</b> gift card code by text. Use it like a gift card on a purchase
+      of $100 or more, within 90 days.</div>
       <a class="wa" href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow Baby Central Babies on WhatsApp</a>
       <button class="again" onclick="back()">← Back to the form</button>
       <p class="small">TEST submission received by Baby Central staff.</p>
@@ -98,7 +99,7 @@
 var kind="";
 function pick(btn){document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');kind=btn.dataset.kind}
 function showErr(m){var e=document.getElementById('err');e.textContent=m;e.style.display='block';e.scrollIntoView({behavior:'smooth',block:'center'})}
-var PAGE_VERSION='20261222k';
+var PAGE_VERSION='20261222l';
 function formatBirthDate(value){
   var raw=String(value||'').trim();
   var iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -132,7 +133,7 @@ async function sendIt(){
   if(cell.length!==10)return showErr('Please enter a 10-digit cell number.');
   if(!kind)return showErr('Please choose Boy, Girl, or Twins.');
   if(!date)return showErr(parsedDate.error);
-  if(!document.getElementById('parentConfirm').checked)return showErr('Please check "I am the parent" - the welcome coupon is for the parents.');
+  if(!document.getElementById('parentConfirm').checked)return showErr('Please check "I am the parent" - the welcome gift card is for the parents.');
   var btn=document.getElementById('sendBtn');btn.disabled=true;btn.textContent='Sending...';
   try{
     var photo=await photoBase64();
