@@ -914,6 +914,9 @@ async function manualClaim(req: Request, b: any, ip: string) {
     return fail(req, `This gift is already ${order.status}. Please call the store.`);
   const { data: claimed } = await db.from("gift_money_orders").update({
     status: "manual_pending", manual_claimed_at: new Date().toISOString(),
+    // Archived test/unpaid order: buyer says they paid, so it must
+    // come back into the staff queue -- money never stays hidden.
+    archived_at: null, archived_by: null,
     updated_at: new Date().toISOString(),
   }).eq("id", order.id).eq("status", "pending_payment").select("*").maybeSingle();
   if (!claimed) return fail(req, "Please try again, or call the store.", 409);
@@ -1251,6 +1254,7 @@ async function multiClaim(req: Request, b: any, ip: string) {
   if (!claimed) return fail(req, "Please try again, or call the store.", 409);
   await db.from("gift_money_orders").update({
     status: "manual_pending", manual_claimed_at: new Date().toISOString(),
+    archived_at: null, archived_by: null,
     updated_at: new Date().toISOString(),
   }).eq("checkout_id", checkout.id).eq("status", "pending_payment");
   await audit("gift-multi-claimed", `gift:${code}`, { method: claimed.payment_method });
@@ -1366,6 +1370,7 @@ async function completeMultiCheckout(checkout: any, pi: string, staffName?: stri
   if (!claimed) return false; // already completed by webhook/staff
   await db.from("gift_money_orders").update({
     status: "paid", paid_at: new Date().toISOString(),
+    archived_at: null, archived_by: null,
     ...(pi ? { stripe_payment_intent: clean(pi, 120) } : {}),
     ...(staffName ? { manual_confirmed_at: new Date().toISOString(),
       manual_confirmed_by: staffName } : {}),
@@ -2080,7 +2085,8 @@ async function emailGroupBuyerReceipt(contrib: any, group?: any, force = false):
 async function fulfilOrder(orderId: string,
     opts: { quietStaff?: boolean } = {}): Promise<void> {
   const { data: claimed } = await db.from("gift_money_orders")
-    .update({ status: "fulfilling", updated_at: new Date().toISOString() })
+    .update({ status: "fulfilling", archived_at: null, archived_by: null,
+      updated_at: new Date().toISOString() })
     .eq("id", orderId).in("status", ["paid", "needs_staff"])
     .select("*").maybeSingle();
   if (!claimed) return; // already fulfilling/fulfilled, or not paid
@@ -2879,7 +2885,7 @@ async function stripeWebhook(req: Request) {
     if (order && order.status === "pending_payment") {
       if (Number(obj.amount_total) !== order.amount_cents) {
         await db.from("gift_money_orders").update({
-          status: "needs_staff",
+          status: "needs_staff", archived_at: null, archived_by: null,
           error: `Stripe amount ${obj.amount_total} != order ${order.amount_cents}`,
           updated_at: new Date().toISOString(),
         }).eq("id", order.id);
@@ -2889,6 +2895,7 @@ async function stripeWebhook(req: Request) {
       } else {
         await db.from("gift_money_orders").update({
           status: "paid", paid_at: new Date().toISOString(),
+          archived_at: null, archived_by: null,
           stripe_session_id: clean(obj.id, 120),
           stripe_payment_intent: clean(obj.payment_intent, 120),
           stripe_event_id: clean(event.id, 80),
@@ -2928,7 +2935,7 @@ async function stripeWebhook(req: Request) {
     if (order && order.status === "pending_payment" && !order.stripe_session_id) {
       if (Number(obj.amount_received ?? obj.amount) !== order.amount_cents) {
         await db.from("gift_money_orders").update({
-          status: "needs_staff",
+          status: "needs_staff", archived_at: null, archived_by: null,
           error: `Stripe amount ${obj.amount_received ?? obj.amount} != order ${order.amount_cents}`,
           updated_at: new Date().toISOString(),
         }).eq("id", order.id).eq("status", "pending_payment");
@@ -2938,6 +2945,7 @@ async function stripeWebhook(req: Request) {
       } else {
         const { data: claimed } = await db.from("gift_money_orders").update({
           status: "paid", paid_at: new Date().toISOString(),
+          archived_at: null, archived_by: null,
           stripe_payment_intent: clean(obj.id, 120),
           stripe_event_id: clean(event.id, 80),
           buyer_email: order.buyer_email || clean(obj.receipt_email, 200) || null,
@@ -2980,7 +2988,7 @@ async function stripeWebhook(req: Request) {
       }
     }
     if (pi) await db.from("gift_money_orders").update({
-      status: "refund_flagged",
+      status: "refund_flagged", archived_at: null, archived_by: null,
       error: `${event.type} — check if the gift certificate money was spent before removing anything.`,
       updated_at: new Date().toISOString(),
     }).eq("stripe_payment_intent", pi);
@@ -3184,9 +3192,11 @@ async function staffSearch(req: Request, b: any, ip: string) {
   const q = clean(b.query, 80);
   const qDigits = digits(q);
   const showArchived = b.showArchived === true;
+  const archivedOnly = b.archivedOnly === true;
   let query = db.from("gift_money_orders").select("*")
     .order("created_at", { ascending: false }).limit(50);
-  if (!showArchived) query = query.is("archived_at", null);
+  if (archivedOnly) query = query.not("archived_at", "is", null);
+  else if (!showArchived) query = query.is("archived_at", null);
   // "Group" in the staff Status filter is not an order status: a completed
   // group gift is a normal order with payment_method 'group'.
   const statusFilter = clean(b.status, 30);
@@ -3573,23 +3583,64 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     return json(req, { ok: true, message: "Marked as texted." });
   }
   if (action === "staff-archive" || action === "staff-unarchive") {
+    // Mike Dec 22 2026: Archive is for unpaid/test gifts only. A paid
+    // or fulfilled gift can NEVER be archived (it must stay visible
+    // for text/receipt/retry). Expired/cancelled unpaid may archive.
     const archiving = action === "staff-archive";
+    const ARCHIVABLE = ["pending_payment", "manual_pending", "expired", "cancelled"];
     if (archiving && order.archived_at)
       return json(req, { ok: true, message: "Already archived.", order: staffOrderView(order) });
     if (!archiving && !order.archived_at)
       return json(req, { ok: true, message: "Not archived.", order: staffOrderView(order) });
-    const { data: after, error } = await db.from("gift_money_orders").update({
-      archived_at: archiving ? new Date().toISOString() : null,
+    if (archiving && (order.paid_at || order.fulfilled_at ||
+        !ARCHIVABLE.includes(order.status)))
+      return fail(req,
+        "Paid gifts cannot be archived. Archive is only for unpaid / test gifts.", 409);
+    const nowIso = new Date().toISOString();
+    // Multi-gift checkout: archive/unarchive every gift bought
+    // together (same archived_at stamp), never just one of them.
+    let siblings: any[] = [order];
+    if (order.checkout_id) {
+      const { data: sibs } = await db.from("gift_money_orders").select("*")
+        .eq("checkout_id", order.checkout_id);
+      siblings = sibs?.length ? sibs : [order];
+      if (archiving && siblings.some((s: any) =>
+          s.paid_at || s.fulfilled_at || !ARCHIVABLE.includes(s.status)))
+        return fail(req,
+          "Paid gifts cannot be archived. Archive is only for unpaid / test gifts.", 409);
+    }
+    let q = db.from("gift_money_orders").update({
+      archived_at: archiving ? nowIso : null,
       archived_by: archiving ? staff.name : null,
-      updated_at: new Date().toISOString(),
-    }).eq("id", id).select("*").maybeSingle();
+      updated_at: nowIso,
+    });
+    q = order.checkout_id
+      ? q.eq("checkout_id", order.checkout_id)
+      : q.eq("id", id);
+    // Conditional: if payment lands mid-tap, the update matches
+    // nothing instead of hiding a paid gift.
+    q = archiving
+      ? q.in("status", ARCHIVABLE).is("paid_at", null).is("archived_at", null)
+      : q.not("archived_at", "is", null);
+    if (!archiving && order.checkout_id)
+      q = q.eq("archived_at", order.archived_at);
+    const { data: rows, error } = await q.select("*");
     if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
+    const after = (rows ?? []).find((r: any) => r.id === id) ?? null;
+    if (!after)
+      return fail(req, archiving
+        ? "This gift just changed (maybe payment arrived). Refresh and check before archiving."
+        : "This gift just changed. Refresh and try again.", 409);
     await audit(archiving ? "gift-archived" : "gift-unarchived",
-      `gift:${order.public_code}`, { by: staff.name, status: order.status });
+      `gift:${order.public_code}`,
+      { by: staff.name, status: order.status, gifts: (rows ?? []).length });
     return json(req, { ok: true,
-      message: archiving ? "Archived. It is hidden unless Show archived is on."
+      message: archiving
+        ? ((rows ?? []).length > 1
+            ? `Archived ${(rows ?? []).length} unpaid gifts bought together. Hidden unless Show archived is on.`
+            : "Archived. It is hidden unless Show archived is on.")
         : "Moved back to the list.",
-      order: after ? staffOrderView(after) : null });
+      order: staffOrderView(after) });
   }
   if (action === "staff-confirm-manual") {
     if (order.checkout_id) {
@@ -4845,6 +4896,7 @@ Deno.serve(async (req: Request) => {
         birthParentFriendConfigured: true, birthFriend5Configured: true,
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
+        giftOrderArchiveConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);

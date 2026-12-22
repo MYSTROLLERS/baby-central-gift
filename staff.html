@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<!-- Staff boxes LIVE v=20261222w. Mike approved Dec 22 2026 ("much easier").
+<!-- Staff boxes LIVE v=20261222aa. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -50,7 +50,9 @@ label{display:block;font-weight:700;margin:12px 0 6px}
 .bottomnav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:2px solid #f3d7e4;display:flex;z-index:5}
 .bottomnav button{flex:1;background:none;border:0;padding:10px 4px 14px;font-size:14px;font-weight:700;color:#5b6b87;cursor:pointer}
 .bottomnav button .ic{display:block;font-size:23px}.bottomnav button.on{color:#c2185b}
-.hidden{display:none!important}.note{border-radius:12px;padding:11px 13px;margin-top:10px;font-weight:700;line-height:1.45}
+.hidden{display:none!important}
+.check{display:flex;gap:10px;align-items:center;background:#fff;border:2px solid #f3d7e4;border-radius:12px;padding:13px 14px;margin:0 0 14px;font-weight:800;cursor:pointer}
+.check input{width:24px;height:24px;margin:0;accent-color:#e85d92}.note{border-radius:12px;padding:11px 13px;margin-top:10px;font-weight:700;line-height:1.45}
 .note.y{background:#fff8e6;border:1px solid #f0d48a;color:#7a5a00}
 .note.r{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f}
 .note.g{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
@@ -75,7 +77,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="app" class="hidden">
 <div class="who"><div><b id="who"></b><br><span class="meta" id="lockIn"></span></div><span class="sp"></span>
 <button class="smallbtn" id="refreshBtn">↻ Refresh</button>
-<a class="smallbtn" href="staff-old.html?v=20261222w">Old staff page</a>
+<a class="smallbtn" href="staff-old.html?v=20261222aa">Old staff page</a>
 <button class="smallbtn" id="logoutBtn">Log out</button></div>
 
 <section class="view on" id="v-home"><h1>Baby Central Staff</h1>
@@ -86,7 +88,8 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="needsList"></div></section>
 
 <section class="view" id="v-orders"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first.</p>
+<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides an unpaid / test gift. Paid gifts cannot be archived.</p>
+<label class="check"><input type="checkbox" id="showArchivedOrders"> Show archived</label>
 <div id="ordersList"></div></section>
 
 <section class="view" id="v-groups"><button class="back" onclick="go('home')">← All boxes</button>
@@ -122,7 +125,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <input id="q" type="search" placeholder="Type here…" autocomplete="off">
 <button class="btn pinkb" id="searchBtn" style="width:100%">Search</button>
 <div id="searchList" style="margin-top:14px"></div></section>
-<p class="foot">Need the old page? <a href="staff-old.html?v=20261222w">Old staff page</a><br>Add a staff login there.</p>
+<p class="foot">Need the old page? <a href="staff-old.html?v=20261222aa">Old staff page</a><br>Add a staff login there.</p>
 </div>
 </div>
 <nav class="bottomnav hidden" id="bottomnav">
@@ -138,6 +141,7 @@ const DEMO=new URLSearchParams(location.search).has("demo");
 const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
 let staffToken="",expiresAt=0,lockTimer=null;
 let DATA={orders:[],groups:[],births:[],registries:[],regStats:null};
+let showArchivedOrders=false;
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const moneyNum=(t)=>{const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;};
 const fmtDate=(v)=>{const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");};
@@ -165,6 +169,14 @@ function demoData(){
      fromName:"Aunt Rosa",message:"Mazel tov!",amount:"$52",archived:false,noteStatus:"done",
      textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",createdAt:now,
      textPreview:"Hi Cynthia! You received a $52 gift at Baby Central from Aunt Rosa. It is in your account."},
+    {id:"4",code:"GM-DEMO04",status:"pending_payment",paymentMethod:"stripe",paymentAmount:"$25",fee:"$0",
+     recipientName:"Test Recipient",recipientPhone:"9175550004",buyerName:"Test Buyer",buyerPhone:"7185550004",
+     fromName:"Test Buyer",message:"",amount:"$25",archived:false,noteStatus:"pending",
+     textStatus:"pending",error:"",createdAt:now,textPreview:""},
+    {id:"5",code:"GM-DEMO05",status:"manual_pending",paymentMethod:"venmo",paymentAmount:"$25.58",fee:"$0.58",
+     recipientName:"Old Test",recipientPhone:"9175550005",buyerName:"Test Buyer",buyerPhone:"7185550005",
+     fromName:"Test Buyer",message:"",amount:"$25",archived:true,archivedBy:"Mike",
+     archivedAt:now,noteStatus:"pending",textStatus:"pending",error:"",createdAt:now,textPreview:""},
     {id:"2",code:"GM-DEMO02",status:"manual_pending",paymentMethod:"zelle",paymentAmount:"$100",fee:"$0",
      recipientName:"Allison Y.",recipientPhone:"9175554821",buyerName:"The Cohens",buyerPhone:"7185552222",
      fromName:"The Cohens",message:"",amount:"$100",archived:false,noteStatus:"pending",
@@ -212,7 +224,7 @@ function demoApi(action,body){
   if(action==="staff-logout")return Promise.resolve({ok:true});
   if(action==="staff-search"){
     const q=String(body.query||"").toLowerCase();
-    const rows=D.orders.filter(o=>!o.archived&&(!q||
+    const rows=D.orders.filter(o=>(body.archivedOnly?o.archived:(body.showArchived||!o.archived))&&(!q||
       (o.recipientName+" "+o.fromName+" "+o.code+" "+o.recipientPhone).toLowerCase().includes(q)));
     return Promise.resolve({ok:true,orders:rows});}
   if(action==="staff-groups")return Promise.resolve({ok:true,groups:D.groups.filter(g=>!g.archived)});
@@ -228,7 +240,11 @@ function demoApi(action,body){
   if(action==="staff-confirm-manual"&&ord){ord.status="fulfilled";ord.textStatus="manual_pending";
     ord.textPreview="Hi "+ord.recipientName+"! Your gift is in your account at Baby Central.";}
   if(action==="staff-mark-text-sent"&&ord)ord.textStatus="manual_sent";
-  if(action==="staff-archive"&&ord)ord.archived=true;
+  if(action==="staff-archive"&&ord){
+    if(!["pending_payment","manual_pending","expired","cancelled"].includes(ord.status))
+      return Promise.reject(new Error("Paid gifts cannot be archived."));
+    ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();}
+  if(action==="staff-unarchive"&&ord){ord.archived=false;ord.archivedBy=null;ord.archivedAt=null;}
   for(const g of D.groups){const c=(g.contributions||[]).find(x=>x.id===body.contributionId);
     if(c&&action==="staff-group-confirm")c.status="paid";
     if(c&&action==="staff-group-cancel")c.status="cancelled";
@@ -279,6 +295,7 @@ $("loginBtn").onclick=async()=>{
   e=>{if(e.key==="Enter"){e.preventDefault();$("loginBtn").click();}}));
 $("logoutBtn").onclick=()=>logout(false);
 $("refreshBtn").onclick=()=>loadAll();
+$("showArchivedOrders").onchange=(e)=>{showArchivedOrders=e.target.checked;renderAll();};
 /* ---------- load + counts ---------- */
 const singles=()=>DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived);
 const openGroups=()=>DATA.groups.filter(g=>g.status==="open"&&!g.archived);
@@ -303,6 +320,7 @@ function counts(){
 }
 async function loadAll(){
   const jobs=[["orders",api("staff-search",{query:"",status:"",showArchived:false})],
+    ["archivedOrders",api("staff-search",{query:"",status:"",archivedOnly:true})],
     ["groups",api("staff-groups",{showArchived:false})],
     ["births",api("staff-birth-list",{mode:"live"})],
     ["registries",api("staff-registries",{query:""})]];
@@ -312,6 +330,9 @@ async function loadAll(){
     if(r.status==="fulfilled"){
       const k=jobs[i][0],d=r.value;
       if(k==="orders")DATA.orders=d.orders||[];
+      if(k==="archivedOrders"){const seen=new Set(DATA.orders.map(o=>o.id));
+        DATA.orders=DATA.orders.concat((d.orders||[]).filter(o=>!seen.has(o.id)))
+          .sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));}
       if(k==="groups")DATA.groups=d.groups||[];
       if(k==="births")DATA.births=d.announcements||[];
       if(k==="registries"){DATA.registries=d.registries||[];DATA.regStats=d.stats||null;}
@@ -342,7 +363,10 @@ function orderCard(o){
     '<div class="meta">From: '+esc(o.fromName||o.buyerName)+' · '+esc(o.code)+' · '+esc(when(o.createdAt))+
     '<br>'+esc(payLine(o.paymentMethod,o.paymentAmount,o.fee))+
     '<br>Recipient cell '+esc(o.recipientPhone)+' · note: '+esc(o.noteStatus)+' · text: '+esc(o.textStatus)+
-    (o.message?'<br>Message: '+esc(o.message):"")+"</div>"+badgeFor(o);
+    (o.message?'<br>Message: '+esc(o.message):"")+
+    (o.archived?'<br>Archived'+(o.archivedBy?" by "+esc(o.archivedBy):"")+
+      (o.archivedAt?" · "+esc(when(o.archivedAt)):""):"")+"</div>"+badgeFor(o)+
+    (o.archived?' <span class="badge b-info">ARCHIVED</span>':"");
   const shownError=["sent","manual_sent"].includes(o.textStatus)
     ?String(o.error||"").split("Text waiting in staff queue (manual provider).").join(" ").trim():o.error;
   if(shownError)h+='<div class="note r">'+esc(shownError)+"</div>";
@@ -362,6 +386,12 @@ function orderCard(o){
   if(stuck(o))
     a.push('<button class="btn pinkb" data-act="staff-retry" data-id="'+esc(o.id)+
       '" data-confirm="Add '+esc(o.amount)+" to "+esc(o.recipientName)+'\'s account now?">Retry adding money</button>');
+  if(o.archived)
+    a.push('<button class="btn white" data-act="staff-unarchive" data-id="'+esc(o.id)+'">Unarchive</button>');
+  else if(["pending_payment","manual_pending","expired","cancelled"].includes(o.status))
+    a.push('<button class="btn grey" data-act="staff-archive" data-id="'+esc(o.id)+
+      '" data-confirm="Archive this unpaid gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
+      'No money moves. If the buyer pays later, it comes back by itself.">Archive</button>');
   if(o.recipientPhone)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
   if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
   return h+"</div>";
@@ -522,8 +552,9 @@ function renderAll(){
     ...DATA.orders.filter(stuck).map(orderCard),
     ...openGroups().map(groupCard)];
   $("needsList").innerHTML=needsHtml.length?needsHtml.join(""):empty("All done ✓ Nothing waiting.");
-  const ord=singles();
-  $("ordersList").innerHTML=ord.length?ord.map(orderCard).join(""):empty("No gift orders found.");
+  const ord=DATA.orders.filter(o=>o.paymentMethod!=="group"&&(showArchivedOrders||!o.archived));
+  $("ordersList").innerHTML=ord.length?ord.map(orderCard).join("")
+    :empty(showArchivedOrders?"No gift orders found.":"No gift orders found. Archived gifts are hidden.");
   $("groupsList").innerHTML=DATA.groups.length?DATA.groups.map(groupCard).join(""):empty("No group gifts.");
   $("birthList").innerHTML=DATA.births.length?DATA.births.map(birthCard).join(""):empty("No birth announcements yet.");
   const tx=DATA.orders.filter(textWaiting);
@@ -630,7 +661,7 @@ $("searchBtn").onclick=async()=>{
   const q=$("q").value.trim();
   $("searchList").innerHTML=empty("Searching…");
   try{
-    const d=await api("staff-search",{query:q,status:"",showArchived:false});
+    const d=await api("staff-search",{query:q,status:"",showArchived:showArchivedOrders});
     const ql=q.toLowerCase();
     const groups=DATA.groups.filter(g=>!q||
       (g.recipientName+" "+g.title+" "+g.code+" "+g.recipientPhone).toLowerCase().includes(ql));
