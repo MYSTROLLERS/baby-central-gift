@@ -21,7 +21,6 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:17px;font-weight:800
 .amounts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0}
 .amounts button{background:#fff;border:2px solid #e3e3e3;color:#222;padding:16px 2px}
 .amounts button.picked{border-color:#c2437f;background:#fdeef4}
-.amounts button:disabled{background:#ededed;color:#a3a3a3;border-color:#e2e2e2;text-decoration:line-through;cursor:not-allowed}
 .customrow{display:flex;align-items:center;gap:6px;border:1.5px solid #ccc;border-radius:12px;padding:0 13px;background:#fff}
 .customrow:focus-within{border-color:#c2437f;box-shadow:0 0 0 3px #fdeef4}
 .customrow span{flex:0 0 auto;font-size:20px;font-weight:800;color:#c2437f}
@@ -230,7 +229,7 @@ async function giveByYourself(btn){
     try{const d=await api("group-single-token",{code:groupCode});token=d.selectionToken||"";}
     catch(e){token="";}
   }else token=selectionToken;
-  location.href="send.html?v=20261222f"+(token?"#sel="+encodeURIComponent(token):"");
+  location.href="send.html?v=20261222g"+(token?"#sel="+encodeURIComponent(token):"");
 }
 // Mike Dec 22 2026 (group-clear v3, approved sample): allowed chip-in
 // max is remaining-$10 before anyone has paid (leave at least $10 for
@@ -249,6 +248,22 @@ function chipMaxCents(){
 function clampChipToMax(){
   const maxChip=chipMaxCents();
   if(maxChip>=1000&&chip*100>maxChip){chip=maxChip/100;$("chipCustom").value=chip;}
+}
+// Mike Dec 22 2026 (group presets v4, approved sample): instead of
+// greyed-out buttons, offer smaller amounts that fit the allowed max.
+// Every button shown can be picked. Max = remaining-$10 before anyone
+// paid, full remaining after (chipMaxCents). No group yet: standard.
+function chipPresets(maxCents){
+  if(!isFinite(maxCents))return[25,50,100,150];
+  const max=maxCents/100;
+  if(!(max>0))return[];
+  let vals;
+  if(max<=10)vals=[max];
+  else if(max<20)vals=[10,max];
+  else if(max<40)vals=[10,20,max];
+  else if(max<100)vals=[25,50,75,max];
+  else vals=[25,50,100,150];
+  return [...new Set(vals.filter(v=>v>0&&v<=max))].sort((a,b)=>a-b);
 }
 function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));
   m.textContent="";m.style.display=t?"block":"none";
@@ -290,17 +305,16 @@ function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");d
 function ok(t){const m=$("done");m.textContent=t||"";m.style.display=t?"block":"none";
   if(t)m.scrollIntoView({behavior:"smooth",block:"center"});}
 document.addEventListener("input",e=>{e.target.classList&&e.target.classList.remove("field-error");});
-function amountButtons(el,values,get,set,maxCents){
-  const max=maxCents??Infinity;
-  el.innerHTML=values.map(v=>{const dis=v*100>max;
-    return '<button type="button" data-v="'+v+'"'+(dis?" disabled":"")+
-      ' class="'+(!dis&&get()===v?"picked":"")+'">$'+v+"</button>";}).join("");
-  el.querySelectorAll("button:not(:disabled)").forEach(b=>b.onclick=()=>{set(+b.dataset.v);renderAmounts();});
+function amountButtons(el,values,get,set){
+  el.style.gridTemplateColumns="repeat("+Math.max(1,values.length)+",1fr)";
+  el.innerHTML=values.map(v=>'<button type="button" data-v="'+v+'"'+
+    ' class="'+(get()===v?"picked":"")+'">'+moneyC(Math.round(v*100))+"</button>").join("");
+  el.querySelectorAll("button").forEach(b=>b.onclick=()=>{set(+b.dataset.v);renderAmounts();});
 }
 const venmoCents=c=>c+Math.round(c*0.019)+10;
 function renderAmounts(){
   amountButtons($("goalAmounts"),[250,500,750,1000],()=>goal,v=>{goal=v;$("goalCustom").value="";});
-  amountButtons($("chipAmounts"),[25,50,100,150],()=>chip,v=>{chip=v;$("chipCustom").value="";},chipMaxCents());
+  amountButtons($("chipAmounts"),chipPresets(chipMaxCents()),()=>chip,v=>{chip=v;$("chipCustom").value="";});
   $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+moneyC(chip*100)+" chip in = "+moneyC(venmoCents(chip*100));
   $("chipBtn").textContent="Chip In "+moneyC(method==="venmo"?venmoCents(chip*100):chip*100);
   document.querySelectorAll("#payOptions button").forEach(b=>b.classList.toggle("picked",b.dataset.method===method));
@@ -442,14 +456,14 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261222f");
+  history.replaceState(null,"","group.html?v=20261222g");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
-  $(id).onclick=()=>{ location.href="index.html?v=20261222f"; }; });
+  $(id).onclick=()=>{ location.href="index.html?v=20261222g"; }; });
 
 // ---- chip in ----
 $("chipBtn").onclick=async()=>{
