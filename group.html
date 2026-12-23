@@ -57,6 +57,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .presets button.picked{border-color:#c2437f;background:#fdeef4}
 .qrbox{text-align:center;margin:14px 0}.qrbox img{max-width:260px;width:80%}
 .linkbtn{background:none;color:#14507a;text-decoration:underline;font-size:15px;padding:10px}
+textarea:disabled{background:#f0f0f0;color:#666;border-color:#ddd;cursor:not-allowed}
 </style></head><body>
 <div class="stripes"></div>
 <header><img src="logo.png" alt="Baby Central"><h1>Group Gifting</h1>
@@ -106,6 +107,10 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <input id="organizerPhone" type="tel" inputmode="tel">
 <label for="organizerEmail">Your email (optional)</label><input id="organizerEmail" type="email" inputmode="email">
 <label for="title">Group gift title</label><input id="title" placeholder="Sarah's Baby Gift">
+<label>Message (optional)</label>
+<div class="presets" id="startMsgPresets"></div>
+<textarea id="organizerMessage" rows="2" maxlength="240" placeholder="Enter message here"></textarea>
+<p class="hint">Only you write the message. People who chip in will see it, but cannot change it.</p>
 <label for="deadline">Finish by (optional — 14 days if blank)</label><input id="deadline" type="date">
 <label class="check"><input type="checkbox" id="confirmRecipient"><span>This is the right customer.</span></label>
 <p style="margin:16px 0 0"><button class="primary" id="createBtn">Create Group Gift</button></p>
@@ -133,7 +138,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <p style="margin:12px 0 0"><button class="green" id="goalAnotherGiftBtn" type="button">Send another gift</button></p>
 <button class="linkbtn" id="anotherNoBtn" type="button">Not now</button>
 </div>
-<p class="hint center">Upon verification, your friend gets one text with the gift amount, everyone's names &amp; messages.</p>
+<p class="hint center">Upon verification, your friend gets one text with the gift amount, everyone's names, and the organizer's message.</p>
 </section>
 
 <section class="card hidden" id="viewChip">
@@ -151,9 +156,9 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <label for="chipPhone">Your cell number (if we need to contact you about this payment)</label>
 <input id="chipPhone" type="tel" inputmode="tel">
 <label for="chipEmail">Your email (optional, for receipt)</label><input id="chipEmail" type="email" inputmode="email">
-<label>Message (optional)</label>
-<div class="presets" id="msgPresets"></div>
-<textarea id="chipMessage" rows="2" maxlength="240" placeholder="Enter message here"></textarea>
+<label for="chipMessage">Message</label>
+<textarea id="chipMessage" rows="2" maxlength="240" placeholder="No message from organizer" disabled></textarea>
+<p class="hint">Organizer created this message. It cannot be changed.</p>
 <label>How do you want to pay?</label>
 <div class="payopts" id="payOptions">
 <button type="button" data-method="stripe" class="picked">Card, Apple Pay, or Google Pay<small>Pay securely online</small></button>
@@ -231,7 +236,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 // Mike Dec 21 2026: no emoji in gift messages/title (they can break
 // the Lightspeed note). Strip as typed/pasted; backend strips again.
 const stripEmoji=s=>s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu,"");
-["chipMessage","title"].forEach(id=>{const el=$(id);if(el)el.addEventListener("input",()=>{
+["organizerMessage","title"].forEach(id=>{const el=$(id);if(el)el.addEventListener("input",()=>{
   const stripped=stripEmoji(el.value);if(stripped!==el.value)el.value=stripped;});});
 async function api(action,body){
   const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
@@ -257,7 +262,7 @@ async function giveByYourself(btn){
     name:(chipView?$("chipName").value:$("organizer").value).trim(),
     phone:(chipView?$("chipPhone").value:$("organizerPhone").value).trim(),
     email:(chipView?$("chipEmail").value:$("organizerEmail").value).trim(),
-    message:chipView?$("chipMessage").value.trim():""};
+    message:chipView?"":$("organizerMessage").value.trim()};
   try{sessionStorage.setItem("bc_gift_carry_v1",JSON.stringify(carry));}catch(e){}
   // Always mint a FRESH token when we know the group: the search token
   // in selectionToken was already consumed by group-create (or may be
@@ -394,9 +399,9 @@ $("chipCustom").addEventListener("change",checkChipOverMax);
 document.querySelectorAll("#payOptions button").forEach(b=>b.onclick=()=>{method=b.dataset.method;renderAmounts();});
 ["Mabrook on your baby","Mazal Tov on your baby","Congratulations on your baby","Best wishes","Write my own"]
 .forEach(t=>{const b=document.createElement("button");b.type="button";b.textContent=t;
-  b.onclick=()=>{document.querySelectorAll("#msgPresets button").forEach(x=>x.classList.toggle("picked",x===b));
-    $("chipMessage").value=t==="Write my own"?"":t;$("chipMessage").focus();};
-  $("msgPresets").appendChild(b);});
+  b.onclick=()=>{document.querySelectorAll("#startMsgPresets button").forEach(x=>x.classList.toggle("picked",x===b));
+    $("organizerMessage").value=t==="Write my own"?"":t;$("organizerMessage").focus();};
+  $("startMsgPresets").appendChild(b);});
 
 // ---- start ----
 async function search(body,field){
@@ -459,6 +464,7 @@ $("createBtn").onclick=async()=>{
     const payload={selectionToken,goalCents:Math.round(goal*100),
       organizerName:$("organizer").value.trim(),organizerPhone:$("organizerPhone").value,
       organizerEmail:$("organizerEmail").value.trim(),title:$("title").value.trim(),
+      organizerMessage:$("organizerMessage").value.trim(),
       deadline:$("deadline").value?new Date($("deadline").value+"T23:59:59").toISOString():"",
       recipientCell:$("recipientCell").value,confirmRecipient:true};
     let d;
@@ -492,13 +498,14 @@ function renderGroup(){
   $("deadlineText").textContent=group.deadlineAt?
     "Finish by "+new Date(group.deadlineAt).toLocaleDateString():"";
   $("contributors").innerHTML=(group.contributors||[]).map(c=>
-    '<div class="row"><span>'+esc(c.name)+(c.message?'<small>"'+esc(c.message)+'"</small>':"")+
+    '<div class="row"><span>'+esc(c.name)+
     "</span><strong>"+esc(c.amount)+"</strong></div>").join("")+
     (group.pendingCount?'<p class="hint center">'+group.pendingCount+" payment(s) waiting for staff to check.</p>":"");
   const link=location.origin+location.pathname+"?g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
+  $("chipMessage").value=group.organizerMessage||"";
   $("chipTitle").textContent="Chip In — "+group.title;
   $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+group.remaining+" to go";
   $("goChipBtn").classList.toggle("hidden",group.status!=="open"||!!group.archived);
@@ -522,7 +529,8 @@ $("createAnotherBtn").onclick=()=>{
   group=null;groupCode="";selectionToken="";pickedName="";pendingChip=null;goal=100;
   $("friendCell").value="";$("friendName").value="";$("friendResult").innerHTML="";
   $("notFound").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
-  $("recipientCell").value="";$("goalCustom").value="";$("title").value="";
+  $("recipientCell").value="";$("goalCustom").value="";$("title").value="";$("organizerMessage").value="";
+  document.querySelectorAll("#startMsgPresets button").forEach(x=>x.classList.remove("picked"));
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
@@ -551,8 +559,7 @@ $("chipBtn").onclick=async()=>{
   try{
     const d=await api("group-chip",{code:groupCode,amountCents:Math.round(chip*100),
       paymentMethod:method,contributorName:$("chipName").value.trim(),
-      contributorPhone:$("chipPhone").value,contributorEmail:$("chipEmail").value.trim(),
-      message:$("chipMessage").value.trim()});
+      contributorPhone:$("chipPhone").value,contributorEmail:$("chipEmail").value.trim()});
     if(method==="stripe"){location.href=d.checkoutUrl;return;}
     pendingChip=d;savePendingManual(d,$("chipPhone").value);
     $("payTitle").textContent=method==="venmo"?"Pay with Venmo":"Pay with Zelle";
