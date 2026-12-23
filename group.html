@@ -57,7 +57,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .presets button.picked{border-color:#c2437f;background:#fdeef4}
 .qrbox{text-align:center;margin:14px 0}.qrbox img{max-width:260px;width:80%}
 .linkbtn{background:none;color:#14507a;text-decoration:underline;font-size:15px;padding:10px}
-textarea:disabled{background:#f0f0f0;color:#666;border-color:#ddd;cursor:not-allowed}
+textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-allowed;opacity:1;-webkit-text-fill-color:#555}
 </style></head><body>
 <div class="stripes"></div>
 <header><img src="logo.png" alt="Baby Central"><h1>Group Gifting</h1>
@@ -157,7 +157,7 @@ textarea:disabled{background:#f0f0f0;color:#666;border-color:#ddd;cursor:not-all
 <input id="chipPhone" type="tel" inputmode="tel">
 <label for="chipEmail">Your email (optional, for receipt)</label><input id="chipEmail" type="email" inputmode="email">
 <label for="chipMessage">Message</label>
-<textarea id="chipMessage" rows="2" maxlength="240" placeholder="No message from organizer" disabled></textarea>
+<textarea id="chipMessage" rows="2" maxlength="240" placeholder="No message from organizer" disabled readonly aria-readonly="true"></textarea>
 <p class="hint">Organizer created this message. It cannot be changed.</p>
 <label>How do you want to pay?</label>
 <div class="payopts" id="payOptions">
@@ -475,7 +475,7 @@ $("createBtn").onclick=async()=>{
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
     groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
-    history.replaceState(null,"","group.html?g="+groupCode);
+    history.replaceState(null,"","group.html?v=20261223grey&g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
   $("createBtn").disabled=false;
@@ -501,11 +501,11 @@ function renderGroup(){
     '<div class="row"><span>'+esc(c.name)+
     "</span><strong>"+esc(c.amount)+"</strong></div>").join("")+
     (group.pendingCount?'<p class="hint center">'+group.pendingCount+" payment(s) waiting for staff to check.</p>":"");
-  const link=location.origin+location.pathname+"?g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261223grey&g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
-  $("chipMessage").value=group.organizerMessage||"";
+  $("chipMessage").value=group.organizerMessage||"";$("chipMessage").disabled=true;$("chipMessage").readOnly=true;
   $("chipTitle").textContent="Chip In — "+group.title;
   $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+group.remaining+" to go";
   $("goChipBtn").classList.toggle("hidden",group.status!=="open"||!!group.archived);
@@ -518,11 +518,11 @@ async function loadGroup(){
   catch(e){err(e.message);show("Start");}
 }
 $("copyLinkBtn").onclick=async()=>{
-  const link=location.origin+location.pathname+"?g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261223grey&g="+groupCode;
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
-$("goChipBtn").onclick=()=>{err("");ok("");clampChipToMax();renderAmounts();show("Chip");};
+$("goChipBtn").onclick=()=>{err("");ok("");$("chipMessage").disabled=true;$("chipMessage").readOnly=true;$("chipMessage").value=(group&&group.organizerMessage)||"";clampChipToMax();renderAmounts();show("Chip");};
 $("anotherNoBtn").onclick=()=>{anotherDismissedFor=groupCode;$("anotherGroup").classList.add("hidden");};
 $("createAnotherBtn").onclick=()=>{
   err("");ok("");
@@ -534,7 +534,7 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261222j");
+  history.replaceState(null,"","group.html?v=20261223grey");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
