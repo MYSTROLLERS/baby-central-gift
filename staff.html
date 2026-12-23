@@ -537,7 +537,7 @@ function birthCard(r){
       esc(r.coupon||amt)+" gift card · purchase $100 or more · expires "+
       esc(fmtDate(r.couponExpiresAt))+" (staff rule)</div>";
     if(parentsDone){
-      const first=String(r.parentName||"").split(" ")[0];
+      const first=String(r.parentName||"");
       const text="Congratulations "+first+"! 🎉 Your Baby Central welcome gift card code is "+
         r.couponCode+" ("+(r.coupon||amt)+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+". Baby Central, 2436 McDonald Ave, 718-372-2229";
       const wa="🎉 Mazal tov "+first+" on your "+({twins_boys:"twin boys",twins_girls:"twin girls",twins_boy_girl:"twin boy and girl",twins:"twins",girl:"baby girl",boy:"baby boy"}[r.kind]||"new baby")+(r.babyName?" "+r.babyName:"")+
