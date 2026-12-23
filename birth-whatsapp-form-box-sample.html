@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<script>
+/* Force-fresh (Mike Dec 22 2026, Dell showed old cached page):
+   GitHub Pages sends Cache-Control max-age=600 and meta no-cache is
+   ignored for the main document, so a plain birth.html can sit stale
+   up to 10 min (longer in an open tab / bfcache). If this load is not
+   the current version, reload ONCE with ?v=current (sessionStorage
+   guard = no loop). QR/plain links stay valid: they land here and
+   self-bust. Bump CURRENT with every publish. */
+(function(){
+  var CURRENT='20261222ar';
+  try{
+    var u=new URL(location.href);
+    if(u.searchParams.get('v')!==CURRENT && sessionStorage.getItem('bcBirthBust')!==CURRENT){
+      sessionStorage.setItem('bcBirthBust',CURRENT);
+      u.searchParams.set('v',CURRENT);
+      location.replace(u.toString());
+      return;
+    }
+  }catch(e){}
+  window.addEventListener('pageshow',function(ev){
+    if(ev.persisted){ try{
+      if(sessionStorage.getItem('bcBirthBf')!==CURRENT){sessionStorage.setItem('bcBirthBf',CURRENT);location.reload();}
+    }catch(e){} }
+  });
+})();
+</script>
+<!-- BABY gift card, birth date MM-DD-YYYY v=20261222ar -->
+<title>SAMPLE — We Had Our Baby! + WhatsApp box — Baby Central</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#fff8fb;color:#26324a;min-height:100vh}
+  .stripes{height:18px;background:repeating-linear-gradient(90deg,#f7a8c4 0 34px,#7fc8e8 34px 68px,#f9d976 68px 102px,#9fe3c0 102px 136px)}
+  .wrap{max-width:640px;margin:0 auto;padding:22px 18px 40px}
+  .sample{display:block;text-align:center;background:#26324a;color:#fff;font-weight:800;letter-spacing:.06em;font-size:14px;padding:10px 12px;border-radius:12px;margin-bottom:18px}
+  .panel{background:#fff;border:3px solid #f3d7e4;border-radius:24px;padding:26px 22px 28px;box-shadow:0 10px 30px rgba(38,50,74,.08)}
+  .logo{display:block;width:190px;height:auto;object-fit:contain;margin:0 auto 10px;border-radius:18px}
+  h1{text-align:center;font-size:38px;line-height:1.08;color:#26324a}
+  .sub{text-align:center;font-size:19px;color:#5b6b87;margin:10px 0 6px;line-height:1.35}
+  .dots{text-align:center;font-size:20px;letter-spacing:8px;margin:8px 0 18px}
+  label{display:block;font-size:17px;font-weight:700;margin:18px 0 8px}
+  input[type=text],input[type=tel]{width:100%;font-size:19px;padding:16px;border:2px solid #d9e2ef;border-radius:14px;background:#fbfdff;color:#26324a}
+  input:focus{outline:3px solid #7fc8e8;border-color:#7fc8e8}
+  .choices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .choices.who{grid-template-columns:1fr 1fr}
+  .choice{font-size:18px;font-weight:800;padding:16px 6px;border:2px solid #d9e2ef;border-radius:14px;background:#fbfdff;color:#26324a;cursor:pointer;min-height:60px}
+  .choice.boy{border-color:#7fc8e8}.choice.girl{border-color:#f7a8c4}.choice.twins{border-color:#f0c94e}
+  .choices.twins-open{grid-template-columns:1fr}
+  .choices.twins-open .choice.boy,.choices.twins-open .choice.girl{display:none}
+  .twin-back{display:none;margin:10px auto 0;border:0;background:none;color:#5b6b87;font-size:15px;font-weight:700;text-decoration:underline;cursor:pointer;padding:6px}
+  .subchoices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
+  .choice.sub{font-size:15px;padding:14px 4px;min-height:56px}
+  .choice.twins-boys{border-color:#7fc8e8}.choice.twins-girls{border-color:#f7a8c4}.choice.twins-boy-girl{border-color:#f0c94e}
+  .choice.on{color:#26324a;border-width:3px;background:#fff8e6;border-color:#e8b93e}
+  .choice.on:after{content:" \2713";font-weight:900}
+  .choice.boy.on,.choice.twins-boys.on{background:#dff2fd;border-color:#2f9be8}
+  .choice.boy.on:after,.choice.twins-boys.on:after{color:#1b7fc1}
+  .choice.girl.on,.choice.twins-girls.on{background:#ffe3ef;border-color:#f06ba8}
+  .choice.girl.on:after,.choice.twins-girls.on:after{color:#d6337a}
+  .choice.twins.on{background:linear-gradient(90deg,#ffe3ef 0 50%,#dff2fd 50% 100%);border-color:#e8b93e}
+  .choice.twins.on:after{color:#b8860b}
+  .choice.twins-boy-girl.on{background:linear-gradient(90deg,#dff2fd 0 50%,#ffe3ef 50% 100%);border-color:#e8b93e}
+  .choice.twins-boy-girl.on:after{color:#b8860b}
+  .heart{display:inline-block;position:relative;width:15px;height:15px;margin:0 9px 2px 3px;transform:rotate(45deg);vertical-align:middle;border-radius:2px}
+  .heart:before,.heart:after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:inherit}
+  .heart:before{left:-8px;top:0}.heart:after{left:0;top:-8px}
+  .heart.blue{background:#2f9be8}.heart.pink{background:#f06ba8}
+  .heart.sm{width:12px;height:12px;margin:0 7px 1px 2px}
+  .heart.sm:before,.heart.sm:after{width:12px;height:12px}
+  .heart.sm:before{left:-6px}.heart.sm:after{top:-6px}
+  .check{display:flex;gap:14px;align-items:flex-start;background:#fff8fb;border:2px solid #f3d7e4;border-radius:14px;padding:16px;margin-top:14px;cursor:pointer}
+  .check input{width:28px;height:28px;flex:0 0 28px;margin-top:2px;accent-color:#e85d92}
+  .check span{font-size:17px;line-height:1.4;font-weight:600}
+  .send{display:block;width:100%;margin-top:24px;font-size:22px;font-weight:900;padding:19px;border:0;border-radius:16px;background:#e85d92;color:#fff;cursor:pointer;box-shadow:0 8px 20px rgba(232,93,146,.35)}
+  .gift{border:2px dashed #e85d92;background:#fff7fa;border-radius:16px;padding:16px;margin:4px 0 6px;text-align:center}
+  .gift b{font-size:20px;color:#26324a}.gift p{font-size:15px;color:#5b6b87;line-height:1.45;margin-top:6px}
+  .wa{display:block;text-align:center;background:#25d366;color:#063b2a;font-size:19px;font-weight:900;padding:17px;border-radius:16px;text-decoration:none;margin-top:20px}
+  .couponbox{background:#eefaf2;border:2px solid #a8dfc5;border-radius:16px;padding:16px;margin-top:18px;font-size:17px;line-height:1.5;color:#14532d}
+  .small{text-align:center;color:#5b6b87;font-size:14px;margin-top:14px;line-height:1.45}
+  #thanks{display:none;text-align:center;padding:14px 4px 4px}
+  #thanks .big{font-size:56px;margin:6px 0}
+  #thanks h2{font-size:36px;line-height:1.12}
+  #thanks p{font-size:19px;color:#5b6b87;line-height:1.5;margin-top:14px}
+  .again{margin-top:24px;font-size:17px;font-weight:800;padding:15px 22px;border-radius:14px;border:2px solid #26324a;background:#fff;color:#26324a;cursor:pointer}
+
+  .ic{display:inline-block;width:22px;height:22px;vertical-align:-4px;margin:0 2px;flex:0 0 auto}
+  .ic-lg{width:34px;height:34px;vertical-align:-6px}
+  .ic-xl{width:64px;height:64px;vertical-align:middle}
+  .ic-sm{width:18px;height:18px;vertical-align:-3px}
+  html,body{overflow-x:hidden;max-width:100%}
+  img{max-width:100%}
+  .wrap{width:100%}
+  h1{font-size:clamp(28px,8vw,46px);overflow-wrap:break-word}
+  .gift b{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;line-height:1.3}
+  .dots{display:flex;justify-content:center;gap:10px}
+  .dots .ic{width:24px;height:24px}
+  .choice{min-width:0;overflow-wrap:break-word}
+  .send,.wa{white-space:normal;overflow-wrap:break-word;line-height:1.3}
+  @media(max-width:420px){.wrap{padding:14px 10px 30px}.panel{padding:20px 14px 22px}.sub{font-size:17px}.gift b{font-size:18px}.send{font-size:20px}}
+  @media(min-width:700px){h1{font-size:46px}body.friend-mode h1{font-size:38px}.panel{padding:34px 38px 36px}}
+
+  /* ar no-jump parent/friend: keep party icon, friend heading smaller one line */
+  h1{height:54px;display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+  #mainHeading{white-space:nowrap}
+  h1 .ic-lg{flex:0 0 auto}
+  body.friend-mode h1{font-size:clamp(22px,6.3vw,38px)}
+  .choices.who .choice{height:60px;white-space:nowrap}
+  .gift{display:flex;flex-direction:column;justify-content:center;min-height:164px}
+  .gift b{min-height:78px;align-content:center}
+  #giftText{min-height:44px;display:flex;align-items:center;justify-content:center}
+  #friendFields{max-height:0;opacity:0;overflow:hidden;visibility:hidden;transition:max-height .35s ease,opacity .25s ease,visibility .35s}
+  body.friend-mode #friendFields{max-height:240px;opacity:1;visibility:visible}
+  #parentConfirmWrap,#tvWrap,#whatsappWrap,#welcomeWrap{max-height:180px;overflow:hidden;transition:max-height .35s ease,opacity .25s ease,padding .35s ease,margin .35s ease,border-width .35s ease,visibility .35s}
+  body.friend-mode #parentConfirmWrap,body.friend-mode #tvWrap,body.friend-mode #whatsappWrap,body.friend-mode #welcomeWrap{max-height:0;opacity:0;visibility:hidden;padding-top:0;padding-bottom:0;margin-top:0;border-width:0}
+  @media(max-width:600px){h1{height:40px}.gift{min-height:255px}.gift b{min-height:117px}#giftText{min-height:66px}}
+  @media(max-width:380px){.gift{min-height:277px}#giftText{min-height:88px}}
+  @media(max-width:340px){.gift{min-height:324px}.gift b{min-height:141px}#giftText{min-height:110px}}
+  @media(prefers-reduced-motion:reduce){#friendFields,#parentConfirmWrap,#tvWrap,#whatsappWrap,#welcomeWrap{transition:none}}
+
+  /* SAMPLE Dec 23 2026: WhatsApp join box ONLY on congratulations (thanks) page */
+  .wajoin{background:#e9f9ef;border:3px solid #25d366;border-radius:18px;padding:18px 16px 16px;margin:18px 0 4px;text-align:center}
+  .wajoin h2{font-size:25px;line-height:1.15;color:#063b2a;display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap}
+  .wajoin p{font-size:16.5px;color:#33513f;line-height:1.45;margin:9px 0 14px}
+  .wajoin .wa{margin-top:0;font-size:20px;padding:16px 12px;box-shadow:0 8px 20px rgba(37,211,102,.35)}
+  .wajoin small{display:block;color:#5b6b87;font-size:13.5px;margin-top:9px;line-height:1.4}
+  .wa-ic{width:34px;height:34px;flex:0 0 auto}
+  #thanks .wajoin h2{font-size:22px;flex-wrap:nowrap}
+
+  /* SAMPLE Dec 23 2026: simple WhatsApp box on form page too */
+  .waform{display:flex;align-items:center;gap:12px;background:#e9f9ef;border:2px solid #25d366;border-radius:16px;padding:13px 14px;margin:16px 0 2px;text-align:left}
+  .waform .wa-ic{width:38px;height:38px}
+  .waform .t{flex:1;min-width:0}
+  .waform b{display:block;font-size:18px;color:#063b2a;line-height:1.2}
+  .waform span{display:block;font-size:14.5px;color:#33513f;line-height:1.35;margin-top:2px}
+  .waform a{flex:0 0 auto;background:#25d366;color:#fff;font-weight:800;font-size:16px;text-decoration:none;border-radius:999px;padding:11px 18px;box-shadow:0 5px 14px rgba(37,211,102,.35)}
+</style>
+</head>
+<body>
+<div class="stripes"></div>
+<div class="wrap">
+  <div class="panel">
+    <img class="logo" src="data:image/jpeg;base64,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" alt="Baby Central logo">
+    <div id="form">
+      <h1><span id="mainHeading">We Had Our Baby!</span> <svg class="ic ic-lg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20 9.5 9.5 14.5 14.5z" fill="#f9d976"/><path d="M4 20 9.5 9.5l2.5 2.5L6.5 20z" fill="#f0c94e"/><circle cx="17" cy="5" r="1.8" fill="#e85d92"/><circle cx="20.5" cy="10" r="1.5" fill="#2f9be8"/><circle cx="13" cy="3.5" r="1.4" fill="#7ed3a5"/><path d="M15 8c1.5.3 2.5 1.3 2.8 2.8M11 6c1.2-.8 2.6-.9 3.9-.3" stroke="#e85d92" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></h1>
+      <p class="sub">Tell Baby Central your happy news.<br>We would love to celebrate with you!</p>
+      <div class="dots"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#f06ba8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#2f9be8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#f0c94e" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#3fbf7f" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg></div>
+      <label>Who is filling this out?</label>
+      <div class="choices who">
+        <button type="button" class="choice" id="whoParent" onclick="pickWho('parent')">I am the parent</button>
+        <button type="button" class="choice" id="whoFriend" onclick="pickWho('friend')">I am a friend</button>
+      </div>
+      <div class="gift" id="giftBox"><b><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="8" width="18" height="4" rx="1" fill="#e85d92"/><rect x="5" y="12" width="14" height="9" rx="1" fill="#f7a8c4"/><rect x="11" y="8" width="2" height="13" fill="#f9d976"/><path d="M12 8c-4 0-5-1.2-5-2.6C7 3.9 8.2 3 9.4 3.6 11 4.4 12 8 12 8zm0 0c4 0 5-1.2 5-2.6 0-1.5-1.2-2.4-2.4-1.8C13 4.4 12 8 12 8z" fill="#2f9be8"/></svg><span id="giftTitle">Tell us your baby arrived and get a<br>FREE $10 gift card!</span></b>
+      <p id="giftText">For babies born in the last 30 days. Twins get $20. For parents only. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.</p></div>
+
+      <div class="waform" id="waFormBox">
+        <svg class="wa-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#25d366"/><path d="M12 5.2a6.6 6.6 0 0 0-5.6 10L5.2 18.8l3.7-1.2A6.6 6.6 0 1 0 12 5.2z" fill="#fff"/><path d="M9.6 8.6c.2-.4.5-.5.8-.5h.6c.3 0 .5.2.6.5l.3 1.1c.1.3 0 .5-.2.8l-.4.5c.5 1 1.3 1.8 2.3 2.3l.5-.4c.3-.2.5-.3.8-.2l1.1.3c.3.1.5.3.5.6v.6c0 .3-.2.6-.6.8-2.9.8-6.9-3.2-6.1-6.1 0-.2.1-.3.2-.3z" fill="#128c4a"/></svg>
+        <div class="t"><b>See who had a baby!</b><span>Follow <b style="display:inline;font-size:14.5px">Baby Central Babies</b> on WhatsApp.</span></div>
+        <a href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow</a>
+      </div>
+
+      <label for="parent">Parents' names</label>
+      <input id="parent" type="text" placeholder="Both parents' names" autocomplete="name">
+      <label for="cell" id="cellLabel">Cell number</label>
+      <input id="cell" type="tel" placeholder="Your cell number" autocomplete="tel" inputmode="tel">
+      <div id="friendFields">
+        <label for="friendName">Your name (friend)</label>
+        <input id="friendName" type="text" placeholder="Your name" autocomplete="name">
+        <label for="friendCell">Your cell number (friend)</label>
+        <input id="friendCell" type="tel" placeholder="Your cell number" autocomplete="tel" inputmode="tel">
+      </div>
+      <label for="baby">Baby's name (Optional)</label>
+      <input id="baby" type="text" placeholder="Baby's name">
+      <label>Boy, girl, or twins?</label>
+      <div class="choices" id="mainChoices">
+        <button type="button" class="choice boy" data-kind="boy" onclick="pick(this)"><span class="heart blue" aria-hidden="true"></span>Boy</button>
+        <button type="button" class="choice girl" data-kind="girl" onclick="pick(this)"><span class="heart pink" aria-hidden="true"></span>Girl</button>
+        <button type="button" class="choice twins" data-kind="twins" onclick="pick(this)"><span class="heart sm pink" aria-hidden="true"></span><span class="heart sm blue" aria-hidden="true"></span>Twins</button>
+      </div>
+      <div class="subchoices" id="twinChoices" style="display:none">
+        <button type="button" class="choice sub twins-boys" data-kind="twins_boys" onclick="pick(this)"><span class="heart sm blue" aria-hidden="true"></span><span class="heart sm blue" aria-hidden="true"></span>Twin boys</button>
+        <button type="button" class="choice sub twins-girls" data-kind="twins_girls" onclick="pick(this)"><span class="heart sm pink" aria-hidden="true"></span><span class="heart sm pink" aria-hidden="true"></span>Twin girls</button>
+        <button type="button" class="choice sub twins-boy-girl" data-kind="twins_boy_girl" onclick="pick(this)"><span class="heart sm blue" aria-hidden="true"></span><span class="heart sm pink" aria-hidden="true"></span>Twin boy + girl</button>
+      </div>
+      <button type="button" class="twin-back" id="twinBack" onclick="resetKind()">← Change — back to Boy / Girl / Twins</button>
+      <label for="date">Birth date</label>
+      <input id="date" type="text" placeholder="MM-DD-YYYY" inputmode="numeric" autocomplete="bday" maxlength="10" pattern="[0-9]{2}-[0-9]{2}-[0-9]{4}" aria-describedby="dateHint">
+      <p id="dateHint" style="color:#5b6b87;font-size:15px;margin-top:7px">Example: 12-24-2026. For babies born in the last 30 days.</p>
+      <label class="check" id="parentConfirmWrap"><input id="parentConfirm" type="checkbox"><span><b>I am the parent.</b> The welcome gift card goes to the parents only, matched by name + cell number.</span></label>
+      <label class="check" id="tvWrap"><input id="tv" type="checkbox" checked><span>Put our baby on the Babies TV board in the store</span></label>
+      <label class="check" id="whatsappWrap" style="background:#f0fdf4;border-color:#a8dfc5"><input id="whatsapp" type="checkbox"><span>Yes — post our baby announcement on the Baby Central WhatsApp Channel<br><small style="color:#5b6b87">Only if checked. Names only. Your phone number is never shown.</small></span></label>
+      <label class="check" id="welcomeWrap"><input id="welcome" type="checkbox" checked><span>Text me congratulations + my BABY gift card code</span></label>
+      <div id="err" style="display:none;background:#ffe3e3;border:2px solid #e85d5d;color:#7a1f1f;border-radius:14px;padding:14px 16px;margin-top:18px;font-size:17px;font-weight:700"></div><button class="send" id="sendBtn" onclick="sendIt()"><span id="sendLabel">Send Our Happy News</span> <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="5" width="19" height="14" rx="2" fill="#fff"/><path d="M3 7l9 6 9-6" stroke="#e85d92" stroke-width="2" fill="none" stroke-linecap="round"/></svg></button>
+      <p class="small">Gift card is made after staff approval — usually same day the store is open.</p>
+    </div>
+    <div id="thanks">
+      <div class="big"><svg class="ic ic-lg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20 9.5 9.5 14.5 14.5z" fill="#f9d976"/><path d="M4 20 9.5 9.5l2.5 2.5L6.5 20z" fill="#f0c94e"/><circle cx="17" cy="5" r="1.8" fill="#e85d92"/><circle cx="20.5" cy="10" r="1.5" fill="#2f9be8"/><circle cx="13" cy="3.5" r="1.4" fill="#7ed3a5"/><path d="M15 8c1.5.3 2.5 1.3 2.8 2.8M11 6c1.2-.8 2.6-.9 3.9-.3" stroke="#e85d92" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg><svg class="ic ic-xl" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5" fill="#ffe3ef"/><path d="M12 3.8c1.8-.6 3.4.6 3.4 2.1" stroke="#e85d92" stroke-width="1.8" fill="none" stroke-linecap="round"/><circle cx="9" cy="11.5" r="1.1" fill="#26324a"/><circle cx="15" cy="11.5" r="1.1" fill="#26324a"/><path d="M9.5 15c1.5 1.2 3.5 1.2 5 0" stroke="#26324a" stroke-width="1.6" fill="none" stroke-linecap="round"/><circle cx="7" cy="14" r="1.4" fill="#f7a8c4"/><circle cx="17" cy="14" r="1.4" fill="#f7a8c4"/></svg><svg class="ic ic-lg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20 9.5 9.5 14.5 14.5z" fill="#f9d976"/><path d="M4 20 9.5 9.5l2.5 2.5L6.5 20z" fill="#f0c94e"/><circle cx="17" cy="5" r="1.8" fill="#e85d92"/><circle cx="20.5" cy="10" r="1.5" fill="#2f9be8"/><circle cx="13" cy="3.5" r="1.4" fill="#7ed3a5"/><path d="M15 8c1.5.3 2.5 1.3 2.8 2.8M11 6c1.2-.8 2.6-.9 3.9-.3" stroke="#e85d92" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></div>
+      <h2>Congratulations!</h2>
+      <p id="thanksText">We got your happy news.<br>Our staff has been notified.<br>We are so happy for your family! <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#f06ba8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg> <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#2f9be8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg></p>
+      <div class="couponbox" id="couponBox"><b>Your welcome gift card:</b> staff will check, then text your gift card code. Use it like a gift card on a purchase
+      of $100 or more, within 60 days. Cannot be combined with other offers.</div>
+      <div id="friendGiftBtns" style="display:none;margin-top:18px">
+        <p style="font-weight:800;font-size:18px;margin:0 0 10px">Want to send the parents a gift too?</p>
+        <a class="wa" id="friendGroupBtn" href="send.html?v=20261222ar&gift=group" style="background:#e4dcfb;color:#3b2166;border:2px solid #b7a6ea"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.2" fill="#6d4fc2"/><path d="M2.5 20c.6-3.4 3.2-5 6.5-5s5.9 1.6 6.5 5z" fill="#6d4fc2"/><circle cx="17" cy="9" r="2.6" fill="#e75480"/><path d="M16 15.2c2.8.2 4.8 1.7 5.4 4.8h-4.2c-.3-2-1-3.6-2.2-4.7z" fill="#e75480"/></svg> Start Group Gift for the parents</a>
+        <a class="wa" id="friendSingleBtn" href="send.html?v=20261222ar&gift=single" style="background:#fbd3e0;color:#6b1837;border:2px solid #efa8c2;margin-top:10px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="8" width="18" height="4" rx="1" fill="#c73a6b"/><rect x="5" y="12" width="14" height="9" rx="1" fill="#fff"/><rect x="11" y="8" width="2" height="13" fill="#f0c94e"/><path d="M12 8c-4 0-5-1.2-5-2.6C7 3.9 8.2 3 9.4 3.6 11 4.4 12 8 12 8zm0 0c4 0 5-1.2 5-2.6 0-1.5-1.2-2.4-2.4-1.8C13 4.4 12 8 12 8z" fill="#c73a6b"/></svg> Send gift myself</a>
+        <p class="small">We fill in the parents for you when we can — just tap the right account.</p>
+      </div>
+      <div class="wajoin" style="text-align:center">
+        <h2><svg class="wa-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#25d366"/><path d="M12 5.2a6.6 6.6 0 0 0-5.6 10L5.2 18.8l3.7-1.2A6.6 6.6 0 1 0 12 5.2z" fill="#fff"/><path d="M9.6 8.6c.2-.4.5-.5.8-.5h.6c.3 0 .5.2.6.5l.3 1.1c.1.3 0 .5-.2.8l-.4.5c.5 1 1.3 1.8 2.3 2.3l.5-.4c.3-.2.5-.3.8-.2l1.1.3c.3.1.5.3.5.6v.6c0 .3-.2.6-.6.8-2.9.8-6.9-3.2-6.1-6.1 0-.2.1-.3.2-.3z" fill="#128c4a"/></svg><span>See your baby posted!</span></h2>
+        <p>Follow <b>Baby Central Babies</b> on WhatsApp so you see your announcement — and see who else had a baby.<br>Only Baby Central posts. No one can see your number.</p>
+        <a class="wa" href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow on WhatsApp</a>
+        <small>Tap the green button, then tap Follow in WhatsApp. That's it.</small>
+      </div>
+      <button class="again" onclick="back()">← Back to the form</button>
+    </div>
+  </div>
+</div>
+<div class="stripes"></div>
+<script>
+var kind="";var twinsOpen=false;var submittedBy="";
+function pickWho(w){submittedBy=w;var friend=w==='friend';
+ document.getElementById('whoParent').classList.toggle('on',!friend);
+ document.getElementById('whoFriend').classList.toggle('on',friend);
+ document.body.classList.toggle('friend-mode',friend);
+ if(friend){['parentConfirm','tv','whatsapp','welcome'].forEach(function(id){
+   document.getElementById(id).checked=false;});}
+ document.getElementById('cellLabel').textContent=friend?"Parents' cell number (Optional)":"Cell number";
+ document.getElementById('cell').placeholder=friend?"Parents' cell number (optional)":"Your cell number";
+ document.getElementById('mainHeading').textContent=friend?'My Friend Had a Baby!':'We Had Our Baby!';
+ document.getElementById('giftTitle').innerHTML=friend?"Tell us your Friends baby arrived and get a<br>FREE $5 gift card<br>And parents will get a FREE $10 Gift card":"Tell us your baby arrived and get a<br>FREE $10 gift card!";
+ document.getElementById('giftText').textContent=friend?"For babies born in the last 30 days. Twins get $20. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.":"For babies born in the last 30 days. Twins get $20. For parents only. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.";}
+function showTwins(){document.getElementById('mainChoices').classList.add('twins-open');
+ document.getElementById('twinChoices').style.display='grid';document.getElementById('twinBack').style.display='block'}
+function resetKind(){kind="";twinsOpen=false;document.getElementById('mainChoices').classList.remove('twins-open');
+ document.getElementById('twinChoices').style.display='none';document.getElementById('twinBack').style.display='none';
+ document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')})}
+function pick(btn){var k=btn.dataset.kind;
+ if(k==='twins'){twinsOpen=true;kind="";showTwins();
+  document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');return}
+ if(k.indexOf('twins_')===0){twinsOpen=true;kind=k;showTwins();
+  document.querySelectorAll('.choice.sub').forEach(function(b){b.classList.remove('on')});
+  document.querySelector('.choice.twins').classList.add('on');btn.classList.add('on');return}
+ twinsOpen=false;kind=k;document.getElementById('mainChoices').classList.remove('twins-open');
+ document.getElementById('twinChoices').style.display='none';document.getElementById('twinBack').style.display='none';
+ document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on')}
+function showErr(m){var e=document.getElementById('err');e.textContent=m;e.style.display='block';e.scrollIntoView({behavior:'smooth',block:'center'})}
+var PAGE_VERSION='20261222ar';
+function formatBirthDate(value){
+  var raw=String(value||'').trim();
+  var iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(iso)return iso[2]+'-'+iso[3]+'-'+iso[1];
+  var digits=raw.replace(/\D/g,'').slice(0,8);
+  if(digits.length<=2)return digits;
+  if(digits.length<=4)return digits.slice(0,2)+'-'+digits.slice(2);
+  return digits.slice(0,2)+'-'+digits.slice(2,4)+'-'+digits.slice(4);
+}
+function parseBirthDate(value,now){
+  var m=String(value||'').trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if(!m)return{error:'Please enter birth date as MM-DD-YYYY. Example: 12-24-2026.'};
+  var month=Number(m[1]),day=Number(m[2]),year=Number(m[3]);
+  var d=new Date(year,month-1,day);
+  if(year<2000||d.getFullYear()!==year||d.getMonth()!==month-1||d.getDate()!==day)
+    return{error:'Please enter a real birth date as MM-DD-YYYY. Example: 12-24-2026.'};
+  var today=now?new Date(now):new Date();today.setHours(23,59,59,999);
+  if(d>today)return{error:'Birth date cannot be in the future. Please check the date.'};
+  var oldest=new Date(today);oldest.setDate(oldest.getDate()-30);oldest.setHours(0,0,0,0);
+  if(d<oldest)return{error:'This is for babies born in the last 30 days. Please check the birth date.'};
+  return{iso:m[3]+'-'+m[1]+'-'+m[2]};
+}
+document.getElementById('date').addEventListener('input',function(){this.value=formatBirthDate(this.value)});
+async function sendIt(){
+  var parent=document.getElementById('parent').value.trim();
+  var cell=document.getElementById('cell').value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+  var friendName=document.getElementById('friendName').value.trim();
+  var friendCell=document.getElementById('friendCell').value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+  var isFriend=submittedBy==='friend';
+  var baby=document.getElementById('baby').value.trim();
+  var parsedDate=parseBirthDate(document.getElementById('date').value);
+  var date=parsedDate.iso||'';
+  if(!submittedBy)return showErr('Please choose: I am the parent, or I am a friend.');
+  if(!parent)return showErr('Please enter parents\' names.');
+  if(!isFriend&&cell.length!==10)return showErr('Please enter a 10-digit cell number.');
+  if(isFriend&&cell&&cell.length!==10)return showErr('Parents\' cell number must be 10 digits, or leave it blank.');
+  if(isFriend&&!friendName)return showErr('Please enter your name (friend).');
+  if(isFriend&&friendCell.length!==10)return showErr('Please enter your 10-digit cell number (friend).');
+  if(!kind)return showErr(twinsOpen?'Please choose Twin boys, Twin girls, or Twin boy + girl.':'Please choose Boy, Girl, or Twins.');
+  if(!date)return showErr(parsedDate.error);
+  if(!isFriend&&!document.getElementById('parentConfirm').checked)return showErr('Please check "I am the parent" - the welcome gift card is for the parents.');
+  var btn=document.getElementById('sendBtn');btn.disabled=true;document.getElementById('sendLabel').textContent='Sending...';
+  try{
+    var r=await fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'birth-notify',mode:'live',submittedBy:submittedBy,parentName:parent,cell:cell,parentsCell:cell,friendName:isFriend?friendName:'',friendCell:isFriend?friendCell:'',babyName:baby,kind:kind,birthDate:date,tvPermission:!isFriend&&document.getElementById('tv').checked,welcomeText:!isFriend&&document.getElementById('welcome').checked,parentConfirm:!isFriend&&document.getElementById('parentConfirm').checked,whatsappPermission:!isFriend&&document.getElementById('whatsapp').checked})});
+    var out=await r.json().catch(function(){return{}});
+    if(!r.ok||!out.ok)throw new Error(out.error||'Something went wrong. Please call Baby Central at 718-372-2229.');
+    if(isFriend){document.getElementById('couponBox').style.display='block';
+      document.getElementById('couponBox').innerHTML='<b>Your $5 thank-you gift card:</b> staff will check, then text your $5 gift card code. Use it like a gift card on a purchase of $100 or more, within 60 days.<br><b>Parents:</b> $10 welcome gift card ($20 twins) after staff call them to confirm. Cannot be combined with other offers.';
+      document.getElementById('thanksText').innerHTML='We got the happy news.<br>Our staff has been notified.<br>Staff will call the parents to confirm before posting. Thank you for posting for them! <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#f06ba8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg> <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#2f9be8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg>';
+      var findQ=cell?('find='+encodeURIComponent(cell)):('findName='+encodeURIComponent(parent));
+      var fromQ='&from='+encodeURIComponent(friendName)+'&fromCell='+encodeURIComponent(friendCell);
+      document.getElementById('friendGroupBtn').href='send.html?v=20261222ar&gift=group&'+findQ+fromQ;
+      document.getElementById('friendSingleBtn').href='send.html?v=20261222ar&gift=single&'+findQ+fromQ;
+      document.getElementById('friendGiftBtns').style.display='block';}
+    document.getElementById('form').style.display='none';document.getElementById('thanks').style.display='block';window.scrollTo(0,0);
+  }catch(e){showErr(e.message||'Something went wrong. Please try again.')}
+  btn.disabled=false;document.getElementById('sendLabel').textContent='Send Our Happy News';
+}
+function back(){document.getElementById('thanks').style.display='none';document.getElementById('form').style.display='block';window.scrollTo(0,0)}
+</script>
+</body>
+</html>
