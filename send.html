@@ -1100,15 +1100,16 @@ $("iPaidBtn").onclick=async()=>{
   try{
     await api(manualOrder.multi?"multi-claim":"manual-claim",
       {code:manualOrder.code,buyerPhone:$("buyerPhone").value.trim()});
+    const order=manualOrder;
     clearPendingManual(); unpaidOrder=null; manualOrder=null;
     giftScreen("done","replace"); // Back skips the QR screen, goes to form
     $("manualPay").classList.add("hidden");
     const el=$("done"); el.style.display="block"; el.innerHTML="";
     const h=document.createElement("div"); h.className="big"; h.textContent="Thank you!";
     const p=document.createElement("p");
-    p.textContent="We sent gift "+manualOrder.code+" to the store. Staff will check your "+
-      (manualOrder.paymentMethod==="venmo"?"Venmo":"Zelle")+
-      " payment, then add "+manualOrder.amount+(manualOrder.multi
+    p.textContent="We sent gift "+order.code+" to the store. Staff will check your "+
+      (order.paymentMethod==="venmo"?"Venmo":"Zelle")+
+      " payment, then add "+order.amount+(order.multi
         ? " to your friends' Baby Central accounts and text them."
         : " to your friend's Baby Central account and text them.");
     el.append(h,p); appendAnotherGiftButton(el); renderCart();
