@@ -4842,6 +4842,26 @@ const birthTodayLabel = (now = new Date()) => {
   }).format(now).split("-");
   return `${m}-${d}-${y}`;
 };
+// Mike Dec 23 2026 (approved sample): parents' Lightspeed note
+// says what they had, so staff know boy/girl/twins at a glance:
+// "[12-23-2026] Had a baby boy - Isaac - born 12-20-2026."
+// Baby name / birth date drop out cleanly when blank. Parents'
+// account only (incl. friend-submitted after staff call-confirm);
+// the friend's own thank-you note is unchanged. New approvals
+// only -- already-approved babies keep their old note.
+const birthBabyNoteLine = (row: any) => {
+  const what = ({
+    boy: "a baby boy", girl: "a baby girl", twins: "twins",
+    twins_boys: "twin boys", twins_girls: "twin girls",
+    twins_boy_girl: "twin boy + girl",
+  } as Record<string, string>)[clean(row?.kind, 30)] || "a baby";
+  const name = clean(row?.baby_name, 80);
+  const bornRaw = clean(row?.birth_date, 30);
+  const born = /^\d{4}-\d{2}-\d{2}/.test(bornRaw)
+    ? birthDateLabel(bornRaw) : "";
+  return `[${birthTodayLabel()}] Had ${what}` +
+    (name ? ` - ${name}` : "") + (born ? ` - born ${born}` : "") + ".";
+};
 const birthExpiryIso = (now = new Date()) => {
   const [y, m, d] = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/New_York", year: "numeric",
@@ -5223,7 +5243,7 @@ async function createBirthGiftCard(row: any, who: "parents" | "friend" = "parent
   const noteOk = await appendBirthCustomerNote(customerId,
     isFriendCard
       ? `[${birthTodayLabel()}] Friend thank-you gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`
-      : `[${birthTodayLabel()}] Birth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
+      : `${birthBabyNoteLine(row)}\nBirth welcome gift card ${code} ${money(cents)} - use on purchase $100 or more - expires ${expiry} (${row.public_code})`,
     code);
   return { noteOk };
 }
@@ -6447,6 +6467,7 @@ Deno.serve(async (req: Request) => {
         giftOrderArchiveConfigured: true, birthArchiveConfigured: true, birthArchiveAhConfigured: true, staffLoadAnConfigured: true,
         babiesTvConfigured: true,
         birthImageConfigured: true,
+        birthLightspeedNoteConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
