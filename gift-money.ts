@@ -39,6 +39,8 @@
 //   (cron secret, Mike Dec 22 2026; report = last-60-days list to Mike only) |
 //   muse-pending-texts | muse-mark-text-sent (Muse signature headers:
 //   Muse sends waiting recipient texts in Ikeono, Mike Dec 21 2026)
+//   muse-pending-birth-images | muse-mark-birth-image-sent (Muse
+//   signature: auto WhatsApp birth image to Mike, Dec 23 2026)
 //   staff-text-* (own texting inbox/queue/special/optouts, staff login) |
 // Stripe webhook: POST ?action=stripe-webhook (raw body, signed).
 // Telnyx webhook: POST ?action=text-webhook&provider=telnyx (Ed25519).
@@ -4713,6 +4715,71 @@ async function museMarkTextSent(req: Request, b: any) {
 }
 
 
+// ---------- Muse auto birth WhatsApp image (Mike Dec 23 2026) ----------
+// After staff approve a live parent announcement WITH WhatsApp
+// permission, Muse (15-min cron, blackout-gated in the cron) makes
+// the pretty announcement image and sends it to Mike in chat; Mike
+// posts it himself in the WhatsApp Channel. Friend-posted rows and
+// WhatsApp "No" never qualify (friend consent is forced off at
+// submit). Same ECDSA signature auth as muse-pending-texts; only
+// names/kind/date leave the backend, never the phone. Mark-sent is
+// conditional on whatsapp_image_sent_at still being null, so an
+// image is never made twice for the same baby. Existing approved
+// babies were backfilled as sent by sql/birth-whatsapp-image-
+// migration.sql (Ralph/Fortune images were already made by hand).
+async function musePendingBirthImages(req: Request) {
+  if (!(await museTextAuthed(req, "muse-pending-birth-images", "")))
+    return fail(req, GENERIC, 403);
+  const { data, error } = await db.from("birth_announcements")
+    .select("public_code,parent_name,baby_name,kind,birth_date,created_at,decided_at")
+    .eq("mode", "live").eq("status", "approved")
+    .eq("whatsapp_permission", true)
+    .or("submitted_by.is.null,submitted_by.eq.parent")
+    .is("whatsapp_image_sent_at", null)
+    .order("decided_at", { ascending: true }).limit(10);
+  if (error) {
+    logDbError("muse-pending-birth-images", error);
+    return json(req, { ok: false, configured: false,
+      reason: "setup_pending", babies: [] });
+  }
+  return json(req, { ok: true, configured: true,
+    count: (data ?? []).length,
+    babies: (data ?? []).map((r: any) => ({
+      code: r.public_code, parentName: r.parent_name,
+      babyName: r.baby_name ?? "", kind: r.kind,
+      birthDate: r.birth_date, createdAt: r.created_at,
+      decidedAt: r.decided_at })) });
+}
+async function museMarkBirthImageSent(req: Request, b: any) {
+  const code = clean(b?.code, 20).toUpperCase();
+  if (!(await museTextAuthed(req, "muse-mark-birth-image-sent", code)))
+    return fail(req, GENERIC, 403);
+  if (!code) return json(req, { ok: false, reason: "missing_code" });
+  const { data: row, error: findError } = await db.from("birth_announcements")
+    .select("public_code,status,whatsapp_permission,submitted_by,whatsapp_image_sent_at")
+    .eq("public_code", code).maybeSingle();
+  if (findError) {
+    logDbError("muse-mark-birth-image-sent-find", findError);
+    return json(req, { ok: false, configured: false, reason: "setup_pending", code });
+  }
+  if (!row) return json(req, { ok: false, reason: "not_found", code });
+  if (row.whatsapp_image_sent_at)
+    return json(req, { ok: true, already: true, code });
+  if (row.status !== "approved" || !row.whatsapp_permission ||
+      row.submitted_by === "friend")
+    return json(req, { ok: false, reason: "not_eligible", code });
+  const now = new Date().toISOString();
+  const { data: updated, error } = await db.from("birth_announcements").update({
+    whatsapp_image_sent_at: now, updated_at: now,
+  }).eq("public_code", code).is("whatsapp_image_sent_at", null)
+    .select("public_code").maybeSingle();
+  if (error) { logDbError("muse-mark-birth-image-sent", error); return fail(req, GENERIC, 500); }
+  if (!updated) return json(req, { ok: true, already: true, code });
+  await audit("birth-whatsapp-image-sent", `birth:${code}`, {});
+  return json(req, { ok: true, code });
+}
+
+
 
 // ---------- birth welcome BABY gift card (Mike Dec 22 2026) ----------
 // Parent fills birth announcement -> staff approve first -> Lightspeed
@@ -6379,6 +6446,7 @@ Deno.serve(async (req: Request) => {
         registryStaffConfigured: true, registryArchiveConfigured: true,
         giftOrderArchiveConfigured: true, birthArchiveConfigured: true, birthArchiveAhConfigured: true, staffLoadAnConfigured: true,
         babiesTvConfigured: true,
+        birthImageConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -6408,6 +6476,8 @@ Deno.serve(async (req: Request) => {
       case "tv-babies": return await tvBabies(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);
+      case "muse-pending-birth-images": return await musePendingBirthImages(req);
+      case "muse-mark-birth-image-sent": return await museMarkBirthImageSent(req, b);
       case "sample-emails": return await sampleEmails(req, b);
       case "search-customer": return await searchCustomer(req, b, ip);
       case "balance-lookup": return await balanceLookup(req, b, ip);
