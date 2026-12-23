@@ -99,7 +99,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 <label>Gift Certificate goal</label>
 <div class="amounts" id="goalAmounts"></div>
 <label for="goalCustom">Or enter a goal ($25 to $1,000)</label>
-<div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="25" max="1000" placeholder="500"></div>
+<div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="25" max="1000" placeholder="100"></div>
 <p class="hint">A group gift needs at least 2 people. Share the link and invite another person to chip in — one person alone cannot finish a group gift. Money goes into your friend's Baby Central account when the group gift is complete. If only one person wants to give, please give by yourself instead.</p>
 <label for="organizer">Your name (organizer)</label><input id="organizer">
 <label for="organizerPhone">Your cell number (if we need to contact you about this payment)</label>
@@ -192,7 +192,7 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 const CFG=window.GIFT_CONFIG||{};const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 let groupCode=(params.get("g")||"").toUpperCase();
-let group=null,selectionToken="",pickedName="",goal=500,chip=50,method="stripe",pendingChip=null,anotherDismissedFor="";
+let group=null,selectionToken="",pickedName="",goal=100,chip=50,method="stripe",pendingChip=null,anotherDismissedFor="";
 
 // Pending manual (Zelle/Venmo) chip-in resume (Mike Dec 22 2026):
 // switching to the bank app can reload/kill this tab, losing the
@@ -375,7 +375,7 @@ function amountButtons(el,values,get,set){
 }
 const venmoCents=c=>c+Math.round(c*0.019)+10;
 function renderAmounts(){
-  amountButtons($("goalAmounts"),[250,500,750,1000],()=>goal,v=>{goal=v;$("goalCustom").value="";});
+  amountButtons($("goalAmounts"),[75,100,250,500],()=>goal,v=>{goal=v;$("goalCustom").value="";});
   amountButtons($("chipAmounts"),chipPresets(chipMaxCents()),()=>chipCustomTyped?-1:chip,v=>{chip=v;chipCustomTyped=false;$("chipCustom").value=v;clearSoloWarning();});
   $("chipCustomBox").classList.toggle("picked",chipCustomTyped&&+$("chipCustom").value>0);
   const chipMax=chipMaxCents();
@@ -519,7 +519,7 @@ $("goChipBtn").onclick=()=>{err("");ok("");clampChipToMax();renderAmounts();show
 $("anotherNoBtn").onclick=()=>{anotherDismissedFor=groupCode;$("anotherGroup").classList.add("hidden");};
 $("createAnotherBtn").onclick=()=>{
   err("");ok("");
-  group=null;groupCode="";selectionToken="";pickedName="";pendingChip=null;goal=500;
+  group=null;groupCode="";selectionToken="";pickedName="";pendingChip=null;goal=100;
   $("friendCell").value="";$("friendName").value="";$("friendResult").innerHTML="";
   $("notFound").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
   $("recipientCell").value="";$("goalCustom").value="";$("title").value="";
