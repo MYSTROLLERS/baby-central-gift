@@ -1774,13 +1774,14 @@ const recipientText = (order: any) => {
       `This is Baby Central. You received a ${money(order.amount_cents)} gift certificate to your account from ${order.from_name}.` +
       (order.message ? ` Message: "${clean(order.message, 240)}"` : "");
   }
-  // Mike Dec 23 2026: lean single-gift text, same deploy as the
-  // group one-message text. Same facts, confirm request kept.
+  // Mike Dec 23 2026: single-gift text EXACTLY like the approved
+  // lean sample (blank lines, From:, Message:). No message -> the
+  // Message section is left out.
   const singleMsg = clean(order.message, 240);
-  return `Hey ${clean(order.recipient_name, 80).split(" ")[0]}, this is Baby Central. ` +
-    `You received a ${money(order.amount_cents)} gift certificate to your account from ${order.from_name}.` +
-    (singleMsg ? `\n\nMessage:\n"${singleMsg}"` : "") +
-    `\n\nPlease confirm you received this message.`;
+  return `Hey ${clean(order.recipient_name, 80).split(" ")[0]}, please confirm you received this message.\n\n` +
+    `This is Baby Central. You received a ${money(order.amount_cents)} gift certificate to your account.\n\n` +
+    `From: ${order.from_name}` +
+    (singleMsg ? `\n\nMessage:\n"${singleMsg}"` : "");
 };
 async function sendRecipientText(order: any): Promise<{ status: string; provider: string; id?: string }> {
   const to = digits(order.recipient_phone);
