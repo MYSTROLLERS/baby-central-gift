@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261222at";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261222as. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261223d";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261223d. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -282,6 +282,11 @@ function demoApi(action,body){
   if(b&&action==="staff-birth-unarchive"){b.archived=false;b.archivedBy=null;b.archivedAt=null;
     return Promise.resolve({ok:true,archived:false,announcement:b,message:"Moved back to the list. (demo)"});}
   if(b&&(action==="staff-birth-approve")){b.archived=false;b.archivedBy=null;b.archivedAt=null;}
+  if(b&&action==="staff-birth-parent-yes"){
+    if(body.channel==="whatsapp"||body.channel==="both"){b.whatsappPermission=true;b.parentYesWhatsappAt=new Date().toISOString();}
+    if(body.channel==="tv"||body.channel==="both"){b.tvPermission=true;b.parentYesTvAt=new Date().toISOString();if(b.tvStatus!=="on")b.tvStatus="waiting";}
+    b.archived=false;b.archivedBy=null;b.archivedAt=null;
+    return Promise.resolve({ok:true,announcement:b,message:"Parent YES saved ✓ (demo)"});}
   if(b&&action==="staff-birth-tv"){b.tvStatus=body.tvStatus;
     return Promise.resolve({ok:true,announcement:b,message:body.tvStatus==="on"?"On TV ✓ (demo)":"Hidden from TV. (demo)"});}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
@@ -333,7 +338,9 @@ const groupShown=(g)=>showArchivedGroups||!g.archived||groupPendingDeposit(g);
 const openGroups=()=>DATA.groups.filter(g=>["open","completing","needs_staff"].includes(g.status)&&groupShown(g));
 const orderActionNeeded=(o)=>["manual_pending","needs_staff","refund_flagged","paid","fulfilling"].includes(o.status)||(o.status==="fulfilled"&&["manual_pending","failed"].includes(o.textStatus))||o.noteStatus==="failed";
 const birthWaiting=(r)=>!r.archived&&(r.status==="pending"||r.status==="needs_staff"||r.status==="announcement_approved"||r.couponStatus==="needs_staff"||r.friendStatus==="needs_staff"||(r.submittedBy==="friend"&&r.status!=="rejected"&&(!r.friendCode||!r.couponCode)));
-const tvStatusOf=(r)=>r.tvStatus||(r.tvPermission&&r.submittedBy!=="friend"?"waiting":"none");
+const tvYesOf=(r)=>!!r.tvPermission&&(r.submittedBy!=="friend"||!!r.parentYesTvAt);
+const waYesOf=(r)=>!!r.whatsappPermission&&(r.submittedBy!=="friend"||!!r.parentYesWhatsappAt);
+const tvStatusOf=(r)=>r.tvStatus&&r.tvStatus!=="none"?r.tvStatus:(tvYesOf(r)?"waiting":"none");
 const tvWaiting=(r)=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)==="waiting";
 const textWaiting=(o)=>o.status==="fulfilled"&&!o.archived&&
   ["manual_pending","failed"].includes(o.textStatus);
@@ -494,8 +501,8 @@ function birthCard(r){
     (friend?'<br>👋 Friend: <b>'+esc(r.submitterName||"")+'</b> · friend cell '+esc(r.submitterCell||"")+
       '<br>Friend gets <b>$5 thank-you</b>. Parents get <b>'+amt+'</b> after you call them to confirm. TV / WhatsApp permission NOT valid — call parents before posting.'
       :'<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO"))+
-    ' · Babies TV: '+(r.tvPermission?("YES — "+({waiting:"WAITING for staff",on:"ON TV ✓",hidden:"HIDDEN"}[tvStatusOf(r)]||"WAITING")):"No")+
-    ' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")+(r.archived?'<br>Archived'+(r.archivedBy?" by "+esc(r.archivedBy):"")+"</div>"+badge+' <span class="badge b-info">ARCHIVED</span>':"</div>"+badge);
+    ' · Babies TV: '+(tvYesOf(r)?("YES"+(r.parentYesTvAt?" (parent said YES)":"")+" — "+({waiting:"WAITING for staff",on:"ON TV ✓",hidden:"HIDDEN"}[tvStatusOf(r)]||"WAITING")):"No")+
+    ' · WhatsApp Channel: '+(waYesOf(r)?("YES"+(r.parentYesWhatsappAt?" (parent said YES)":"")):"No")+(r.archived?'<br>Archived'+(r.archivedBy?" by "+esc(r.archivedBy):"")+"</div>"+badge+' <span class="badge b-info">ARCHIVED</span>':"</div>"+badge);
   if(friend&&!friendDone)h+='<div class="note y">'+(r.friendMatchStatus==="created"?"New customer added to Lightspeed ✓ (friend)":"New customer will be added to Lightspeed if the friend cell is not there.")+"</div>";
   if(!parentsDone&&r.status!=="rejected")h+='<div class="note y">'+(r.matchStatus==="created"?"New customer added to Lightspeed ✓ (parents)":"New customer will be added to Lightspeed if the parents cell is not there.")+"</div>";
   if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+"</div>";
@@ -537,16 +544,28 @@ function birthCard(r){
       esc(r.coupon||amt)+" gift card · purchase $100 or more · expires "+
       esc(fmtDate(r.couponExpiresAt))+" (staff rule)</div>";
     if(parentsDone){
-      const first=String(r.parentName||"");
-      const text="Congratulations "+first+"! 🎉 Your Baby Central welcome gift card code is "+
-        r.couponCode+" ("+(r.coupon||amt)+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+". Baby Central, 2436 McDonald Ave, 718-372-2229";
-      const wa="🎉 Mazal tov "+first+" on your "+({twins_boys:"twin boys",twins_girls:"twin girls",twins_boy_girl:"twin boy and girl",twins:"twins",girl:"baby girl",boy:"baby boy"}[r.kind]||"new baby")+(r.babyName?" "+r.babyName:"")+
+      const babyPhrase=({twins_boys:"twin boys",twins_girls:"twin girls",twins_boy_girl:"twin boy and girl",twins:"twins",girl:"baby girl",boy:"baby boy"}[r.kind]||"new baby")+(r.babyName?" "+r.babyName:"");
+      const askWa=!waYesOf(r),askTv=!tvYesOf(r);
+      const ask=askWa&&askTv?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel and on our in-store Babies TV? Just reply YES. 🩷"
+        :askWa?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel? Just reply YES."
+        :askTv?"\n\nCan we post your "+babyPhrase+" on our in-store Babies TV? Just reply YES.":"";
+      const text="Congratulations "+r.parentName+"! 🎉 Your Baby Central welcome gift card code is "+
+        r.couponCode+" ("+(r.coupon||amt)+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+"."+(ask?ask+"\n\n":" ")+"Baby Central, 2436 McDonald Ave, 718-372-2229";
+      const wa="🎉 Mazal tov "+r.parentName+" on your "+babyPhrase+
         "! Welcome to the Baby Central family 🩷💙";
       h+='<div class="actions">'+copyBtn("Copy text for parents",text,
         "Text copied. Send it to "+(r.cell||"the parents")+" by hand.")+
-        (r.whatsappPermission?copyBtn("Copy WhatsApp post",wa,
+        (waYesOf(r)?copyBtn("Copy WhatsApp post",wa,
           "WhatsApp post copied. Paste it in the Baby Central Babies Channel."):"")+"</div>";
     }
+  }
+  if(r.status!=="rejected"&&(!waYesOf(r)||!tvYesOf(r))){
+    const y=[];
+    if(!waYesOf(r))y.push('<button class="btn green" data-act="staff-birth-parent-yes" data-code="'+esc(r.code)+
+      '" data-channel="whatsapp" data-confirm="Parents said YES to WhatsApp? Tap OK only if the parents themselves said yes.">Parent said YES: WhatsApp ✓</button>');
+    if(!tvYesOf(r))y.push('<button class="btn green" data-act="staff-birth-parent-yes" data-code="'+esc(r.code)+
+      '" data-channel="tv" data-confirm="Parents said YES to Babies TV? Tap OK only if the parents themselves said yes. Baby goes to Babies TV Waiting.">Parent said YES: TV ✓</button>');
+    h+='<div class="actions">'+y.join("")+"</div>";
   }
   if(r.status==="rejected"&&r.rejectReason)
     h+='<div class="meta">Reason: '+esc(r.rejectReason)+"</div>";
@@ -571,7 +590,7 @@ function tvCard(r){
     '" data-tvstatus="hidden">Not now — hide</button>');
   return '<div class="card"><div class="row1"><span class="name">📺 '+esc(r.parentName)+
     '</span></div><div class="meta">Baby '+kindLabel+(r.babyName?" "+esc(r.babyName):"")+
-    ' · born '+esc(fmtDate(r.birthDate))+' · from birth form, parents said YES to TV</div>'+badge+
+    ' · born '+esc(fmtDate(r.birthDate))+' · parents said YES to TV</div>'+badge+
     '<div class="actions">'+a.join("")+"</div></div>";
 }
 function payCard(t){
@@ -707,6 +726,7 @@ document.addEventListener("click",async(e)=>{
   if(b.dataset.gid)body.groupId=b.dataset.gid;
   if(b.dataset.code)body.code=b.dataset.code;
   if(b.dataset.tvstatus)body.tvStatus=b.dataset.tvstatus;
+  if(b.dataset.channel)body.channel=b.dataset.channel;
   if(b.dataset.target)body.target=b.dataset.target;
   if(b.dataset.target==="parents"){
     body.staffConfirmedParents=true;

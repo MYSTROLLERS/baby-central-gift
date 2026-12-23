@@ -30,6 +30,7 @@
 //   staff-group-archive | staff-group-unarchive |
 //   staff-birth-list | staff-birth-approve | staff-birth-reject |
 //   staff-birth-archive | staff-birth-unarchive | staff-birth-tv |
+//   staff-birth-parent-yes (parents replied YES to WhatsApp/TV) |
 //   tv-babies (public read: staff-approved birth babies for TV board) |
 //   staff-birth-redeem retired (BABY gift card redeemed in Lightspeed)
 //   staff-registries | staff-registry-detail |
@@ -4734,7 +4735,7 @@ async function musePendingBirthImages(req: Request) {
     .select("public_code,parent_name,baby_name,kind,birth_date,created_at,decided_at")
     .eq("mode", "live").eq("status", "approved")
     .eq("whatsapp_permission", true)
-    .or("submitted_by.is.null,submitted_by.eq.parent")
+    .or("submitted_by.is.null,submitted_by.eq.parent,parent_yes_whatsapp_at.not.is.null")
     .is("whatsapp_image_sent_at", null)
     .order("decided_at", { ascending: true }).limit(10);
   if (error) {
@@ -4756,7 +4757,7 @@ async function museMarkBirthImageSent(req: Request, b: any) {
     return fail(req, GENERIC, 403);
   if (!code) return json(req, { ok: false, reason: "missing_code" });
   const { data: row, error: findError } = await db.from("birth_announcements")
-    .select("public_code,status,whatsapp_permission,submitted_by,whatsapp_image_sent_at")
+    .select("public_code,status,whatsapp_permission,submitted_by,parent_yes_whatsapp_at,whatsapp_image_sent_at")
     .eq("public_code", code).maybeSingle();
   if (findError) {
     logDbError("muse-mark-birth-image-sent-find", findError);
@@ -4766,7 +4767,7 @@ async function museMarkBirthImageSent(req: Request, b: any) {
   if (row.whatsapp_image_sent_at)
     return json(req, { ok: true, already: true, code });
   if (row.status !== "approved" || !row.whatsapp_permission ||
-      row.submitted_by === "friend")
+      (row.submitted_by === "friend" && !row.parent_yes_whatsapp_at))
     return json(req, { ok: false, reason: "not_eligible", code });
   const now = new Date().toISOString();
   const { data: updated, error } = await db.from("birth_announcements").update({
@@ -5075,7 +5076,11 @@ const birthStaffView = (r: any) => ({
   parentName: r.parent_name, cell: r.cell, cellLast4: String(r.cell ?? "").slice(-4),
   babyName: r.baby_name, kind: r.kind, birthDate: r.birth_date,
   parentConfirm: !!r.parent_confirm, tvPermission: !!r.tv_permission,
-  tvStatus: r.tv_status ?? (r.tv_permission && r.submitted_by !== "friend" ? "waiting" : "none"),
+  tvStatus: r.tv_status ?? (r.tv_permission &&
+    (r.submitted_by !== "friend" || r.parent_yes_tv_at) ? "waiting" : "none"),
+  parentYesTvAt: r.parent_yes_tv_at ?? null,
+  parentYesWhatsappAt: r.parent_yes_whatsapp_at ?? null,
+  parentYesBy: r.parent_yes_by ?? null,
   tvDecidedBy: r.tv_decided_by ?? null, tvDecidedAt: r.tv_decided_at ?? null,
   whatsappPermission: !!r.whatsapp_permission, welcomeText: !!r.welcome_text,
   photoAttached: !!r.photo_attached, matchStatus: r.match_status,
@@ -5403,7 +5408,11 @@ async function staffBirthApprove(req: Request, b: any, ip: string) {
         friend_expires_at: fExpires, friend_customer_id: fMatch.customerId,
         friend_match_status: row.mode === "live" ? fMatch.matchStatus : "test",
         friend_matched_name: fMatch.matchedName, friend_error: null,
-        tv_permission: false, whatsapp_permission: false, welcome_text: false,
+        tv_permission: !!row.parent_yes_tv_at,
+        tv_status: row.parent_yes_tv_at
+          ? (row.tv_status === "on" ? "on" : "waiting") : "none",
+        whatsapp_permission: !!row.parent_yes_whatsapp_at,
+        welcome_text: false,
         updated_at: fNow.toISOString(),
       }).eq("public_code", code).is("friend_code", null).neq("status", "rejected")
         .select("*").maybeSingle();
@@ -5629,7 +5638,8 @@ async function staffBirthTv(req: Request, b: any, ip: string) {
   if (findErr) { logDbError("staff-birth-tv-find", findErr);
     return fail(req, "Babies TV setup is pending: run sql/babies-tv-migration.sql in Supabase first.", 503); }
   if (!row) return fail(req, "Announcement not found.", 404);
-  if (row.submitted_by === "friend" || !row.tv_permission)
+  if (!row.tv_permission ||
+      (row.submitted_by === "friend" && !row.parent_yes_tv_at))
     return fail(req, "No TV permission from the parents - this baby cannot go on TV. Call the parents first.", 409);
   if (row.status === "rejected")
     return fail(req, "This announcement was rejected - it cannot go on TV.", 409);
@@ -5647,6 +5657,53 @@ async function staffBirthTv(req: Request, b: any, ip: string) {
     message: tvStatus === "on" ? "On TV ✓ The board picks it up within a minute."
       : tvStatus === "hidden" ? "Hidden from TV. It stays off until staff tap Show on TV."
       : "Back to Waiting for staff." });
+}
+// Parent said YES (Mike Dec 23 2026): parent text asks WhatsApp/TV
+// when permission is No (incl. friend-sent). Staff tap the matching
+// button only when the PARENTS themselves said yes. Sets permission;
+// TV baby goes to Waiting (staff still tap Show on TV); WhatsApp
+// baby becomes eligible for the auto image to Mike. Unarchives so
+// the baby is not hidden from staff action.
+async function staffBirthParentYes(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const code = clean(b.code, 20).toUpperCase();
+  const channel = clean(b.channel, 10).toLowerCase();
+  if (!["whatsapp", "tv", "both"].includes(channel))
+    return fail(req, "Pick WhatsApp or TV.");
+  const { data: row, error: findErr } = await db.from("birth_announcements")
+    .select("*").eq("public_code", code).maybeSingle();
+  if (findErr) { logDbError("staff-birth-parent-yes-find", findErr);
+    return fail(req, "Parent YES setup is pending: run sql/birth-parent-yes-migration.sql in Supabase first.", 503); }
+  if (!row) return fail(req, "Announcement not found.", 404);
+  if (row.status === "rejected")
+    return fail(req, "This announcement was rejected - permission cannot be added.", 409);
+  const now = new Date().toISOString();
+  const upd: any = { parent_yes_by: staff.name, updated_at: now,
+    archived_at: null, archived_by: null };
+  if (channel === "whatsapp" || channel === "both") {
+    upd.whatsapp_permission = true;
+    upd.parent_yes_whatsapp_at = row.parent_yes_whatsapp_at ?? now;
+  }
+  if (channel === "tv" || channel === "both") {
+    upd.tv_permission = true;
+    upd.parent_yes_tv_at = row.parent_yes_tv_at ?? now;
+    upd.tv_status = row.tv_status === "on" ? "on" : "waiting";
+  }
+  const { data: updated, error } = await db.from("birth_announcements")
+    .update(upd).eq("public_code", code).select("*").maybeSingle();
+  if (error) { logDbError("staff-birth-parent-yes", error);
+    return fail(req, "Parent YES setup is pending: run sql/birth-parent-yes-migration.sql in Supabase first.", 503); }
+  await audit("birth-parent-yes-" + channel, `birth:${code}`,
+    { by: staff.name, submittedBy: row.submitted_by ?? "parent" });
+  const parts = [];
+  if (channel === "whatsapp" || channel === "both")
+    parts.push("WhatsApp YES saved - announcement image will be made for Mike to post");
+  if (channel === "tv" || channel === "both")
+    parts.push(updated?.tv_status === "on" ? "TV YES saved - already on TV"
+      : "TV YES saved - baby is in Babies TV Waiting, tap Show on TV");
+  return json(req, { ok: true, announcement: birthStaffView(updated ?? row),
+    message: "Parent YES saved ✓ " + parts.join(". ") + "." });
 }
 const TV_KIND_GENDER: Record<string, string> = { boy: "Boy", girl: "Girl",
   twins_boys: "Twin Boys", twins_girls: "Twin Girls",
@@ -6468,6 +6525,7 @@ Deno.serve(async (req: Request) => {
         babiesTvConfigured: true,
         birthImageConfigured: true,
         birthLightspeedNoteConfigured: true,
+        birthParentYesConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -6494,6 +6552,7 @@ Deno.serve(async (req: Request) => {
       case "staff-birth-unarchive": return await staffBirthArchive(req, b, ip, false);
       case "staff-birth-redeem": return await staffBirthRedeem(req, b, ip);
       case "staff-birth-tv": return await staffBirthTv(req, b, ip);
+      case "staff-birth-parent-yes": return await staffBirthParentYes(req, b, ip);
       case "tv-babies": return await tvBabies(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);

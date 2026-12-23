@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Birth Welcome Gift Card — Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261222ah";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- BABY gift card, dates MM-DD-YYYY v=20261222ah -->
+<script>/* cache self-bust af */(function(){var V="20261223d";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- BABY gift card, dates MM-DD-YYYY v=20261223d -->
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff8fb;color:#26324a}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
@@ -73,7 +73,7 @@ async function api(action,body){
   return d;
 }
 /* ---- render ---- */
-var PAGE_VERSION="20261222ah";
+var PAGE_VERSION="20261223d";
 var SESSION_KEY="bc_gift_staff_session_v1";
 function saveSession(d){try{localStorage.setItem(SESSION_KEY,JSON.stringify({staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,role:d.role}))}catch(e){}}
 function fmtDate(v){
@@ -86,6 +86,8 @@ function fmtDatesInText(v){
 function isTwins(k){return String(k||"").indexOf("twins")===0}
 function kindLabel(k){return k==="twins_boys"?"💙💙 Twin boys ($20)":k==="twins_girls"?"🩷🩷 Twin girls ($20)":k==="twins_boy_girl"?"💙🩷 Twin boy + girl ($20)":k==="twins"?"👶👶 Twins ($20)":k==="girl"?"🩷 Girl ($10)":"💙 Boy ($10)"}
 function kindWa(k){return k==="twins_boys"?"twin boys":k==="twins_girls"?"twin girls":k==="twins_boy_girl"?"twin boy and girl":k==="twins"?"twins":k==="girl"?"baby girl":"baby boy"}
+function tvYesOf(r){return !!r.tvPermission&&(r.submittedBy!=="friend"||!!r.parentYesTvAt)}
+function waYesOf(r){return !!r.whatsappPermission&&(r.submittedBy!=="friend"||!!r.parentYesWhatsappAt)}
 function card(r){
   var friend=r.submittedBy==="friend";
   var amt=isTwins(r.kind)?"$20":"$10";
@@ -104,8 +106,8 @@ function card(r){
     +'<p>Baby: <b>'+esc(r.babyName||"name not given")+'</b> · '+kindLabel(r.kind)
     +' · born '+esc(fmtDate(r.birthDate))+'</p>'
     +'<p><small>'+(friend?"Posted by friend — $5 friend + "+amt+" parents":'I am the parent: '+(r.parentConfirm?"YES":"NO"))
-    +' · TV board: '+(r.tvPermission?"YES":"No")
-    +' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")
+    +' · TV board: '+(tvYesOf(r)?("YES"+(r.parentYesTvAt?" (parent said YES)":"")):"No")
+    +' · WhatsApp Channel: '+(waYesOf(r)?("YES"+(r.parentYesWhatsappAt?" (parent said YES)":"")):"No")
     +' · Text gift card: '+(r.welcomeText?"YES":"No")
     +'</small></p>';
   if(friend&&!friendDone)h+='<div class="note y">'+(r.friendMatchStatus==="created"?"New customer added to Lightspeed ✓ (friend)":"New customer will be added to Lightspeed if the friend cell is not there.")+'</div>';
@@ -120,6 +122,8 @@ function card(r){
     acts+='<button onclick="approve(\''+r.code+'\',\'parents\')">'+(r.couponStatus==="needs_staff"?"Retry parents gift card":friend?"Parents confirmed — approve "+amt+" ✓":"Approve "+amt+" gift card")+'</button>';
   if(!r.couponCode&&!r.friendCode&&r.status!=="rejected")
     acts+='<button class="warn" onclick="rejectIt(\''+r.code+'\')">Reject</button>';
+  if(r.status!=="rejected"&&!waYesOf(r))acts+='<button onclick="parentYes(\''+r.code+'\',\'whatsapp\')">Parent said YES: WhatsApp ✓</button>';
+  if(r.status!=="rejected"&&!tvYesOf(r))acts+='<button onclick="parentYes(\''+r.code+'\',\'tv\')">Parent said YES: TV ✓</button>';
   acts+=r.archived?'<button class="alt" onclick="archiveBirth(\''+r.code+'\',false)">Unarchive</button>'
     :'<button class="grey" onclick="archiveBirth(\''+r.code+'\',true)">Archive</button>';
   if(acts)h+='<div class="actions">'+acts+'</div>';
@@ -135,7 +139,7 @@ function card(r){
       +esc(fmtDate(r.couponExpiresAt))+' (staff rule)</div>';
     if(parentsDone){
       h+='<div class="actions"><button onclick="copyText(\''+r.code+'\')">Copy text for parents</button>'
-        +(r.whatsappPermission?'<button class="alt" onclick="copyWa(\''+r.code+'\')">Copy WhatsApp post</button>':"")
+        +(waYesOf(r)?'<button class="alt" onclick="copyWa(\''+r.code+'\')">Copy WhatsApp post</button>':"")
         +'</div><p><small>Staff: text the BABY code to the parents yourself (no automatic text). WhatsApp post only if they checked YES.</small></p>';}
   }
   if(r.status==="rejected")h+='<p><small>Reason: '+esc(r.rejectReason||"")+'</small></p>';
@@ -168,6 +172,11 @@ async function approve(code,target){try{
       if(pc===null)return;body.parentsCell=pc.replace(/\D/g,"");}}
   var d=await api("staff-birth-approve",body);
   show("ok",d.message);await load();}catch(e){show("err",e.message);await load();}}
+async function parentYes(code,channel){
+  if(!confirm(channel==="whatsapp"?"Parents said YES to WhatsApp? Tap OK only if the parents themselves said yes."
+    :"Parents said YES to Babies TV? Tap OK only if the parents themselves said yes. Baby goes to Babies TV Waiting."))return;
+  try{var d=await api("staff-birth-parent-yes",{code:code,channel:channel});
+  show("ok",d.message);await load();}catch(e){show("err",e.message)}}
 function copyFriendText(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
   var first=String(r.submitterName||"").split(" ")[0];
   var text="Thank you "+first+"! 🎉 Your Baby Central $5 thank-you gift card code is "+r.friendCode+". Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.friendExpiresAt)+". Baby Central, 2436 McDonald Ave, 718-372-2229";
@@ -178,13 +187,16 @@ async function rejectIt(code){var reason=prompt("Reject reason? (duplicate / not
   try{var d=await api("staff-birth-reject",{code:code,reason:reason});
   show("ok",d.message);await load();}catch(e){show("err",e.message)}}
 function copyText(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
-  var first=String(r.parentName||"");
-  var text="Congratulations "+first+"! 🎉 Your Baby Central welcome gift card code is "+r.couponCode+" ("+r.coupon+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+". Baby Central, 2436 McDonald Ave, 718-372-2229";
+  var babyPhrase=kindWa(r.kind)+(r.babyName?" "+r.babyName:"");
+  var askWa=!waYesOf(r),askTv=!tvYesOf(r);
+  var ask=askWa&&askTv?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel and on our in-store Babies TV? Just reply YES. 🩷"
+    :askWa?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel? Just reply YES."
+    :askTv?"\n\nCan we post your "+babyPhrase+" on our in-store Babies TV? Just reply YES.":"";
+  var text="Congratulations "+r.parentName+"! 🎉 Your Baby Central welcome gift card code is "+r.couponCode+" ("+r.coupon+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+"."+(ask?ask+"\n\n":" ")+"Baby Central, 2436 McDonald Ave, 718-372-2229";
   navigator.clipboard.writeText(text).then(function(){show("ok","Text copied. Paste it in the store texting app and send to "+(r.cell||"the parents")+".")},
     function(){prompt("Copy this text for the parents:",text)});}
 function copyWa(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
-  var first=String(r.parentName||"");
-  var text="🎉 Mazal tov "+first+" on your "+kindWa(r.kind)+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
+  var text="🎉 Mazal tov "+r.parentName+" on your "+kindWa(r.kind)+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
   navigator.clipboard.writeText(text).then(function(){show("ok","WhatsApp post copied. Paste it in the Baby Central Babies Channel.")},
     function(){prompt("Copy this WhatsApp post:",text)});}
 $("loginBtn").onclick=async function(){
