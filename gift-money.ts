@@ -29,7 +29,8 @@
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
 //   staff-group-archive | staff-group-unarchive |
 //   staff-birth-list | staff-birth-approve | staff-birth-reject |
-//   staff-birth-archive | staff-birth-unarchive |
+//   staff-birth-archive | staff-birth-unarchive | staff-birth-tv |
+//   tv-babies (public read: staff-approved birth babies for TV board) |
 //   staff-birth-redeem retired (BABY gift card redeemed in Lightspeed)
 //   staff-registries | staff-registry-detail |
 //   staff-registry-archive | staff-registry-unarchive |
@@ -4987,6 +4988,8 @@ const birthStaffView = (r: any) => ({
   parentName: r.parent_name, cell: r.cell, cellLast4: String(r.cell ?? "").slice(-4),
   babyName: r.baby_name, kind: r.kind, birthDate: r.birth_date,
   parentConfirm: !!r.parent_confirm, tvPermission: !!r.tv_permission,
+  tvStatus: r.tv_status ?? (r.tv_permission && r.submitted_by !== "friend" ? "waiting" : "none"),
+  tvDecidedBy: r.tv_decided_by ?? null, tvDecidedAt: r.tv_decided_at ?? null,
   whatsappPermission: !!r.whatsapp_permission, welcomeText: !!r.welcome_text,
   photoAttached: !!r.photo_attached, matchStatus: r.match_status,
   matchedName: r.matched_name, duplicateWarning: r.duplicate_warning,
@@ -5523,6 +5526,59 @@ async function staffBirthArchive(req: Request, b: any, ip: string, archiving: bo
       ? "Archived. Hidden unless Show archived is on. Gift cards and money did not change."
       : "Moved back to the list." });
 }
+// Babies TV (Mike Dec 22 2026): parent birth form + TV permission YES
+// lands in Waiting; staff tap Show on TV / Hide in staff boxes. Friend
+// posts and TV NO can never show. Public tv-babies feed (names/kind/date
+// only, never phone) is merged into the Dimples TV board.
+async function staffBirthTv(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const code = clean(b.code, 20).toUpperCase();
+  const tvStatus = clean(b.tvStatus, 10).toLowerCase();
+  if (!["waiting", "on", "hidden"].includes(tvStatus))
+    return fail(req, "Pick Show on TV or Hide.");
+  const { data: row, error: findErr } = await db.from("birth_announcements")
+    .select("*").eq("public_code", code).maybeSingle();
+  if (findErr) { logDbError("staff-birth-tv-find", findErr);
+    return fail(req, "Babies TV setup is pending: run sql/babies-tv-migration.sql in Supabase first.", 503); }
+  if (!row) return fail(req, "Announcement not found.", 404);
+  if (row.submitted_by === "friend" || !row.tv_permission)
+    return fail(req, "No TV permission from the parents - this baby cannot go on TV. Call the parents first.", 409);
+  if (row.status === "rejected")
+    return fail(req, "This announcement was rejected - it cannot go on TV.", 409);
+  if (row.mode !== "live")
+    return fail(req, "Test announcement - it cannot go on the real TV.", 409);
+  const now = new Date().toISOString();
+  const { data: updated, error } = await db.from("birth_announcements").update({
+    tv_status: tvStatus, tv_decided_by: staff.name, tv_decided_at: now,
+    updated_at: now,
+  }).eq("public_code", code).select("*").maybeSingle();
+  if (error) { logDbError("staff-birth-tv", error);
+    return fail(req, "Babies TV setup is pending: run sql/babies-tv-migration.sql in Supabase first.", 503); }
+  await audit("birth-tv-" + tvStatus, `birth:${code}`, { by: staff.name });
+  return json(req, { ok: true, announcement: birthStaffView(updated),
+    message: tvStatus === "on" ? "On TV ✓ The board picks it up within a minute."
+      : tvStatus === "hidden" ? "Hidden from TV. It stays off until staff tap Show on TV."
+      : "Back to Waiting for staff." });
+}
+const TV_KIND_GENDER: Record<string, string> = { boy: "Boy", girl: "Girl",
+  twins_boys: "Twin Boys", twins_girls: "Twin Girls",
+  twins_boy_girl: "Twins Boy and Girl", twins: "Twins" };
+async function tvBabies(req: Request, b: any, ip: string) {
+  // Public read for the TV board: staff-approved (tv_status=on) live
+  // parent announcements with TV permission only. Names/kind/date only.
+  const { data, error } = await db.from("birth_announcements")
+    .select("parent_name,kind,birth_date,created_at")
+    .eq("mode", "live").eq("tv_permission", true).eq("tv_status", "on")
+    .neq("status", "rejected")
+    .order("birth_date", { ascending: false }).limit(100);
+  if (error) { logDbError("tv-babies", error);
+    return json(req, { ok: true, configured: false, babies: [] }); }
+  return json(req, { ok: true, configured: true,
+    babies: (data ?? []).map((r: any) => ({ names: r.parent_name,
+      gender: TV_KIND_GENDER[r.kind] ?? "Girl", date: r.birth_date,
+      source: "birth" })) });
+}
 async function staffBirthRedeem(req: Request, b: any, ip: string) {
   // Retired Dec 22 2026 (Mike): BABY gift card is redeemed like a
   // normal gift card in the Lightspeed sale. Old cached staff pages
@@ -5611,12 +5667,17 @@ async function birthNotify(req: Request, b: any, ip: string) {
       submitted_by: submittedBy, submitter_name: friendName,
       submitter_cell: friendCell,
       parent_confirm: parentOk, tv_permission: tvOk,
+      tv_status: tvOk ? "waiting" : "none",
       whatsapp_permission: waOk, welcome_text: textOk,
       photo_attached: false, status: "pending",
       match_status: live ? "unchecked" : "test",
       duplicate_warning: duplicateWarning,
     };
     let { error: qErr } = await db.from("birth_announcements").insert(queueRow);
+    if (qErr) { // pre-babies-tv-migration fallback: drop tv_status, retry
+      const { tv_status: _tv, ...noTvRow } = queueRow;
+      ({ error: qErr } = await db.from("birth_announcements").insert(noTvRow));
+    }
     if (qErr && !isFriend) {
       // Pre-migration fallback for parents only (friend rows must keep
       // submitted_by, so they wait for the migration; email/audit land).
@@ -5635,7 +5696,7 @@ async function birthNotify(req: Request, b: any, ip: string) {
       ...(isFriend ? [["FRIEND POSTED", `${friendName} · friend cell ${friendCell} - friend gets $5 thank-you after staff approve; call parents to confirm, then approve parents $10/$20; call parents before TV / WhatsApp posting`] as [string, string]] : []),
       ["Parents", parent], [isFriend ? "Parents cell" : "Cell", cell || "Not given"],
       ["Baby", baby || "Not given yet"], ["Boy/Girl/Twins", birthKindLabel(kind)], ["Birth date", birthDateLabel(birthDate)],
-      ["Babies TV board", isFriend ? "NOT VALID (friend) - call parents first" : tvOk ? "YES" : "No"],
+      ["Babies TV board", isFriend ? "NOT VALID (friend) - call parents first" : tvOk ? "YES - WAITING in staff boxes Babies TV (staff tap Show on TV)" : "No"],
       ["I am the parent", isFriend ? "NO - friend posted" : parentOk ? "YES" : "Not checked"],
       ["WhatsApp Channel post", isFriend ? "NOT VALID (friend) - call parents first" : waOk ? "YES - may post announcement (no phone number)" : "No"],
       ["Welcome gift card", isFriend
@@ -6165,6 +6226,7 @@ Deno.serve(async (req: Request) => {
         groupCarryOverConfigured: true,
         registryStaffConfigured: true, registryArchiveConfigured: true,
         giftOrderArchiveConfigured: true, birthArchiveConfigured: true, birthArchiveAhConfigured: true, staffLoadAnConfigured: true,
+        babiesTvConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -6190,6 +6252,8 @@ Deno.serve(async (req: Request) => {
       case "staff-birth-archive": return await staffBirthArchive(req, b, ip, true);
       case "staff-birth-unarchive": return await staffBirthArchive(req, b, ip, false);
       case "staff-birth-redeem": return await staffBirthRedeem(req, b, ip);
+      case "staff-birth-tv": return await staffBirthTv(req, b, ip);
+      case "tv-babies": return await tvBabies(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);
       case "sample-emails": return await sampleEmails(req, b);

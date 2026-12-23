@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261222as";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<script>/* cache self-bust af */(function(){var V="20261222at";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
 <!-- Staff boxes LIVE v=20261222as. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
@@ -101,6 +101,10 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div class="vtitle">👶 Birth approvals</div><p class="vsub">Approve = real BABY gift card made in Lightspeed. New customer will be added to Lightspeed if the cell is not there. $10 one baby, $20 twins. Purchase $100 or more. Text the code to parents by hand. Archive hides only — cards and money do not change.</p>
 <label class="check"><input type="checkbox" id="showArchivedBirths"> Show archived</label>
 <div id="birthList"></div></section>
+
+<section class="view" id="v-tv"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">📺 Babies TV</div><p class="vsub">Babies from the birth form who said YES to TV wait here. Tap <b>Show on TV</b> and the baby joins the Dimples list on the store TV within a minute. Hide takes a baby off. Friend-posted babies and TV “No” never show.</p>
+<div id="tvList"></div></section>
 
 <section class="view" id="v-texts"><button class="back" onclick="go('home')">← All boxes</button>
 <div class="vtitle">💬 Text waiting</div><p class="vsub">Text the customer by hand. Then tap “Text sent”.</p>
@@ -207,11 +211,11 @@ function demoData(){
      goal:"$100",collected:"$0",deadlineAt:now,error:"",createdAt:now,contributions:[]}],
    births:[
     {code:"BN-DEMO01",status:"pending",parentName:"Cohen family",cell:"9175554821",cellLast4:"4821",
-     babyName:"",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,
+     babyName:"",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,tvStatus:"waiting",
      whatsappPermission:true,welcomeText:true,duplicateWarning:"",error:"",
      couponCode:null,coupon:null,couponStatus:null,couponExpiresAt:null,createdAt:now},
     {code:"BN-DEMO02",status:"approved",parentName:"Levy family",cell:"9175557777",cellLast4:"7777",
-     babyName:"",kind:"twins_girls",birthDate:"2026-12-18",parentConfirm:true,tvPermission:true,
+     babyName:"",kind:"twins_girls",birthDate:"2026-12-18",parentConfirm:true,tvPermission:true,tvStatus:"on",
      whatsappPermission:false,welcomeText:true,duplicateWarning:"",error:"",
      couponCode:"BABY-022027-1020",coupon:"$20",couponStatus:"active",couponExpiresAt:"2027-02-20",createdAt:now},
     {code:"BN-DEMO03",status:"pending",submittedBy:"friend",submitterName:"Rachel S.",submitterCell:"7185556666",
@@ -278,6 +282,8 @@ function demoApi(action,body){
   if(b&&action==="staff-birth-unarchive"){b.archived=false;b.archivedBy=null;b.archivedAt=null;
     return Promise.resolve({ok:true,archived:false,announcement:b,message:"Moved back to the list. (demo)"});}
   if(b&&(action==="staff-birth-approve")){b.archived=false;b.archivedBy=null;b.archivedAt=null;}
+  if(b&&action==="staff-birth-tv"){b.tvStatus=body.tvStatus;
+    return Promise.resolve({ok:true,announcement:b,message:body.tvStatus==="on"?"On TV ✓ (demo)":"Hidden from TV. (demo)"});}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
 }
 /* ---------- session (shared with staff.html) ---------- */
@@ -327,6 +333,8 @@ const groupShown=(g)=>showArchivedGroups||!g.archived||groupPendingDeposit(g);
 const openGroups=()=>DATA.groups.filter(g=>["open","completing","needs_staff"].includes(g.status)&&groupShown(g));
 const orderActionNeeded=(o)=>["manual_pending","needs_staff","refund_flagged","paid","fulfilling"].includes(o.status)||(o.status==="fulfilled"&&["manual_pending","failed"].includes(o.textStatus))||o.noteStatus==="failed";
 const birthWaiting=(r)=>!r.archived&&(r.status==="pending"||r.status==="needs_staff"||r.status==="announcement_approved"||r.couponStatus==="needs_staff"||r.friendStatus==="needs_staff"||(r.submittedBy==="friend"&&r.status!=="rejected"&&(!r.friendCode||!r.couponCode)));
+const tvStatusOf=(r)=>r.tvStatus||(r.tvPermission&&r.submittedBy!=="friend"?"waiting":"none");
+const tvWaiting=(r)=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)==="waiting";
 const textWaiting=(o)=>o.status==="fulfilled"&&!o.archived&&
   ["manual_pending","failed"].includes(o.textStatus);
 const stuck=(o)=>!o.archived&&o.paymentMethod!=="group"&&["needs_staff","paid"].includes(o.status);
@@ -341,9 +349,9 @@ function counts(){
   const pay=payTasks().length,birth=DATA.births.filter(birthWaiting).length,
     texts=DATA.orders.filter(textWaiting).length,
     orders=singles().filter(o=>o.status==="manual_pending"||stuck(o)).length,
-    groups=openGroups().length,
-    needs=pay+birth+texts+DATA.orders.filter(stuck).length+groups;
-  return {needs,orders,groups,birth,texts,pay};
+    groups=openGroups().length,tv=DATA.births.filter(tvWaiting).length,
+    needs=pay+birth+texts+DATA.orders.filter(stuck).length+groups+tv;
+  return {needs,orders,groups,birth,texts,pay,tv};
 }
 async function loadAll(){
   const jobs=[["orders",api("staff-search",{query:"",status:"",showArchived:false})],
@@ -486,7 +494,7 @@ function birthCard(r){
     (friend?'<br>👋 Friend: <b>'+esc(r.submitterName||"")+'</b> · friend cell '+esc(r.submitterCell||"")+
       '<br>Friend gets <b>$5 thank-you</b>. Parents get <b>'+amt+'</b> after you call them to confirm. TV / WhatsApp permission NOT valid — call parents before posting.'
       :'<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO"))+
-    ' · Babies TV: '+(r.tvPermission?"YES":"No")+
+    ' · Babies TV: '+(r.tvPermission?("YES — "+({waiting:"WAITING for staff",on:"ON TV ✓",hidden:"HIDDEN"}[tvStatusOf(r)]||"WAITING")):"No")+
     ' · WhatsApp Channel: '+(r.whatsappPermission?"YES":"No")+(r.archived?'<br>Archived'+(r.archivedBy?" by "+esc(r.archivedBy):"")+"</div>"+badge+' <span class="badge b-info">ARCHIVED</span>':"</div>"+badge);
   if(friend&&!friendDone)h+='<div class="note y">'+(r.friendMatchStatus==="created"?"New customer added to Lightspeed ✓ (friend)":"New customer will be added to Lightspeed if the friend cell is not there.")+"</div>";
   if(!parentsDone&&r.status!=="rejected")h+='<div class="note y">'+(r.matchStatus==="created"?"New customer added to Lightspeed ✓ (parents)":"New customer will be added to Lightspeed if the parents cell is not there.")+"</div>";
@@ -548,6 +556,24 @@ function birthCard(r){
       '" data-confirm="Archive this birth ('+esc(r.code)+')? It will be hidden unless Show archived is on. Gift cards and money do not change.">Archive</button>')+"</div>";
   return h+"</div>";
 }
+function tvCard(r){
+  const st=tvStatusOf(r);
+  const kindLabel={twins_boys:"twin boys 💙💙",twins_girls:"twin girls 🩷🩷",twins_boy_girl:"twin boy + girl 💙🩷",twins:"twins",girl:"girl 🩷",boy:"boy 💙"}[r.kind]||esc(r.kind);
+  const badge=st==="on"?'<span class="badge b-ok">ON TV ✓</span>'
+    :st==="hidden"?'<span class="badge b-info">HIDDEN FROM TV</span>'
+    :'<span class="badge b-wait">WAITING — SHOW ON TV?</span>';
+  const a=[];
+  if(st!=="on")a.push('<button class="btn green" data-act="staff-birth-tv" data-code="'+esc(r.code)+
+    '" data-tvstatus="on" data-confirm="Show '+esc(r.parentName)+' on the store TV?">Show on TV ✓</button>');
+  if(st==="on")a.push('<button class="btn grey" data-act="staff-birth-tv" data-code="'+esc(r.code)+
+    '" data-tvstatus="hidden" data-confirm="Hide '+esc(r.parentName)+' from the store TV?">Hide from TV</button>');
+  if(st==="waiting")a.push('<button class="btn grey" data-act="staff-birth-tv" data-code="'+esc(r.code)+
+    '" data-tvstatus="hidden">Not now — hide</button>');
+  return '<div class="card"><div class="row1"><span class="name">📺 '+esc(r.parentName)+
+    '</span></div><div class="meta">Baby '+kindLabel+(r.babyName?" "+esc(r.babyName):"")+
+    ' · born '+esc(fmtDate(r.birthDate))+' · from birth form, parents said YES to TV</div>'+badge+
+    '<div class="actions">'+a.join("")+"</div></div>";
+}
 function payCard(t){
   if(t.kind==="order")return orderCard(t.o);
   const g=t.g,c=t.c;
@@ -575,6 +601,7 @@ function renderAll(){
     box("orders","pink","🎁","Gift orders","Single gifts sent to a friend",c.orders)+
     box("groups","blue","👥","Group gifts","Friends chipping in together",c.groups)+
     box("birth","mint","👶","Birth approvals","Approve $10 BABY gift card",c.birth)+
+    box("tv","blue","📺","Babies TV","Show birth babies on store TV",c.tv)+
     box("texts","yel","💬","Text waiting","Text customer by hand, then tap Done",c.texts)+
     box("pay","pink","💵","Payment seen","Check Zelle / Venmo arrived",c.pay)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
@@ -586,6 +613,7 @@ function renderAll(){
   const needsHtml=[
     ...payTasks().map(payCard),
     ...DATA.births.filter(birthWaiting).map(birthCard),
+    ...DATA.births.filter(tvWaiting).map(tvCard),
     ...DATA.orders.filter(textWaiting).map(orderCard),
     ...DATA.orders.filter(stuck).map(orderCard),
     ...openGroups().map(groupCard)];
@@ -597,6 +625,12 @@ function renderAll(){
   $("groupsList").innerHTML=groupsShown.length?groupsShown.map(groupCard).join(""):empty("No group gifts.");
   const birthsShown=DATA.births.filter(r=>showArchivedBirths||!r.archived);
   $("birthList").innerHTML=birthsShown.length?birthsShown.map(birthCard).join(""):empty(showArchivedBirths?"No birth announcements yet.":"No birth announcements. Archived births are hidden.");
+  const tvRows=DATA.births.filter(r=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)!=="none");
+  const tvSec=(t,rows)=>rows.length?'<div class="vtitle" style="font-size:19px">'+t+" ("+rows.length+")</div>"+rows.map(tvCard).join(""):"";
+  $("tvList").innerHTML=(tvSec("⏳ Waiting",tvRows.filter(r=>tvStatusOf(r)==="waiting"))+
+    tvSec("📺 On TV",tvRows.filter(r=>tvStatusOf(r)==="on"))+
+    tvSec("🙈 Hidden",tvRows.filter(r=>tvStatusOf(r)==="hidden")))||
+    empty("No TV babies yet. When parents say YES to TV on the birth form, they wait here.");
   const tx=DATA.orders.filter(textWaiting);
   $("textsList").innerHTML=tx.length?tx.map(orderCard).join(""):empty("No texts waiting ✓");
   const pay=payTasks();
@@ -672,6 +706,7 @@ document.addEventListener("click",async(e)=>{
   if(b.dataset.cid)body.contributionId=b.dataset.cid;
   if(b.dataset.gid)body.groupId=b.dataset.gid;
   if(b.dataset.code)body.code=b.dataset.code;
+  if(b.dataset.tvstatus)body.tvStatus=b.dataset.tvstatus;
   if(b.dataset.target)body.target=b.dataset.target;
   if(b.dataset.target==="parents"){
     body.staffConfirmedParents=true;
