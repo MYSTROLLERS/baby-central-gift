@@ -178,12 +178,12 @@ async function rejectIt(code){var reason=prompt("Reject reason? (duplicate / not
   try{var d=await api("staff-birth-reject",{code:code,reason:reason});
   show("ok",d.message);await load();}catch(e){show("err",e.message)}}
 function copyText(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
-  var first=String(r.parentName||"").split(" ")[0];
+  var first=String(r.parentName||"");
   var text="Congratulations "+first+"! 🎉 Your Baby Central welcome gift card code is "+r.couponCode+" ("+r.coupon+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+". Baby Central, 2436 McDonald Ave, 718-372-2229";
   navigator.clipboard.writeText(text).then(function(){show("ok","Text copied. Paste it in the store texting app and send to "+(r.cell||"the parents")+".")},
     function(){prompt("Copy this text for the parents:",text)});}
 function copyWa(code){var r=lastRows.find(function(x){return x.code===code});if(!r)return;
-  var first=String(r.parentName||"").split(" ")[0];
+  var first=String(r.parentName||"");
   var text="🎉 Mazal tov "+first+" on your "+kindWa(r.kind)+(r.babyName?" "+r.babyName:"")+"! Welcome to the Baby Central family 🩷💙";
   navigator.clipboard.writeText(text).then(function(){show("ok","WhatsApp post copied. Paste it in the Baby Central Babies Channel.")},
     function(){prompt("Copy this WhatsApp post:",text)});}
