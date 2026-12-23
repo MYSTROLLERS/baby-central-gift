@@ -1736,6 +1736,10 @@ const groupTextFromList = (rows: any[]): string => {
     .map((t) => `${t.name} — ${money(t.cents)}`).join("; ");
 };
 const groupOneMessage = (group: any, rows: any[]): string => {
+  // Mike Dec 23 2026: the starter writes the message when creating
+  // the group; chip-in box is greyed out showing it, unchangeable.
+  const organizerMessage = cleanMessage(group?.organizer_message, 240);
+  if (organizerMessage) return organizerMessage;
   const withMessage = rows.filter((x: any) =>
     x.status === "paid" && cleanMessage(x.message, 240));
   if (!withMessage.length) return "";
@@ -2149,7 +2153,7 @@ async function emailGroupBuyerReceipt(contrib: any, group?: any, force = false):
     paymentCents: contrib.payment_amount_cents ?? contrib.amount_cents,
     feeCents: contrib.fee_cents ?? 0, method: contrib.payment_method,
     recipientName: g.recipient_name, fromName: contrib.contributor_name,
-    message: contrib.message, paidAt: contrib.paid_at,
+    message: cleanMessage(g.organizer_message, 240), paidAt: contrib.paid_at,
     statusLine: `Your ${money(contrib.amount_cents)} chip-in is counted toward the group gift ` +
       `"${clean(g.title, 100) || "Group Gift"}" for ${recipientDisplay(g.recipient_name)}. ` +
       "The collected total goes into their Baby Central account when the group gift completes.",
@@ -2463,6 +2467,8 @@ const groupPublicView = (group: any, rows: any[]) => {
     recipientFirstName: parts[0] || "",
     recipientDisplay: parts[0] + (parts[1] ? ` ${parts[1][0]}.` : ""),
     organizerName: group.organizer_name,
+    organizerMessage: cleanMessage(group.organizer_message, 240) ||
+      groupOneMessage(group, rows), // legacy groups: starter chip message
     goalCents: group.goal_cents, goal: money(group.goal_cents),
     collectedCents: collected, collected: money(collected),
     remainingCents: Math.max(0, group.goal_cents - collected),
@@ -2470,7 +2476,7 @@ const groupPublicView = (group: any, rows: any[]) => {
     deadlineAt: group.deadline_at,
     contributors: rows.filter((r) => r.status === "paid").map((r) => ({
       name: r.contributor_name, amount: money(r.amount_cents),
-      amountCents: r.amount_cents, message: r.message || "",
+      amountCents: r.amount_cents, message: "",
     })),
     pendingCount: rows.filter((r) => r.status === "manual_pending").length,
     paidContributorCount: paidContributorKeys(rows).size,
@@ -2490,6 +2496,7 @@ async function groupCreate(req: Request, b: any, ip: string) {
   const organizerPhone = digits(b.organizerPhone);
   const organizerEmail = clean(b.organizerEmail, 200);
   const title = cleanMessage(b.title, 100) || "Group Gift";
+  const organizerMessage = cleanMessage(b.organizerMessage, 240);
   const goalCents = Math.round(Number(b.goalCents) || 0);
   if (!organizerName || organizerPhone.length !== 10)
     return fail(req, "Please enter your name and your 10-digit cell number.");
@@ -2536,7 +2543,8 @@ async function groupCreate(req: Request, b: any, ip: string) {
     recipient_name: sel.recipient_name, recipient_phone: recipientPhone,
     recipient_phone_source: phoneSource, organizer_name: organizerName,
     organizer_phone: organizerPhone, organizer_email: organizerEmail || null,
-    title, goal_cents: goalCents, deadline_at: deadline.toISOString(),
+    title, organizer_message: organizerMessage,
+    goal_cents: goalCents, deadline_at: deadline.toISOString(),
   }).select("*").single();
   if (insErr || !group) { logDbError("group-insert", insErr); return fail(req, GENERIC, 500); }
   await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
@@ -2585,7 +2593,10 @@ async function groupChip(req: Request, b: any, ip: string) {
   const name = clean(b.contributorName, 100);
   const phone = digits(b.contributorPhone);
   const email = clean(b.contributorEmail, 200);
-  const message = cleanMessage(b.message, 240);
+  // Mike Dec 23 2026: chip-in contributors cannot add or change
+  // the message — only the organizer's message counts. Ignore any
+  // message an old cached page still sends.
+  const message = "";
   const amountCents = Math.round(Number(b.amountCents) || 0);
   if (!name || phone.length !== 10)
     return fail(req, "Please enter your name and your 10-digit cell number.");
@@ -6593,6 +6604,7 @@ Deno.serve(async (req: Request) => {
         birthLightspeedNoteConfigured: true,
         birthParentYesConfigured: true,
         groupOneMessageConfigured: true,
+        groupStarterMessageLockedConfigured: true,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
