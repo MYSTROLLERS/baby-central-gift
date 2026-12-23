@@ -161,9 +161,13 @@ textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-all
 <p class="hint">Organizer created this message. It cannot be changed.<br>Your friend receiving this gift will see the amount you gave.</p>
 <label>How do you want to pay?</label>
 <div class="payopts" id="payOptions">
-<button type="button" data-method="stripe" class="picked">Card, Apple Pay, or Google Pay<small>Pay securely online</small></button>
+<button type="button" data-method="stripe" class="picked">Card, Apple Pay, or Google Pay<small>Pay right here — no email needed</small></button>
 <button type="button" data-method="venmo">Venmo<small id="venmoHint">Add 1.9% + $0.10 Venmo fees</small></button>
 <button type="button" data-method="zelle">Zelle<small>No fee</small></button>
+</div>
+<div id="chipCardBox">
+<div id="chipPaymentElement" style="border:1px solid #ccc;border-radius:12px;padding:14px;background:#fff"><p class="hint" style="margin:0">Tap the pink Chip In button below — the card boxes open right here.</p></div>
+<p class="err" id="chipCardErr" role="alert" style="display:none"></p>
 </div>
 <button class="pink" id="chipBtn">Chip In $50</button>
 <p style="margin:10px 0 0"><button class="secondary" id="backGroupBtn">← Back</button></p>
@@ -190,6 +194,7 @@ textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-all
 </section>
 </main>
 <footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
+<script src="https://js.stripe.com/v3/"></script>
 <script src="config.js"></script>
 <script src="qrcode.min.js"></script>
 <script>
@@ -198,6 +203,7 @@ const CFG=window.GIFT_CONFIG||{};const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 let groupCode=(params.get("g")||"").toUpperCase();
 let group=null,selectionToken="",pickedName="",goal=100,chip=50,method="stripe",pendingChip=null,anotherDismissedFor="";
+let chipStripeJs=null,chipStripeElements=null,chipStripeElement=null,chipCardIntent=null,chipCardSnapshot=null;
 
 // Pending manual (Zelle/Venmo) chip-in resume (Mike Dec 22 2026):
 // switching to the bank app can reload/kill this tab, losing the
@@ -388,7 +394,10 @@ function renderAmounts(){
     chipMax>=1000?"Any amount from $10 to "+moneyC(chipMax)+".":
     "Please share the link and invite another person to chip in.";
   $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+moneyC(chip*100)+" chip in = "+moneyC(venmoCents(chip*100));
-  $("chipBtn").textContent="Chip In "+moneyC(method==="venmo"?venmoCents(chip*100):chip*100);
+  if(chipCardIntent&&chipCardSnapshot!==chipSnapshot())discardChipCard();
+  $("chipCardBox").classList.toggle("hidden",method!=="stripe");
+  $("chipBtn").textContent=(method==="stripe"&&chipCardIntent)?"Pay "+chipCardIntent.amount+" now"
+    :"Chip In "+moneyC(method==="venmo"?venmoCents(chip*100):chip*100);
   document.querySelectorAll("#payOptions button").forEach(b=>b.classList.toggle("picked",b.dataset.method===method));
 }
 $("goalCustom").oninput=e=>{const v=+e.target.value;if(v>0)goal=v;renderAmounts();};
@@ -475,7 +484,7 @@ $("createBtn").onclick=async()=>{
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
     groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
-    history.replaceState(null,"","group.html?v=20261223grey&g="+groupCode);
+    history.replaceState(null,"","group.html?v=20261223card&g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
   $("createBtn").disabled=false;
@@ -501,7 +510,7 @@ function renderGroup(){
     '<div class="row"><span>'+esc(c.name)+
     "</span><strong>"+esc(c.amount)+"</strong></div>").join("")+
     (group.pendingCount?'<p class="hint center">'+group.pendingCount+" payment(s) waiting for staff to check.</p>":"");
-  const link=location.origin+location.pathname+"?v=20261223grey&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261223card&g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
@@ -518,7 +527,7 @@ async function loadGroup(){
   catch(e){err(e.message);show("Start");}
 }
 $("copyLinkBtn").onclick=async()=>{
-  const link=location.origin+location.pathname+"?v=20261223grey&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261223card&g="+groupCode;
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
@@ -534,7 +543,7 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261223grey");
+  history.replaceState(null,"","group.html?v=20261223card");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("backGroupBtn").onclick=()=>show("Group");
@@ -543,7 +552,54 @@ $("doneGroupBtn").onclick=()=>loadGroup();
 ["doneAnotherGiftBtn","goalAnotherGiftBtn","paidAnotherGiftBtn"].forEach(id=>{
   $(id).onclick=()=>{ location.href="index.html?v=20261222j"; }; });
 
-// ---- chip in ----
+// ---- chip in: embedded card on this page (Mike Dec 23 2026) ----
+// Same as single gift send.html: Payment Element (card / Apple Pay /
+// Google Pay) opens right here — never the Stripe hosted page.
+function chipSnapshot(){return JSON.stringify([groupCode,chip,
+  $("chipName").value.trim(),$("chipPhone").value.trim(),
+  $("chipEmail").value.trim()]);}
+function discardChipCard(){chipCardIntent=null;chipCardSnapshot=null;
+  chipStripeElements=null;
+  if(chipStripeElement){try{chipStripeElement.destroy();}catch(e){}chipStripeElement=null;}
+  $("chipPaymentElement").innerHTML="<p class=\"hint\" style=\"margin:0\">Tap the pink Chip In button below — the card boxes open right here.</p>";
+  $("chipCardErr").style.display="none";$("chipCardErr").textContent="";}
+async function mountChipCard(d){
+  chipCardIntent=d;chipCardSnapshot=chipSnapshot();
+  $("chipCardBox").classList.remove("hidden");
+  $("chipBtn").disabled=false;
+  if(!window.Stripe||!d.publishableKey||!d.clientSecret){
+    $("chipPaymentElement").innerHTML="<strong>Card pay is not available right now.</strong><br>Please choose Venmo or Zelle above, or call Baby Central at 718-372-2229.";
+    renderAmounts();$("chipCardBox").scrollIntoView({behavior:"smooth"});return;}
+  chipStripeJs=Stripe(d.publishableKey);
+  chipStripeElements=chipStripeJs.elements({clientSecret:d.clientSecret,
+    appearance:{theme:"stripe",variables:{
+      fontFamily:'-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif',
+      fontSizeBase:"16px"}}});
+  if(chipStripeElement){try{chipStripeElement.destroy();}catch(e){}}
+  $("chipPaymentElement").innerHTML="";
+  chipStripeElement=chipStripeElements.create("payment",{wallets:{applePay:"auto",googlePay:"auto"}});
+  chipStripeElement.mount("#chipPaymentElement");
+  renderAmounts();$("chipCardBox").scrollIntoView({behavior:"smooth"});}
+async function confirmChipCard(){
+  const btn=$("chipBtn");btn.disabled=true;btn.textContent="Paying… please wait";
+  $("chipCardErr").style.display="none";
+  try{
+    const {error,paymentIntent}=await chipStripeJs.confirmPayment({
+      elements:chipStripeElements,redirect:"if_required",
+      confirmParams:{return_url:location.origin+location.pathname+
+        "?g="+encodeURIComponent(groupCode)+"&paid="+encodeURIComponent(chipCardIntent.code),
+        payment_method_data:{billing_details:{
+          name:$("chipName").value.trim(),phone:$("chipPhone").value.trim(),
+          ...($("chipEmail").value.trim()?{email:$("chipEmail").value.trim()}:{})}}}});
+    if(error){const ce=$("chipCardErr");
+      ce.textContent=error.message||"Your card was not accepted. Please check it and try again.";
+      ce.style.display="block";btn.disabled=false;renderAmounts();return;}
+    if(paymentIntent&&paymentIntent.status==="succeeded"){
+      const amt=chipCardIntent.amount;discardChipCard();
+      $("doneText").textContent="Thank you! Your "+amt+" chip in was received.";
+      show("Done");loadGroup();return;}
+    btn.disabled=false;renderAmounts();
+  }catch(e){err(e.message);btn.disabled=false;renderAmounts();}}
 $("chipBtn").onclick=async()=>{
   err("");ok("");
   if(group&&group.archived)return err("This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.");
@@ -552,6 +608,9 @@ $("chipBtn").onclick=async()=>{
     return err("group-clear","chipCustom",true);
   if(group&&chip*100>group.remainingCents)
     return err("Only "+group.remaining+" is left to reach the goal. Please chip in "+group.remaining+" or less.","chipCustom");
+  if(method==="stripe"&&chipCardIntent){
+    if(chipCardSnapshot!==chipSnapshot())discardChipCard();
+    else return confirmChipCard();}
   if(!$("chipName").value.trim())return err("Please enter your name.","chipName");
   if($("chipPhone").value.replace(/\D/g,"").length!==10)
     return err("Please enter your 10-digit cell number.","chipPhone");
@@ -560,7 +619,7 @@ $("chipBtn").onclick=async()=>{
     const d=await api("group-chip",{code:groupCode,amountCents:Math.round(chip*100),
       paymentMethod:method,contributorName:$("chipName").value.trim(),
       contributorPhone:$("chipPhone").value,contributorEmail:$("chipEmail").value.trim()});
-    if(method==="stripe"){location.href=d.checkoutUrl;return;}
+    if(method==="stripe"){await mountChipCard(d);return;}
     pendingChip=d;savePendingManual(d,$("chipPhone").value);
     $("payTitle").textContent=method==="venmo"?"Pay with Venmo":"Pay with Zelle";
     $("payText").textContent="Please send "+d.paymentAmount+

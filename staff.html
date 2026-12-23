@@ -466,7 +466,7 @@ function groupCard(g){
         '" data-confirm="Cancel this chip-in? Use only if the payment never came.">Cancel chip-in</button></div>';
     }
   }
-  const a=[copyBtn("Copy group link","https://gift.mystrollers.com/group.html?v=20261223grey&g="+g.code,"Group link copied.")];
+  const a=[copyBtn("Copy group link","https://gift.mystrollers.com/group.html?v=20261223card&g="+g.code,"Group link copied.")];
   if(g.status==="open"&&!g.archived)
     a.push('<button class="btn pinkb" data-close="'+esc(g.id)+'" data-collected="'+esc(g.collected)+
       '" data-name="'+esc(g.recipientName)+'">Close — deposit '+esc(g.collected)+"</button>");
