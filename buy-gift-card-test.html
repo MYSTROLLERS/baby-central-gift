@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<title>TEST — Buy a Gift Card by Text — Baby Central</title>
+<meta name="robots" content="noindex,nofollow">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fff7fa;color:#222}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#8ec9e8 44px 88px,#f9e08a 88px 132px,#a8dfc5 132px 176px)}
+.test{background:#222;color:#ffe27a;text-align:center;font-weight:800;padding:10px 14px;font-size:15px}
+header{text-align:center;padding:16px 16px 2px}header img{max-width:180px;width:45%;height:auto;border-radius:12px}
+h1{font-size:29px;margin:8px 0 4px}.sub{color:#555;margin:0;font-size:16px}
+main{max-width:560px;margin:0 auto;padding:12px 16px 44px}
+.card{background:#fff;border:1px solid #f0d7e2;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.step{font-size:13px;font-weight:700;letter-spacing:.08em;color:#c2437f;text-transform:uppercase;margin:0 0 8px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input,textarea{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;border-radius:12px;font-family:inherit}
+.amounts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.amounts button{background:#fff;border:2px solid #e3e3e3;border-radius:14px;padding:16px 2px;font-size:17px;font-weight:700;cursor:pointer;font-family:inherit}
+.amounts button.picked{border-color:#c2437f;background:#fdeef4}
+.hint{color:#666;font-size:14px;margin:6px 0 0}
+.paybtn{width:100%;border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:800;cursor:pointer;font-family:inherit;margin:8px 0}
+.apple{background:#000;color:#fff}.google{background:#fff;color:#222;border:1.5px solid #ccc}
+.or{text-align:center;color:#888;font-weight:700;margin:12px 0 2px}
+.row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}
+.buy{background:#2e9e62;color:#fff}
+.err{display:none;background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0}
+.ok{display:none;background:#eefaf2;border:1px solid #a8dfc5;color:#14532d;border-radius:14px;padding:16px;margin:14px 0}
+.bubble{display:none;background:#e9f6ff;border-radius:18px 18px 18px 4px;padding:14px 16px;margin:12px 0;font-size:16px;line-height:1.45}
+.code{font-size:22px;font-weight:800;letter-spacing:.06em}small{color:#666}
+</style></head><body>
+<div class="stripes"></div>
+<div class="test">TEST PAGE — No real charge. No real text.</div>
+<header><img src="baby-central-logo-square.png" alt="Baby Central">
+<h1>Buy a Gift Card</h1>
+<p class="sub">We text the gift card code to their cell phone. No email needed.</p></header>
+<main>
+<div class="card"><p class="step">Step 1 — Amount</p>
+<div class="amounts" id="amounts">
+<button data-a="25">$25</button><button data-a="50" class="picked">$50</button><button data-a="100">$100</button><button data-a="500">$500</button></div>
+<label for="custom">Or custom amount ($10–$1,000)</label><input id="custom" inputmode="decimal" placeholder="$"></div>
+
+<div class="card"><p class="step">Step 2 — Who gets it?</p>
+<label for="rname">Recipient name *</label><input id="rname" placeholder="Full name">
+<label for="rcell">Recipient cell phone *</label><input id="rcell" inputmode="tel" placeholder="(718) 555-0123">
+<p class="hint">The gift card code is texted to this number.</p>
+<label for="sname">Your name *</label><input id="sname" placeholder="Full name">
+<label for="msg">Message (optional)</label><textarea id="msg" rows="2" maxlength="200" placeholder="Mazal Tov!"></textarea></div>
+
+<div class="card"><p class="step">Step 3 — Easy checkout (Stripe)</p>
+<button class="paybtn apple" onclick="pay('Apple Pay')">Apple Pay</button>
+<button class="paybtn google" onclick="pay('Google Pay')">Google Pay</button>
+<p class="or">— or pay by card —</p>
+<label for="card">Card number</label><input id="card" inputmode="numeric" placeholder="4242 4242 4242 4242">
+<div class="row"><div><label for="exp">Expiry</label><input id="exp" placeholder="12/28"></div>
+<div><label for="cvc">CVC</label><input id="cvc" inputmode="numeric" placeholder="123"></div>
+<div><label for="zip">ZIP</label><input id="zip" inputmode="numeric" placeholder="11223"></div></div>
+<p class="hint">TEST MODE: use 4242 4242 4242 4242. Nothing is charged.</p>
+<div class="err" id="err"></div>
+<button class="paybtn buy" id="buy" onclick="pay('Card')">Buy &amp; Text Gift Card — $<span id="total">50</span></button>
+<div class="ok" id="ok"></div><div class="bubble" id="bubble"></div></div>
+<p style="text-align:center"><small>Gift card purchases are non-refundable. Use in store or online at Baby Central / MyStrollers.<br>This is a test page only.</small></p>
+</main>
+<script>
+let amount=50;const $=id=>document.getElementById(id);
+document.querySelectorAll('#amounts button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#amounts button').forEach(x=>x.classList.remove('picked'));b.classList.add('picked');amount=+b.dataset.a;$('custom').value='';$('total').textContent=amount;});
+$('custom').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){amount=v;$('total').textContent=v;document.querySelectorAll('#amounts button').forEach(x=>x.classList.remove('picked'));}};
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+function fail(m){$('err').textContent=m;$('err').style.display='block';}
+function pay(how){$('err').style.display='none';
+if(!(amount>=10&&amount<=1000))return fail('Please pick an amount from $10 to $1,000.');
+if(!$('rname').value.trim())return fail('Please enter the recipient name.');
+const digits=$('rcell').value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+if(digits.length!==10)return fail('Please enter a 10-digit recipient cell phone.');
+if(!$('sname').value.trim())return fail('Please enter your name.');
+if(how==='Card'&&$('card').value.replace(/\D/g,'').length<12)return fail('TEST: enter card 4242 4242 4242 4242.');
+$('buy').disabled=true;$('buy').textContent='Processing test…';
+setTimeout(()=>{const code='TEST-'+Math.random().toString(36).slice(2,6).toUpperCase()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
+$('ok').innerHTML='<b>Test done — no charge, no text sent.</b><br>Gift card: <span class="code">'+code+'</span><br>Amount: $'+amount+' • Paid by: '+how+' (test)';$('ok').style.display='block';
+const m=$('msg').value.trim();
+$('bubble').innerHTML='<b>Text preview</b> → ('+digits.slice(0,3)+') '+digits.slice(3,6)+'-'+digits.slice(6)+'<br><br>Hi '+esc($('rname').value.trim())+'! '+esc($('sname').value.trim())+' sent you a $'+amount+' Baby Central gift card.'+(m?'<br>'+esc(m):'')+'<br>Code: <b>'+code+'</b><br>Use in store or online. Reply STOP to opt out.';$('bubble').style.display='block';
+$('buy').disabled=false;$('buy').innerHTML='Buy &amp; Text Gift Card — $<span id="total">'+amount+'</span>';
+$('ok').scrollIntoView({behavior:'smooth',block:'center'});},700);}
+</script></body></html>
