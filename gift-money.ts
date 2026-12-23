@@ -2663,37 +2663,34 @@ async function groupChip(req: Request, b: any, ip: string) {
       status: "pending_payment", paymentMethod: method,
       amount: money(amountCents), paymentAmount: money(paymentAmountCents),
       fee: money(paymentAmountCents - amountCents) });
-  if (!STRIPE_SECRET_KEY) return fail(req, GENERIC, 500);
-  const base = giftPageUrl(req).replace(/index\.html$/, "").replace(/\?$/, "");
-  const stripeCustomerId = await stripeCustomer(
-    name, phone, email, `gift-group-customer-${contrib.id}`);
-  const session = await stripe("checkout/sessions", {
-    mode: "payment",
-    "payment_method_types[0]": "card",
-    "line_items[0][quantity]": "1",
-    "line_items[0][price_data][currency]": "usd",
-    "line_items[0][price_data][unit_amount]": String(amountCents),
-    "line_items[0][price_data][product_data][name]":
-      `Group gift chip-in — ${clean(fresh.title, 60)}`,
-    "line_items[0][price_data][product_data][description]":
-      `From ${name}. Goes into the customer's Baby Central account when the group gift completes.`,
-    success_url: `${base}group.html?g=${group.public_code}&paid=${code}`,
-    cancel_url: `${base}group.html?g=${group.public_code}&cancelled=${code}`,
-    client_reference_id: contrib.id,
-    "metadata[group_contribution_id]": contrib.id,
-    "metadata[group_code]": group.public_code,
-    "payment_intent_data[metadata][group_contribution_id]": contrib.id,
-    "payment_intent_data[description]": `Baby Central group gift ${group.public_code} chip ${code} from ${name}`,
-    ...(stripeCustomerId
-      ? { customer: stripeCustomerId, "customer_update[name]": "auto",
-          "customer_update[address]": "auto" }
-      : (email ? { customer_email: email } : {})),
-    expires_at: String(Math.floor(Date.now() / 1000) + 60 * 60),
-  }, `gift-group-chip-${contrib.id}`);
-  await db.from("gift_group_contributions").update({
-    stripe_session_id: session.id, updated_at: new Date().toISOString(),
-  }).eq("id", contrib.id);
-  return json(req, { ok: true, checkoutUrl: session.url, code, groupCode: group.public_code });
+  // Embedded card on group.html (Mike Dec 23 2026), same as single
+  // gift: PaymentIntent + Payment Element, no Stripe hosted page,
+  // no email required. Webhook payment_intent.succeeded counts it.
+  if (!STRIPE_SECRET_KEY || !STRIPE_PUBLISHABLE_KEY)
+    return fail(req, CARD_UNAVAILABLE, 503);
+  try {
+    const intent = await makePaymentIntent({
+      amountCents, buyerName: name, buyerPhone: phone, buyerEmail: email,
+      description: `Baby Central group gift ${group.public_code} chip ${code} from ${name}`,
+      idempotencyKey: `gift-group-pi-${contrib.id}`,
+      customerKey: `gift-group-customer-${contrib.id}`,
+      metadata: { group_contribution_id: contrib.id,
+        group_code: group.public_code, public_code: code },
+    });
+    await db.from("gift_group_contributions").update({
+      stripe_payment_intent: clean(intent.id, 120),
+      updated_at: new Date().toISOString(),
+    }).eq("id", contrib.id);
+    return json(req, { ok: true, code, groupCode: group.public_code,
+      amount: money(amountCents), clientSecret: intent.client_secret,
+      publishableKey: STRIPE_PUBLISHABLE_KEY });
+  } catch (e) {
+    console.error("gift-money group payment_intent create failed", code,
+      String(e).slice(0, 200));
+    await audit("gift-group-pi-failed", `gift:${group.public_code}`,
+      { amountCents, contrib: code });
+    return fail(req, CARD_UNAVAILABLE, 502);
+  }
 }
 
 // Venmo/Zelle chip: I Paid only queues it for staff, no money yet.
@@ -3009,6 +3006,43 @@ async function stripeWebhook(req: Request) {
           updated_at: new Date().toISOString(),
         }).eq("id", order.id);
         await fulfilOrder(order.id);
+      }
+    }
+  } else if (event.type === "payment_intent.succeeded" && contribId) {
+    // Embedded group chip-in. Hosted-Checkout chips carry a
+    // stripe_session_id and are counted by checkout.session.completed
+    // instead — skip those so a chip is never counted twice.
+    const { data: contrib } = await db.from("gift_group_contributions")
+      .select("*").eq("id", contribId).maybeSingle();
+    if (contrib && contrib.status === "pending_payment" &&
+        !contrib.stripe_session_id) {
+      if (Number(obj.amount_received ?? obj.amount) !== contrib.amount_cents) {
+        await db.from("gift_group_contributions").update({
+          status: "refund_flagged",
+          error: `Stripe amount ${obj.amount_received ?? obj.amount} != chip ${contrib.amount_cents} — do not count, check with staff.`,
+          updated_at: new Date().toISOString(),
+        }).eq("id", contrib.id).eq("status", "pending_payment");
+        const { data: mgrp } = await db.from("gift_groups").select("*")
+          .eq("id", contrib.group_id).maybeSingle();
+        if (mgrp) await emailGroup(mgrp,
+          "NEEDS STAFF — card amount mismatch on chip-in, do not count it", contrib.public_code);
+        await emailRefundNotice({ to: contrib.contributor_email, code: contrib.public_code,
+          amountCents: contrib.amount_cents, kind: "refund", group: true });
+      } else {
+        const { data: paidContrib } = await db.from("gift_group_contributions").update({
+          status: "paid", paid_at: new Date().toISOString(),
+          stripe_payment_intent: clean(obj.id, 120),
+          contributor_email: contrib.contributor_email || clean(obj.receipt_email, 200) || null,
+          updated_at: new Date().toISOString(),
+        }).eq("id", contrib.id).eq("status", "pending_payment")
+          .select("*").maybeSingle();
+        if (paidContrib) {
+          await emailGroupBuyerReceipt(paidContrib);
+          const { data: pgrp } = await db.from("gift_groups").select("*")
+            .eq("id", contrib.group_id).maybeSingle();
+          if (pgrp) await emailOrganizerProgress(pgrp, paidContrib);
+        }
+        await maybeCompleteGroup(contrib.group_id);
       }
     }
   } else if (event.type === "payment_intent.succeeded" &&
@@ -6606,6 +6640,7 @@ Deno.serve(async (req: Request) => {
         birthParentYesConfigured: true,
         groupOneMessageConfigured: true,
         groupStarterMessageLockedConfigured: true,
+        groupEmbeddedCardConfigured: true,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
