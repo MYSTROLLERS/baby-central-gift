@@ -1660,9 +1660,9 @@ async function appendCustomerNote(order: any): Promise<boolean> {
       if (error) logDbError("group-note-amounts", error);
       else if (group?.id) {
         const fromName = groupNoteFromName(await groupRows(group.id));
-        // Local copy only: the customer note gets per-person amounts.
-        // The recipient text and staff email keep the names-only
-        // from_name stored on the order — wording unchanged there.
+        // Local copy only: the customer note gets this amounts line.
+        // The recipient text renders its own name/amount list from
+        // the stored from_name (Mike Dec 23 2026, one message).
         if (fromName) order = { ...order, from_name: fromName };
       }
     } catch (e) {
@@ -1711,10 +1711,73 @@ async function appendCustomerNote(order: any): Promise<boolean> {
     return false;
   }
 }
-const recipientText = (order: any) =>
-  `Hey ${clean(order.recipient_name, 80).split(" ")[0]}, please confirm you received this message. ` +
-  `This is Baby Central. You received a ${money(order.amount_cents)} gift certificate to your account from ${order.from_name}.` +
-  (order.message ? ` Message: "${clean(order.message, 240)}"` : "");
+// Mike Dec 23 2026 (approved sample, "Love it move live"): a
+// group gift text carries ONE message only — the group starter's
+// (organizer's) — never every contributor's message joined
+// together, which made the text very long. The text lists each
+// contributor's name and amount, then the one message once.
+// Stored on the final order by completeGroup: from_name is
+// "Name — $amt; Name — $amt" (same person combined, paid chips
+// only) and message is that one starter message. Chip-in
+// messages from everyone else stay saved/staff-visible; they are
+// just not texted. If the organizer left no message (or never
+// chipped in), the first paid message is the one message, so a
+// group text never carries more than one.
+const groupTextFromList = (rows: any[]): string => {
+  const totals = new Map<string, { name: string; cents: number }>();
+  for (const r of rows.filter((x: any) => x.status === "paid")) {
+    const name = clean(r.contributor_name, 60);
+    if (!name) continue;
+    const cur = totals.get(name.toLowerCase()) ?? { name, cents: 0 };
+    cur.cents += Number(r.amount_cents) || 0;
+    totals.set(name.toLowerCase(), cur);
+  }
+  return [...totals.values()]
+    .map((t) => `${t.name} — ${money(t.cents)}`).join("; ");
+};
+const groupOneMessage = (group: any, rows: any[]): string => {
+  const withMessage = rows.filter((x: any) =>
+    x.status === "paid" && cleanMessage(x.message, 240));
+  if (!withMessage.length) return "";
+  const organizerPhone = digits(group?.organizer_phone);
+  const organizerName = clean(group?.organizer_name, 60).toLowerCase();
+  const starter =
+    withMessage.find((x: any) =>
+      organizerPhone && digits(x.contributor_phone) === organizerPhone) ??
+    withMessage.find((x: any) =>
+      organizerName &&
+      clean(x.contributor_name, 60).toLowerCase() === organizerName) ??
+    withMessage[0];
+  return cleanMessage(starter.message, 240);
+};
+const recipientText = (order: any) => {
+  // New group orders only (stored name/amount list). Older
+  // completed group orders keep the old rendering below, so a
+  // text already waiting in the staff queue does not change.
+  if ((order.payment_method ?? "") === "group" &&
+      String(order.from_name ?? "").includes(" — $")) {
+    const lines = String(order.from_name).split("; ")
+      .map((s: string) => clean(s, 120)).filter(Boolean);
+    const msg = clean(order.message, 240);
+    return `Hey ${clean(order.recipient_name, 80).split(" ")[0]}, please confirm you received this message. ` +
+      `This is Baby Central. You received a ${money(order.amount_cents)} group gift certificate to your account.\n\n` +
+      `From:\n${lines.map((l: string) => `• ${l}`).join("\n")}` +
+      (msg ? `\n\nMessage:\n"${msg}"` : "");
+  }
+  if ((order.payment_method ?? "") === "group") {
+    // Older completed group order: old rendering, unchanged.
+    return `Hey ${clean(order.recipient_name, 80).split(" ")[0]}, please confirm you received this message. ` +
+      `This is Baby Central. You received a ${money(order.amount_cents)} gift certificate to your account from ${order.from_name}.` +
+      (order.message ? ` Message: "${clean(order.message, 240)}"` : "");
+  }
+  // Mike Dec 23 2026: lean single-gift text, same deploy as the
+  // group one-message text. Same facts, confirm request kept.
+  const singleMsg = clean(order.message, 240);
+  return `Hey ${clean(order.recipient_name, 80).split(" ")[0]}, this is Baby Central. ` +
+    `You received a ${money(order.amount_cents)} gift certificate to your account from ${order.from_name}.` +
+    (singleMsg ? `\n\nMessage:\n"${singleMsg}"` : "") +
+    `\n\nPlease confirm you received this message.`;
+};
 async function sendRecipientText(order: any): Promise<{ status: string; provider: string; id?: string }> {
   const to = digits(order.recipient_phone);
   if (to.length !== 10) return { status: "no_phone", provider: TEXT_PROVIDER };
@@ -2336,10 +2399,13 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
     .eq("id", groupId).eq("status", "open").select("*").maybeSingle();
   if (!claimed) return;
   const paid = rows.filter((r: any) => r.status === "paid");
-  const names = [...new Set(paid.map((r: any) => clean(r.contributor_name, 60)))];
-  const fromName = clean(`Group gift from ${names.join(", ")}`, 240);
-  const message = cleanMessage(paid.filter((r: any) => r.message)
-    .map((r: any) => `${clean(r.contributor_name, 40)}: "${cleanMessage(r.message, 120)}"`).join(" "), 900);
+  // Mike Dec 23 2026: one message only (the starter's), with the
+  // contributor name/amount list for the recipient text. See
+  // groupTextFromList / groupOneMessage / recipientText.
+  const fromName = groupTextFromList(paid) ||
+    clean(`Group gift from ${[...new Set(paid.map((r: any) =>
+      clean(r.contributor_name, 60)))].join(", ")}`, 240);
+  const message = groupOneMessage(group, paid);
   const { data: order, error: insErr } = await db.from("gift_money_orders").insert({
     public_code: publicCode(), status: "paid", paid_at: new Date().toISOString(),
     recipient_customer_id: group.recipient_customer_id,
@@ -4674,7 +4740,7 @@ async function musePendingTexts(req: Request) {
   if (!(await museTextAuthed(req, "muse-pending-texts", "")))
     return fail(req, GENERIC, 403);
   const { data, error } = await db.from("gift_money_orders")
-    .select("public_code,recipient_name,recipient_phone,from_name,message,amount_cents,created_at")
+    .select("public_code,recipient_name,recipient_phone,from_name,message,amount_cents,payment_method,created_at")
     .eq("text_status", "manual_pending").eq("status", "fulfilled")
     .is("archived_at", null)
     .order("created_at", { ascending: true }).limit(20);
@@ -6175,7 +6241,7 @@ async function txSend(opts: { phone: string; name?: string; body: string;
 // same set staff Text waiting shows) into text_queue. Idempotent.
 async function txSyncGiftQueue() {
   const { data, error } = await db.from("gift_money_orders")
-    .select("public_code,recipient_name,recipient_phone,from_name,message,amount_cents")
+    .select("public_code,recipient_name,recipient_phone,from_name,message,amount_cents,payment_method")
     .eq("text_status", "manual_pending").eq("status", "fulfilled")
     .is("archived_at", null).order("created_at", { ascending: true }).limit(100);
   if (error) { logDbError("text-gift-sync", error); return 0; }
@@ -6526,6 +6592,8 @@ Deno.serve(async (req: Request) => {
         birthImageConfigured: true,
         birthLightspeedNoteConfigured: true,
         birthParentYesConfigured: true,
+        groupOneMessageConfigured: true,
+        singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
