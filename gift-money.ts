@@ -5740,6 +5740,14 @@ async function birthNotify(req: Request, b: any, ip: string) {
 // SWAP NUMBER LATER: change TEXTING_FROM_NUMBER env only. Threads are
 // keyed by customer phone; each message stores its from_number.
 // Gift texts: staff tap-to-send by default (TEXTING_GIFT_AUTO=false).
+// MMS photos (Mike Dec 22 2026): staff attach JPEG/PNG/GIF/WebP in
+// the inbox (downscaled client-side, <=950 KB total, empty caption
+// OK); inbound photos are downloaded to the PRIVATE Supabase bucket
+// text-media at once (carrier media URLs expire) and shown to staff
+// via short signed URLs. Outbound carrier fetch uses a 7-day signed
+// URL. Same live gates: test mode simulates, nothing real sends.
+// Needs sql/texting-mms-migration.sql (media column + bucket) run
+// before photo sends; plain SMS keeps working without it (fallback).
 // No cron/auto-send in v1, so Shabbat/holiday blackout cannot be hit
 // by the system itself; staff simply do not tap then.
 //
@@ -5786,6 +5794,42 @@ function txSegments(body: string): number {
   return gsm ? (s.length <= 160 ? 1 : Math.ceil(s.length / 153))
              : (s.length <= 70 ? 1 : Math.ceil(s.length / 67));
 }
+const TX_MMS_MAX_FILES = 4;
+const TX_MMS_MAX_TOTAL = 950 * 1024; // carrier MMS cap is ~1 MB total
+const TX_MMS_TYPES: Record<string, string> = { "image/jpeg": "jpg",
+  "image/png": "png", "image/gif": "gif", "image/webp": "webp" };
+const TX_MEDIA_BUCKET = "text-media";
+function txSniffImage(b: Uint8Array): string | null {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return "image/gif";
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+      b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+  return null;
+}
+// Staff upload: [{name, contentType, dataBase64}] -> decoded items or error.
+function txDecodeMedia(input: any): { items?: any[]; error?: string } {
+  const list = Array.isArray(input) ? input : [];
+  if (!list.length) return { items: [] };
+  if (list.length > TX_MMS_MAX_FILES)
+    return { error: `Too many photos (${TX_MMS_MAX_FILES} max).` };
+  const items: any[] = []; let total = 0;
+  for (const m of list) {
+    const b64 = String(m?.dataBase64 ?? "").replace(/^data:[^;]+;base64,/, "");
+    if (!b64 || b64.length > 1400000) return { error: "That photo is too big to text." };
+    let bytes: Uint8Array;
+    try { bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); }
+    catch { return { error: "That photo could not be read." }; }
+    const type = txSniffImage(bytes);
+    if (!type) return { error: "Only JPEG, PNG, GIF or WebP photos can be texted." };
+    total += bytes.length;
+    if (total > TX_MMS_MAX_TOTAL)
+      return { error: "Photos are too big together (950 KB max for a text)." };
+    items.push({ bytes, contentType: type, size: bytes.length,
+      name: clean(m?.name, 80) || `photo.${TX_MMS_TYPES[type]}` });
+  }
+  return { items };
+}
 function txConfig() {
   const provider = (env("TEXTING_PROVIDER") || "test").toLowerCase();
   const mode = (env("TEXTING_MODE") || "test").toLowerCase();
@@ -5793,7 +5837,7 @@ function txConfig() {
   const hasKey = provider === "telnyx" ? !!env("TELNYX_API_KEY")
     : provider === "twilio" ? !!(env("TWILIO_ACCOUNT_SID") && env("TWILIO_AUTH_TOKEN")) : false;
   const live = mode === "live" && (provider === "telnyx" || provider === "twilio") && !!from && hasKey;
-  return { provider, mode, fromNumber: from?.e164 ?? null, hasKey, live,
+  return { provider, mode, fromNumber: from?.e164 ?? null, hasKey, live, mms: true,
     giftAuto: env("TEXTING_GIFT_AUTO").toLowerCase() === "true",
     reason: live ? "live" : mode !== "live" ? "test mode (TEXTING_MODE not live)"
       : !from ? "TEXTING_FROM_NUMBER not set" : !hasKey ? `${provider} key not set`
@@ -5818,17 +5862,79 @@ async function txContact(phoneTen: string, name?: string) {
 async function txLog(kind: string, phone: string | null, detail: any) {
   await db.from("text_events").insert({ kind, phone, detail: detail ?? {} });
 }
-function txBlockReason(contact: any, body: string): string | null {
+function txBlockReason(contact: any, body: string, mediaCount = 0): string | null {
   if (!contact || !txNormPhone(contact.phone)) return "no valid cell number";
   if (contact.opt_out) return "customer texted STOP (opted out)";
   if (contact.dont_inform) return "marked Don't inform";
-  if (!String(body ?? "").trim()) return "empty message";
+  if (!String(body ?? "").trim() && !mediaCount) return "empty message";
   if (String(body).length > 1000) return "message too long (1000 max)";
   return null;
 }
 
+// ---- MMS photo storage (private bucket; signed URLs only) ----
+async function txStorePhoto(dir: string, phoneTen: string, item: any) {
+  const ext = TX_MMS_TYPES[item.contentType] ?? "jpg";
+  const path = `${dir}/${phoneTen}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await db.storage.from(TX_MEDIA_BUCKET)
+    .upload(path, item.bytes, { contentType: item.contentType, upsert: false });
+  if (error) { logDbError("text-media-upload", error); return null; }
+  return { bucket: TX_MEDIA_BUCKET, path, contentType: item.contentType,
+    size: item.size, name: item.name ?? `photo.${ext}` };
+}
+async function txSignedUrl(path: string, seconds: number): Promise<string | null> {
+  const { data, error } = await db.storage.from(TX_MEDIA_BUCKET)
+    .createSignedUrl(path, seconds);
+  if (error) { logDbError("text-media-sign", error); return null; }
+  return data?.signedUrl ?? null;
+}
+// Thread view: swap stored paths for 1-hour signed URLs (staff only).
+async function txPresentMessages(rows: any[]) {
+  for (const m of rows ?? []) {
+    if (!Array.isArray(m.media) || !m.media.length) continue;
+    m.media = await Promise.all(m.media.map(async (x: any) => ({
+      contentType: x.contentType ?? null, size: x.size ?? null,
+      name: x.name ?? "photo",
+      url: x.path ? await txSignedUrl(x.path, 3600) : (x.remoteUrl ?? null) })));
+  }
+  return rows;
+}
+// Inbound: carrier media URLs expire, so copy photos into our bucket
+// right away. Non-photos / failed copies keep the remote link only.
+async function txFetchInboundMedia(media: any[], phoneTen: string) {
+  const out: any[] = [];
+  for (const m of (media ?? []).slice(0, TX_MMS_MAX_FILES)) {
+    const fallback = { contentType: m.contentType || null, size: m.size ?? null,
+      name: "photo", remoteUrl: m.url };
+    if (!TX_MMS_TYPES[m.contentType]) { out.push(fallback); continue; }
+    try {
+      const r = await fetchTimeout(m.url, {}, 20000);
+      if (!r.ok) throw new Error(`media ${r.status}`);
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      if (!bytes.length || bytes.length > 5 * 1024 * 1024) throw new Error("media size");
+      const type = txSniffImage(bytes) ?? m.contentType;
+      const stored = await txStorePhoto("in", phoneTen,
+        { bytes, contentType: type, size: bytes.length, name: `photo.${TX_MMS_TYPES[type]}` });
+      out.push(stored ?? fallback);
+    } catch (e) {
+      await txLog("webhook", phoneTen, { mediaCopyFailed: String(e).slice(0, 120) });
+      out.push(fallback);
+    }
+  }
+  return out;
+}
+// Insert a message; if the MMS migration has not run yet, plain SMS
+// still records (retry without media columns) instead of breaking.
+async function txInsertMessage(row: any) {
+  let r = await db.from("text_messages").insert(row).select("id").maybeSingle();
+  if (r.error && /media|message_type/.test(String(r.error.message ?? ""))) {
+    const { media, message_type, ...rest } = row;
+    r = await db.from("text_messages").insert(rest).select("id").maybeSingle();
+  }
+  return r;
+}
+
 // ---- carrier adapter: the ONLY fetch that can send a real text ----
-async function txCarrierSend(toTen: string, body: string):
+async function txCarrierSend(toTen: string, body: string, mediaUrls: string[] = []):
   Promise<{ ok: boolean; provider: string; providerId?: string; simulated: boolean; error?: string }> {
   const cfg = txConfig();
   if (!cfg.live)
@@ -5836,7 +5942,10 @@ async function txCarrierSend(toTen: string, body: string):
       providerId: `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
   try {
     if (cfg.provider === "telnyx") {
-      const payload: any = { from: cfg.fromNumber, to: "+1" + toTen, text: body, type: "SMS" };
+      const payload: any = { from: cfg.fromNumber, to: "+1" + toTen,
+        type: mediaUrls.length ? "MMS" : "SMS" };
+      if (String(body ?? "").trim()) payload.text = body; // optional on MMS
+      if (mediaUrls.length) payload.media_urls = mediaUrls;
       if (env("TELNYX_MESSAGING_PROFILE_ID"))
         payload.messaging_profile_id = env("TELNYX_MESSAGING_PROFILE_ID");
       const r = await fetchTimeout("https://api.telnyx.com/v2/messages", {
@@ -5854,7 +5963,9 @@ async function txCarrierSend(toTen: string, body: string):
         method: "POST",
         headers: { Authorization: "Basic " + btoa(`${sid}:${env("TWILIO_AUTH_TOKEN")}`),
           "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ To: "+1" + toTen, From: cfg.fromNumber!, Body: body }) });
+        body: (() => { const f = new URLSearchParams({ To: "+1" + toTen, From: cfg.fromNumber! });
+          if (String(body ?? "").trim()) f.set("Body", body);
+          for (const u of mediaUrls) f.append("MediaUrl", u); return f; })() });
     const out = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`twilio ${r.status} ${clean(out?.message, 120)}`);
     return { ok: true, provider: "twilio", simulated: false, providerId: clean(out?.sid, 80) };
@@ -5867,35 +5978,51 @@ async function txCarrierSend(toTen: string, body: string):
 // Send + record. Blocked (STOP / Don't inform) never reaches carrier,
 // not even in test mode, so staff see the real rule working.
 async function txSend(opts: { phone: string; name?: string; body: string;
-  source: string; sourceRef?: string; staffName?: string }) {
+  source: string; sourceRef?: string; staffName?: string; media?: any[] }) {
   const p = txNormPhone(opts.phone);
   if (!p) return { ok: false, blocked: "no valid cell number" };
   const contact = await txContact(p.ten, opts.name);
-  const blocked = txBlockReason(contact, opts.body);
+  const mediaItems = opts.media ?? [];
+  const blocked = txBlockReason(contact, opts.body, mediaItems.length);
   const cfg = txConfig();
   if (blocked) {
-    await db.from("text_messages").insert({ contact_id: contact?.id ?? null,
+    await txInsertMessage({ contact_id: contact?.id ?? null,
       phone: p.ten, direction: "out", body: opts.body, from_number: cfg.fromNumber,
       provider: cfg.provider, status: "blocked", source: opts.source,
       source_ref: opts.sourceRef ?? null, staff_name: opts.staffName ?? null,
+      message_type: mediaItems.length ? "MMS" : "SMS", media: [],
       segments: txSegments(opts.body), error: blocked });
     await txLog("blocked", p.ten, { reason: blocked, source: opts.source });
     return { ok: false, blocked };
   }
-  const sent = await txCarrierSend(p.ten, opts.body);
+  // Photos go to the private bucket first; the carrier fetches them
+  // via 7-day signed URLs. Test mode stores + simulates the same way.
+  const storedMedia: any[] = []; const mediaUrls: string[] = [];
+  for (const item of mediaItems) {
+    const stored = await txStorePhoto("out", p.ten, item);
+    if (!stored) return { ok: false,
+      error: "Photo storage is not set up yet (run the MMS migration)." };
+    const url = await txSignedUrl(stored.path, 7 * 24 * 3600);
+    if (!url) return { ok: false, error: "Photo link could not be made. Try again." };
+    storedMedia.push(stored); mediaUrls.push(url);
+  }
+  const sent = await txCarrierSend(p.ten, opts.body, mediaUrls);
   const status = !sent.ok ? "failed" : sent.simulated ? "simulated" : "sent";
-  const { data: msg } = await db.from("text_messages").insert({
+  const { data: msg } = await txInsertMessage({
     contact_id: contact?.id ?? null, phone: p.ten, direction: "out",
     body: opts.body, from_number: cfg.fromNumber, provider: sent.provider,
     provider_id: sent.providerId ?? null, status, source: opts.source,
     source_ref: opts.sourceRef ?? null, staff_name: opts.staffName ?? null,
-    segments: txSegments(opts.body), error: sent.error ?? null })
-    .select("id").maybeSingle();
+    message_type: storedMedia.length ? "MMS" : "SMS", media: storedMedia,
+    segments: storedMedia.length ? 1 : txSegments(opts.body),
+    error: sent.error ?? null });
   await db.from("text_contacts").update({
     last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("phone", p.ten);
-  await txLog("send", p.ten, { status, provider: sent.provider, source: opts.source });
+  await txLog("send", p.ten, { status, provider: sent.provider, source: opts.source,
+    media: storedMedia.length });
   return { ok: sent.ok, simulated: sent.simulated, status,
+    messageType: storedMedia.length ? "MMS" : "SMS",
     messageId: msg?.id ?? null, error: sent.error ?? null };
 }
 
@@ -5937,7 +6064,7 @@ async function staffText(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Please log in again.", 403);
   const cfg = txConfig();
-  const head = { testMode: !cfg.live, provider: cfg.provider,
+  const head = { testMode: !cfg.live, provider: cfg.provider, mms: true,
     fromNumber: cfg.fromNumber, configReason: cfg.reason };
   switch (b.action) {
     case "staff-text-inbox": {
@@ -5951,11 +6078,15 @@ async function staffText(req: Request, b: any, ip: string) {
       const contact = await txContact(p.ten, clean(b.name, 80) || undefined);
       const { data } = await db.from("text_messages").select("*")
         .eq("phone", p.ten).order("created_at", { ascending: true }).limit(500);
-      return json(req, { ok: true, ...head, contact, messages: data ?? [] });
+      return json(req, { ok: true, ...head, contact,
+        messages: await txPresentMessages(data ?? []) });
     }
     case "staff-text-send": {
+      const dec = txDecodeMedia(b.media);
+      if (dec.error) return json(req, { ok: false, ...head, error: dec.error });
       const r = await txSend({ phone: b.phone, name: clean(b.name, 80),
-        body: txBody(b.body), source: "manual", staffName: staff.name });
+        body: txBody(b.body), source: "manual", staffName: staff.name,
+        media: dec.items });
       return json(req, { ok: r.ok, ...head, ...r });
     }
     case "staff-text-read": {
@@ -6123,7 +6254,10 @@ async function txWebhook(req: Request, url: URL) {
       direction: String(p.direction ?? "").startsWith("in") ? "in" : "out",
       fromTen: txNormPhone(p.from?.phone_number ?? "")?.ten ?? null,
       toTen: txNormPhone(p.to?.[0]?.phone_number ?? "")?.ten ?? null,
-      body: p.text ?? "", status: p.to?.[0]?.status ?? null };
+      body: p.text ?? "", status: p.to?.[0]?.status ?? null,
+      media: (Array.isArray(p.media) ? p.media : []).slice(0, 10).map((m: any) => ({
+        url: m?.url ?? "", contentType: String(m?.content_type ?? "").toLowerCase(),
+        size: Number(m?.size) || null })).filter((m: any) => m.url) };
   } else if (provider === "twilio") {
     const form = new URLSearchParams(await req.text().catch(() => ""));
     // Twilio HMAC-SHA1 signature verified at deploy with auth token;
@@ -6132,11 +6266,18 @@ async function txWebhook(req: Request, url: URL) {
       await txLog("webhook", null, { provider, refused: "no TWILIO_AUTH_TOKEN" });
       return new Response("not configured", { status: 503 });
     }
+    const twMedia: any[] = [];
+    const nMedia = Math.min(10, Number(form.get("NumMedia")) || 0);
+    for (let i = 0; i < nMedia; i++)
+      if (form.get(`MediaUrl${i}`)) twMedia.push({ url: form.get(`MediaUrl${i}`),
+        contentType: String(form.get(`MediaContentType${i}`) ?? "").toLowerCase(),
+        size: null });
     parsed = { providerId: form.get("MessageSid") || form.get("SmsSid"),
       eventType: form.get("MessageStatus") ? "status" : "inbound",
       direction: "in", fromTen: txNormPhone(form.get("From") ?? "")?.ten ?? null,
       toTen: txNormPhone(form.get("To") ?? "")?.ten ?? null,
-      body: form.get("Body") ?? "", status: form.get("MessageStatus") };
+      body: form.get("Body") ?? "", status: form.get("MessageStatus"),
+      media: twMedia };
   } else return new Response("unknown provider", { status: 400 });
 
   // Delivery-status callback: update the outbound row, nothing else.
@@ -6151,11 +6292,21 @@ async function txWebhook(req: Request, url: URL) {
   }
   if (!parsed.fromTen) return new Response("ok", { status: 200 });
   const contact = await txContact(parsed.fromTen);
-  const { error: insErr } = await db.from("text_messages").insert({
+  // Duplicate webhook: do not re-download photos or double-count unread.
+  if (parsed.providerId) {
+    const { data: dupe } = await db.from("text_messages").select("id")
+      .eq("provider", provider).eq("provider_id", parsed.providerId).maybeSingle();
+    if (dupe) return new Response("ok", { status: 200 });
+  }
+  const inboundMedia = (parsed.media ?? []).length
+    ? await txFetchInboundMedia(parsed.media, parsed.fromTen) : [];
+  const { error: insErr } = await txInsertMessage({
     contact_id: contact?.id ?? null, phone: parsed.fromTen, direction: "in",
     body: txBody(parsed.body), from_number: cfg.fromNumber,
     provider, provider_id: parsed.providerId, status: "received",
-    source: "manual", segments: txSegments(parsed.body) });
+    source: "manual", message_type: inboundMedia.length ? "MMS" : "SMS",
+    media: inboundMedia,
+    segments: inboundMedia.length ? 1 : txSegments(parsed.body) });
   if (insErr) return new Response("ok", { status: 200 }); // duplicate webhook
   await db.from("text_contacts").update({
     unread_count: (contact?.unread_count ?? 0) + 1,
@@ -6214,6 +6365,7 @@ Deno.serve(async (req: Request) => {
         ownTextingProvider: txConfig().provider, ownTextingLive: txConfig().live,
         ownTextingFromNumber: txConfig().fromNumber,
         ownTextingHasKey: txConfig().hasKey, ownTextingReason: txConfig().reason,
+        ownTextingMms: true,
         allGiftEmailsConfigured: !!RESEND_API_KEY,
         balanceLookupConfigured: true,
         embeddedCardConfigured: !!(STRIPE_SECRET_KEY && STRIPE_PUBLISHABLE_KEY),

@@ -45,6 +45,15 @@ main{display:grid;grid-template-columns:340px 1fr 340px;gap:0;height:calc(100vh 
 .replybar textarea{flex:1;padding:13px;border:2px solid #e5c9d6;border-radius:14px;font-size:16px;resize:none;height:56px}
 .send{padding:0 24px;border:0;border-radius:14px;background:#c2437f;color:#fff;font-size:17px;font-weight:800;cursor:pointer}
 .send:disabled{opacity:.5}
+.attach{padding:0 16px;border:2px solid #f0b9d1;border-radius:14px;background:#fdf0f5;font-size:22px;cursor:pointer}
+.attach:disabled{opacity:.5}
+#attachBar{display:none;gap:10px;padding:10px 14px 0;background:#fff;flex-wrap:wrap}
+#attachBar.on{display:flex}
+.thumb{position:relative;width:76px}
+.thumb img{width:76px;height:76px;object-fit:cover;border-radius:12px;border:2px solid #f0b9d1;display:block}
+.thumb button{position:absolute;top:-8px;right:-8px;width:24px;height:24px;border-radius:50%;border:0;background:#8a1f1f;color:#fff;font-weight:800;cursor:pointer}
+.msg img.photo{max-width:260px;width:100%;border-radius:14px;display:block;cursor:pointer}
+.msg .cap{margin-top:8px}
 h3{font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:#c2437f;margin:18px 0 10px}h3:first-child{margin-top:0}
 .tpl{display:block;width:100%;text-align:left;padding:12px 14px;margin-bottom:8px;background:#fdf0f5;border:2px solid #f0b9d1;border-radius:12px;font-size:15px;cursor:pointer}
 .qitem{background:#fffaf0;border:2px solid #f9e08a;border-radius:14px;padding:12px;margin-bottom:10px;font-size:14px;line-height:1.45}
@@ -86,8 +95,11 @@ h3{font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:#c2437f;ma
    <div><b id="cname">Pick a conversation</b><span id="cphone"></span></div>
    <span id="ctags"></span></div>
   <div id="msgs"></div>
+  <div id="attachBar"></div>
   <div class="replybar">
-   <textarea id="reply" placeholder="Type a text…"></textarea>
+   <button class="attach" id="attachBtn" title="Attach a photo">📷</button>
+   <input type="file" id="photoInput" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+   <textarea id="reply" placeholder="Type a text… (photo can go with or without words)"></textarea>
    <button class="send" id="sendBtn">Send</button>
   </div>
   <div class="note" style="padding:0 14px 12px" id="segNote"></div>
@@ -95,7 +107,7 @@ h3{font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:#c2437f;ma
  <aside class="col" id="sideCol">
   <h3>Quick replies</h3><div id="tpls"></div>
   <h3>How it works</h3>
-  <p class="note">Same staff login as the staff page. Gift texts wait here for a staff tap — nothing auto-sends. Special orders: mark Ready, tap Send. STOP = never text again until START. In test mode every send is simulated and logged, nobody gets a real text.</p>
+  <p class="note">Same staff login as the staff page. Gift texts wait here for a staff tap — nothing auto-sends. Special orders: mark Ready, tap Send. STOP = never text again until START. Tap 📷 to text a photo (MMS) — customer photos show right in the thread. In test mode every send is simulated and logged, nobody gets a real text.</p>
  </aside>
 </main>
 
@@ -146,7 +158,43 @@ const TPLS=[
 $("tpls").innerHTML=TPLS.map((t,i)=>`<button class="tpl" data-tpl="${i}"><b>${esc(t[0])}</b>${esc(t[1])}</button>`).join("");
 document.querySelectorAll("[data-tpl]").forEach(b=>b.onclick=()=>{$("reply").value=TPLS[+b.dataset.tpl][1];segNote();$("reply").focus();});
 function segNote(){const s=$("reply").value,n=segments(s);
-  $("segNote").textContent=s?`${s.length} characters · ${n} segment${n>1?"s":""} · est. ${(n*0.85).toFixed(2)}¢ on Telnyx`:"";}
+  $("segNote").textContent=pendingMedia.length
+    ?`📷 ${pendingMedia.length} photo${pendingMedia.length>1?"s":""} attached — sends as MMS, est. 1.50¢ on Telnyx. Words are optional.`
+    :s?`${s.length} characters · ${n} segment${n>1?"s":""} · est. ${(n*0.85).toFixed(2)}¢ on Telnyx`:"";}
+/* ---- MMS photos: pick, downscale phone photos, preview, send ---- */
+let pendingMedia=[]; // [{name,contentType,dataBase64,preview}]
+function renderAttach(){const bar=$("attachBar");
+  bar.className=pendingMedia.length?"on":"";bar.id="attachBar";
+  bar.innerHTML=pendingMedia.map((m,i)=>`<div class="thumb"><img src="${m.preview}" alt="">
+   <button data-rm="${i}" title="Remove photo">×</button></div>`).join("");
+  bar.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{
+    pendingMedia.splice(+b.dataset.rm,1);renderAttach();segNote();});}
+async function shrinkPhoto(file){ // carrier MMS cap ~1 MB total
+  const bmp=await createImageBitmap(file).catch(()=>null);
+  if(!bmp){ // gif/webp fallback: send as-is if small enough
+    if(file.size>900*1024)throw new Error(file.name+" is too big to text.");
+    const buf=new Uint8Array(await file.arrayBuffer());
+    let bin="";buf.forEach(c=>bin+=String.fromCharCode(c));
+    return{name:file.name,contentType:file.type,dataBase64:btoa(bin),
+      preview:URL.createObjectURL(file)};}
+  const scale=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+  const cv=document.createElement("canvas");
+  cv.width=Math.round(bmp.width*scale);cv.height=Math.round(bmp.height*scale);
+  cv.getContext("2d").drawImage(bmp,0,0,cv.width,cv.height);
+  let q=0.85,url=cv.toDataURL("image/jpeg",q);
+  while(url.length>1200000&&q>0.4){q-=0.15;url=cv.toDataURL("image/jpeg",q);}
+  return{name:file.name.replace(/\.[^.]+$/,"")+".jpg",contentType:"image/jpeg",
+    dataBase64:url.split(",")[1],preview:url};}
+$("attachBtn").onclick=()=>$("photoInput").click();
+$("photoInput").onchange=async(e)=>{
+  const files=[...e.target.files].slice(0,4-pendingMedia.length);
+  e.target.value="";
+  for(const f of files){
+    if(!/^image\/(jpeg|png|gif|webp)$/.test(f.type)){
+      show("err","Only JPEG, PNG, GIF or WebP photos can be texted.");continue;}
+    try{pendingMedia.push(await shrinkPhoto(f));}
+    catch(err){show("err",err.message);}}
+  renderAttach();segNote();};
 $("reply").addEventListener("input",segNote);
 
 /* ---------- demo data (mock only, 555 numbers, nothing saved) ---------- */
@@ -159,7 +207,9 @@ function demoData(){ if(demo)return demo; const now=Date.now();
   {phone:"9175550104",name:"Demo Customer D",unread_count:0,opt_out:true,tags:[],last:"STOP"}],
  threads:{
   "9175550101":[{direction:"in",body:"Hi, is the UPPAbaby Vista V3 in stock in Bryce?",status:"received",created_at:now-36e5},
-   {direction:"in",body:"Also do you deliver to Flatbush?",status:"received",created_at:now-35e5}],
+   {direction:"in",body:"This color — do you have it?",status:"received",created_at:now-35e5,message_type:"MMS",
+    media:[{url:"data:image/svg+xml;utf8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#8ec9e8"/><circle cx="160" cy="105" r="52" fill="#f7a8c4"/><text x="160" y="205" font-size="22" text-anchor="middle" fill="#26324a">Demo photo</text></svg>'),contentType:"image/svg+xml",name:"demo-photo"}]},
+   {direction:"in",body:"Also do you deliver to Flatbush?",status:"received",created_at:now-34e5}],
   "7185550102":[{direction:"out",body:"Hey Demo, please confirm you received this message. This is Baby Central. You received a $52 gift certificate to your account from Aunt Rosa.",status:"simulated",source:"gift",staff_name:"Mike",created_at:now-864e5},
    {direction:"in",body:"Thank you so much!",status:"received",created_at:now-86e5}],
   "3475550103":[{direction:"in",body:"Any update on my glider?",status:"received",created_at:now-72e5}],
@@ -187,8 +237,11 @@ function demoApi(action,b){const d=demoData();
     messages:d.threads[b.phone]||[]});
   case "staff-text-send":{const c=d.contacts.find(x=>x.phone===b.phone);
     if(c&&c.opt_out)return Promise.resolve({ok:false,blocked:"customer texted STOP (opted out)"});
-    (d.threads[b.phone]=d.threads[b.phone]||[]).push({direction:"out",body:b.body,status:"simulated",staff_name:"Mike",created_at:Date.now()});
-    return Promise.resolve({ok:true,...head,simulated:true,status:"simulated"});}
+    (d.threads[b.phone]=d.threads[b.phone]||[]).push({direction:"out",body:b.body,status:"simulated",staff_name:"Mike",created_at:Date.now(),
+      message_type:(b.media||[]).length?"MMS":"SMS",
+      media:(b.media||[]).map(m=>({url:"data:"+m.contentType+";base64,"+m.dataBase64,contentType:m.contentType,name:m.name}))});
+    return Promise.resolve({ok:true,...head,simulated:true,status:"simulated",
+      messageType:(b.media||[]).length?"MMS":"SMS"});}
   case "staff-text-gift-queue":return Promise.resolve({ok:true,...head,queue:d.queue});
   case "staff-text-queue-send":return Promise.resolve({ok:true,...head,simulated:true,status:"simulated"});
   case "staff-text-special-list":return Promise.resolve({ok:true,...head,special:d.special,
@@ -207,7 +260,7 @@ function setMode(d){ if(!d)return;
    :"TEST MODE — no real texts sent";
  $("modeBadge").className="badge"+(live?" live":"");
  if(d.fromNumber)$("fromLine").textContent=(live?"Sending from ":"Test number ")+fmt(d.fromNumber)+" · store number swaps in later, same inbox";}
-function bumpCost(body){sessionCents+=segments(body)*0.85;
+function bumpCost(body,mediaCount){sessionCents+=mediaCount?1.5:segments(body)*0.85;
  $("costBig").textContent="$"+(sessionCents/100).toFixed(2);}
 
 async function load(){
@@ -263,22 +316,29 @@ async function openThread(phone){
   $("cphone").textContent=fmt(phone)+(c.assigned_to?" · assigned to "+c.assigned_to:"");
   $("ctags").innerHTML=(c.opt_out?'<span class="tag stop">STOP — opted out</span>':"")+
     (c.dont_inform?' <span class="tag stop">Don\'t inform</span>':"");
-  $("sendBtn").disabled=!!c.opt_out;
+  $("sendBtn").disabled=!!c.opt_out;$("attachBtn").disabled=!!c.opt_out;
   $("msgs").innerHTML=(d.messages||[]).map(m=>{
    const cls=m.direction==="in"?"in":m.status==="simulated"?"sim":m.status==="blocked"?"blocked":"out";
    const who=m.direction==="in"?"Customer":(m.staff_name||"Baby Central")+
      (m.status==="simulated"?" · TEST, not really sent":m.status==="blocked"?" · BLOCKED":"");
-   return `<div class="msg ${cls}">${esc(m.body)}</div><div class="who ${m.direction==="in"?"l":""}">${esc(who)}</div>`;}).join("");
+   const photos=(m.media||[]).filter(x=>x.url).map(x=>
+     `<a href="${esc(x.url)}" target="_blank" rel="noopener"><img class="photo" src="${esc(x.url)}" alt="${esc(x.name||"photo")}"></a>`).join("");
+   const cap=m.body?`<div class="${photos?"cap":""}">${esc(m.body)}</div>`:"";
+   return `<div class="msg ${cls}">${photos}${cap}</div><div class="who ${m.direction==="in"?"l":""}">${esc(who)}${photos?" · 📷 photo":""}</div>`;}).join("");
   $("msgs").scrollTop=$("msgs").scrollHeight;
   api("staff-text-read",{phone}).catch(()=>{});
  }catch(e){show("err",e.message);}}
 $("sendBtn").onclick=async()=>{
  if(!current)return show("err","Pick a conversation first.");
- const body=$("reply").value.trim();if(!body)return;
+ const body=$("reply").value.trim();
+ if(!body&&!pendingMedia.length)return;
+ const media=pendingMedia.map(m=>({name:m.name,contentType:m.contentType,dataBase64:m.dataBase64}));
  $("sendBtn").disabled=true;
- try{const d=await api("staff-text-send",{phone:current,body});setMode(d);
+ try{const d=await api("staff-text-send",{phone:current,body,media});setMode(d);
   if(d.blocked)show("err","Blocked: "+d.blocked);
-  else{show("ok",d.simulated?"Test send logged — nobody got a real text.":"Text sent.");bumpCost(body);$("reply").value="";segNote();}
+  else{show("ok",d.simulated?(media.length?"Test photo logged — nobody got a real text.":"Test send logged — nobody got a real text.")
+    :(media.length?"Photo sent.":"Text sent."));
+   bumpCost(body,media.length);$("reply").value="";pendingMedia=[];renderAttach();segNote();}
   await openThread(current);await load();
  }catch(e){show("err",e.message);}finally{$("sendBtn").disabled=false;}};
 async function sendQueue(el){el.disabled=true;
