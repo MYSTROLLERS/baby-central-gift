@@ -19,9 +19,15 @@ input,textarea{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;bo
 .amounts button{background:#fff;border:2px solid #e3e3e3;border-radius:14px;padding:16px 2px;font-size:17px;font-weight:700;cursor:pointer;font-family:inherit}
 .amounts button.picked{border-color:#c2437f;background:#fdeef4}
 .hint{color:#666;font-size:14px;margin:6px 0 0}
-.paybtn{width:100%;border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:800;cursor:pointer;font-family:inherit;margin:8px 0}
-.apple{background:#000;color:#fff}.google{background:#fff;color:#222;border:1.5px solid #ccc}
-.or{text-align:center;color:#888;font-weight:700;margin:12px 0 2px}
+.paybtn{width:100%;border:0;border-radius:14px;padding:15px 18px;font-size:17px;font-weight:700;cursor:pointer;font-family:inherit;margin:8px 0}
+.payopts{display:grid;gap:10px;margin:10px 0}
+.payopts button{text-align:left;background:#fff;border:2px solid #e3e3e3;color:#222;border-radius:14px;padding:15px 18px;font-size:17px;font-weight:700;cursor:pointer;font-family:inherit;width:100%}
+.payopts button small{display:block;font-weight:400;color:#666;margin-top:3px}
+.payopts button.picked{border-color:#c2437f;background:#fdeef4}
+#paymentElement{border:1px solid #ccc;border-radius:12px;padding:14px;background:#fff}
+.walletbtn{width:100%;border-radius:10px;padding:13px;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit;margin:0 0 8px}
+.apple{background:#000;color:#fff;border:0}.google{background:#fff;color:#222;border:1.5px solid #ccc}
+.or{text-align:center;color:#888;font-weight:700;margin:10px 0 2px}
 .row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}
 .buy{background:#2e9e62;color:#fff}
 .err{display:none;background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f;border-radius:12px;padding:12px;margin:12px 0}
@@ -48,23 +54,31 @@ input,textarea{width:100%;font-size:17px;padding:13px;border:1.5px solid #ccc;bo
 <label for="msg">Message (optional)</label><textarea id="msg" rows="2" maxlength="200" placeholder="Mazal Tov!"></textarea></div>
 
 <div class="card"><p class="step">Step 3 — Easy checkout (Stripe)</p>
-<button class="paybtn apple" onclick="pay('Apple Pay')">Apple Pay</button>
-<button class="paybtn google" onclick="pay('Google Pay')">Google Pay</button>
+<label>How do you want to pay?</label>
+<div class="payopts"><button type="button" class="picked">Card, Apple Pay, or Google Pay<small>Pay right here — no email needed</small></button></div>
+<label>Card, Apple Pay, or Google Pay</label>
+<div id="paymentElement"><p class="hint" id="payPlaceholder" style="margin:0">Tap the pink Pay button below — the card boxes open right here.</p>
+<div id="testStripe" style="display:none">
+<button type="button" class="walletbtn apple" onclick="pay('Apple Pay')">Apple Pay</button>
+<button type="button" class="walletbtn google" onclick="pay('Google Pay')">Google Pay</button>
 <p class="or">— or pay by card —</p>
 <label for="card">Card number</label><input id="card" inputmode="numeric" placeholder="4242 4242 4242 4242">
 <div class="row"><div><label for="exp">Expiry</label><input id="exp" placeholder="12/28"></div>
 <div><label for="cvc">CVC</label><input id="cvc" inputmode="numeric" placeholder="123"></div>
 <div><label for="zip">ZIP</label><input id="zip" inputmode="numeric" placeholder="11223"></div></div>
 <p class="hint">TEST MODE: use 4242 4242 4242 4242. Nothing is charged.</p>
+</div></div>
 <div class="err" id="err"></div>
-<button class="paybtn buy" id="buy" onclick="pay('Card')">Buy &amp; Email Gift Card — $<span id="total">50</span></button>
+<button class="paybtn buy" id="buy" onclick="pay('Card')">Pay $<span id="total">50</span> securely</button>
+<p class="hint">Pay right here by card, Apple Pay, or Google Pay. We email the gift card code to the recipient. We never take card numbers by phone.</p>
 <div class="ok" id="ok"></div><div class="bubble" id="bubble"></div></div>
 <p style="text-align:center"><small>Gift card purchases are non-refundable. Use in store or online at Baby Central / MyStrollers.<br>This is a test page only.</small></p>
 </main>
 <script>
-let amount=50;const $=id=>document.getElementById(id);
-document.querySelectorAll('#amounts button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#amounts button').forEach(x=>x.classList.remove('picked'));b.classList.add('picked');amount=+b.dataset.a;$('custom').value='';$('total').textContent=amount;});
-$('custom').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){amount=v;$('total').textContent=v;document.querySelectorAll('#amounts button').forEach(x=>x.classList.remove('picked'));}};
+let amount=50,opened=false;const $=id=>document.getElementById(id);
+function syncBuy(){$('buy').innerHTML=opened?('Pay $'+amount+' now'):('Pay $<span id="total">'+amount+'</span> securely');}
+document.querySelectorAll('#amounts button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#amounts button').forEach(x=>x.classList.remove('picked'));b.classList.add('picked');amount=+b.dataset.a;$('custom').value='';syncBuy();});
+$('custom').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){amount=v;syncBuy();document.querySelectorAll('#amounts button').forEach(x=>x.classList.remove('picked'));}};
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
 function fail(m){$('err').textContent=m;$('err').style.display='block';}
 function pay(how){$('err').style.display='none';
@@ -73,12 +87,13 @@ if(!$('rname').value.trim())return fail('Please enter the recipient name.');
 const remail=$('remail').value.trim();
 if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(remail))return fail('Please enter a valid recipient email.');
 if(!$('sname').value.trim())return fail('Please enter your name.');
+if(!opened){opened=true;$('payPlaceholder').style.display='none';$('testStripe').style.display='block';syncBuy();$('paymentElement').scrollIntoView({behavior:'smooth',block:'center'});return;}
 if(how==='Card'&&$('card').value.replace(/\D/g,'').length<12)return fail('TEST: enter card 4242 4242 4242 4242.');
 $('buy').disabled=true;$('buy').textContent='Processing test…';
 setTimeout(()=>{const code='TEST-'+Math.random().toString(36).slice(2,6).toUpperCase()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
 $('ok').innerHTML='<b>Test done — no charge, no email sent.</b><br>Gift card: <span class="code">'+code+'</span><br>Amount: $'+amount+' • Paid by: '+how+' (test)';$('ok').style.display='block';
 const m=$('msg').value.trim();
 $('bubble').innerHTML='<b>Email preview</b> → '+esc(remail)+'<br><b>Subject:</b> You got a Baby Central gift card!<br><br>Hi '+esc($('rname').value.trim())+'! '+esc($('sname').value.trim())+' sent you a $'+amount+' Baby Central gift card.'+(m?'<br>'+esc(m):'')+'<br>Code: <b>'+code+'</b><br>Use in store or online at Baby Central / MyStrollers.';$('bubble').style.display='block';
-$('buy').disabled=false;$('buy').innerHTML='Buy &amp; Email Gift Card — $<span id="total">'+amount+'</span>';
+$('buy').disabled=false;syncBuy();
 $('ok').scrollIntoView({behavior:'smooth',block:'center'});},700);}
 </script></body></html>
