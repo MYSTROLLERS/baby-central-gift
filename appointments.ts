@@ -29,6 +29,7 @@
 //   staff-change-type {staffToken, id, typeId} (keep same start)
 //   staff-mark-text-sent {staffToken, id}
 //   staff-mark-reminder-sent {staffToken, id}
+//   staff-needs-action {staffToken}  (gift staff Needs action box)
 //   staff-mincha-settings {staffToken, beforeMinutes, durationMinutes}
 //   staff-block-rule-save {staffToken, id?, label, repeat, startDate,
 //     endDate, weekdays, startMinutes, endMinutes}  (once|daily|weekly)
@@ -44,6 +45,10 @@
 // (length + 15-min buffer) is conflict-checked against every other
 // booked/blocked row first; on overlap NOTHING changes and the caller is
 // told to move first. The DB exclusion constraint is the final guard.
+// Needs action box (Mike Dec 24): 24 hours before the appointment it
+// also appears in the gift staff "Needs action" box (staff-needs-action)
+// until the reminder text is marked sent or the customer confirms.
+// The staff reminder EMAIL below is unchanged.
 // Staff reminder email (Mike Dec 24): pg_cron polls every 15 min; when an
 // appointment is within 24 hours and the reminder text is still pending,
 // staff get ONE email listing who to text (exact text included). Never
@@ -441,6 +446,18 @@ function addDaysStr(dateStr: string, days: number): string {
 }
 // Due the day before (NY date), and still due on the day itself if staff
 // missed it. Not due once sent, once the customer confirmed, or past.
+// Exact 24-hour window for the gift staff Needs action box (Mike
+// Dec 24): booked, reminder still pending, customer not confirmed,
+// starts in the future and within 24 hours. No-phone bookings are
+// included (flagged in the box) so they are not lost.
+const NEEDS_ACTION_WINDOW_MS = 24 * 3600_000;
+function needsActionDue(row: any, nowMs = Date.now()): boolean {
+  if (row.status !== "booked" || row.confirmed_at) return false;
+  if ((row.reminder_status ?? "pending") !== "pending") return false;
+  const startMs = new Date(row.starts_at).getTime();
+  return !isNaN(startMs) && startMs > nowMs &&
+    startMs <= nowMs + NEEDS_ACTION_WINDOW_MS;
+}
 function reminderDue(row: any): boolean {
   if (row.status !== "booked" || !row.phone || row.confirmed_at) return false;
   if ((row.reminder_status ?? "pending") !== "pending") return false;
@@ -578,6 +595,7 @@ const staffView = (r: any) => ({ ...publicView(r), id: r.id, phone: r.phone,
   reminderStatus: r.reminder_status ?? "pending",
   reminderSentAt: r.reminder_sent_at ?? null,
   reminderDue: reminderDue(r),
+  needsActionDue: needsActionDue(r),
   reminderText: r.status === "booked" ? reminderText(r) : null,
   manageUrl: r.status === "booked" ? manageUrl(r) : null,
   text: r.status === "booked" ? customerText(r, "booked") : null,
@@ -854,6 +872,7 @@ Deno.serve(async (req: Request) => {
           staffEmailConfigured: !!RESEND_API_KEY, notifyCount: NOTIFY_EMAILS.length,
           customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants",
           changeLinkConfigured: true, reminderConfigured: true,
+          needsActionReminderConfigured: true,
           customerConfirmConfigured: true, changeTypeConfigured: true,
           minchaBlockConfigured: true, minchaStaffViewConfigured: true,
           minchaSettingsConfigured: true, blockedTimesConfigured: true,
@@ -1072,6 +1091,25 @@ Deno.serve(async (req: Request) => {
           .update({ text_status: "sent" }).eq("id", clean(b.id, 40));
         if (error) return fail(req, "Could not save.", 500);
         return json(req, { ok: true });
+      }
+      case "staff-needs-action": {
+        // Gift staff Needs action box: appointments starting within
+        // 24 hours whose reminder text is still pending and whose
+        // customer has not confirmed (Mike Dec 24). Same staff login
+        // token as the gift staff page. Email reminder unchanged.
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const nowMs = Date.now();
+        const { data, error } = await db.from("appointments").select("*")
+          .eq("status", "booked").eq("reminder_status", "pending")
+          .is("confirmed_at", null)
+          .gt("starts_at", new Date(nowMs).toISOString())
+          .lte("starts_at", new Date(nowMs + NEEDS_ACTION_WINDOW_MS).toISOString())
+          .order("starts_at", { ascending: true }).limit(100);
+        if (error) return fail(req, "Could not load appointment reminders.", 500);
+        const rows = (data ?? []).filter((r: any) => needsActionDue(r, nowMs));
+        return json(req, { ok: true, count: rows.length,
+          appointments: (await ensureManageLinks(rows)).map(staffView) });
       }
       case "staff-mark-reminder-sent": {
         const staff = await staffAuth(b);
