@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261224ipg";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261224ipg. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261224cancel";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261224cancel. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -44,7 +44,7 @@ h1{font-size:27px;text-align:center}.sub{text-align:center;color:#5b6b87;margin:
 .btn{flex:1;min-width:130px;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;text-align:center;text-decoration:none}
 .btn:disabled{opacity:.55}
 .green{background:#2e9e62;color:#fff}.pinkb{background:#e85d92;color:#fff}
-.white{background:#fff;border:2px solid #f3d7e4;color:#26324a}.grey{background:#eef2f7;color:#5b6b87}
+.white{background:#fff;border:2px solid #f3d7e4;color:#26324a}.grey{background:#eef2f7;color:#5b6b87}.redb{background:#dc2626;color:#fff}
 input{width:100%;font-size:18px;padding:15px;border:2px solid #f3d7e4;border-radius:12px;margin-bottom:12px}
 label{display:block;font-weight:700;margin:12px 0 6px}
 .progress{height:12px;background:#f3d7e4;border-radius:6px;overflow:hidden;margin-top:10px}
@@ -89,7 +89,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="needsList"></div></section>
 
 <section class="view" id="v-orders"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides a gift (paid too). Money, note and text do not change. A gift that still needs staff action stays on the list.</p>
+<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides a gift (paid too). Money, note and text do not change. Cancel gift is only for unpaid gifts — it cancels and archives, with no refund sent.</p>
 <label class="check"><input type="checkbox" id="showArchivedOrders"> Show archived</label>
 <div id="ordersList"></div></section>
 
@@ -280,6 +280,11 @@ function demoApi(action,body){
       return Promise.reject(new Error("This gift still needs staff action, so it stays on the list. Finish the payment check / text / retry first, then archive."));
     ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();}
   if(action==="staff-unarchive"&&ord){ord.archived=false;ord.archivedBy=null;ord.archivedAt=null;}
+  if(action==="staff-cancel-order"&&ord){
+    if(!["pending_payment","manual_pending"].includes(ord.status))
+      return Promise.reject(new Error("Cannot cancel here — Cancel is only for unpaid gifts. No refund was sent."));
+    ord.status="cancelled";ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();
+    return Promise.resolve({ok:true,order:ord,message:"Cancelled "+ord.code+" and archived it. No money was added and no refund was sent. (demo)"});}
   for(const g of D.groups){const c=(g.contributions||[]).find(x=>x.id===body.contributionId);
     if(c&&action==="staff-group-confirm")c.status="paid";
     if(c&&action==="staff-group-cancel")c.status="cancelled";
@@ -417,7 +422,8 @@ async function loadAll(){
 function badgeFor(o){
   const map={fulfilled:["DEPOSITED ✓","b-ok"],needs_staff:["NEEDS STAFF","b-need"],
     manual_pending:["CHECK PAYMENT, THEN TAP","b-need"],paid:["PAID — ADDING","b-wait"],
-    pending_payment:["NOT PAID YET","b-wait"],refund_flagged:["REFUND / DISPUTE","b-need"]};
+    pending_payment:["NOT PAID YET","b-wait"],refund_flagged:["REFUND / DISPUTE","b-need"],
+    cancelled:["CANCELLED","b-need"]};
   const m=map[o.status]||[String(o.status||"").toUpperCase(),"b-info"];
   return '<span class="badge '+m[1]+'">'+esc(m[0])+"</span>";
 }
@@ -464,6 +470,10 @@ function orderCard(o){
   if(stuck(o))
     a.push('<button class="btn pinkb" data-act="staff-retry" data-id="'+esc(o.id)+
       '" data-confirm="Add '+esc(o.amount)+" to "+esc(o.recipientName)+'\'s account now?">Retry adding money</button>');
+  if(!o.archived&&["pending_payment","manual_pending"].includes(o.status)&&o.paymentMethod!=="group")
+    a.push('<button class="btn redb" data-act="staff-cancel-order" data-id="'+esc(o.id)+
+      '" data-confirm="Cancel this unpaid gift ('+esc(o.code)+')? It will be cancelled and archived. '+
+      'No money will be added and NO refund will be sent. Tap OK only if payment was not received.">Cancel gift</button>');
   if(o.archived)
     a.push('<button class="btn white" data-act="staff-unarchive" data-id="'+esc(o.id)+'">Unarchive</button>');
   else

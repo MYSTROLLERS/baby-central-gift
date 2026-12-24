@@ -23,7 +23,7 @@
 //   staff-unlock (PIN bootstrap only, until first user exists) |
 //   staff-search | staff-resend-text | staff-resend-receipt |
 //   staff-retry | staff-confirm-manual | staff-manual-not-seen |
-//   staff-mark-text-sent | staff-archive |
+//   staff-mark-text-sent | staff-archive | staff-cancel-order |
 //   staff-unarchive | staff-groups |
 //   staff-group-confirm | staff-group-not-seen |
 //   staff-group-cancel | staff-group-close | staff-group-resend-receipt |
@@ -3870,6 +3870,62 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     await audit("gift-text-manual-sent", `gift:${order.public_code}`, { by: staff.name });
     return json(req, { ok: true, message: "Marked as texted." });
   }
+  if (action === "staff-cancel-order") {
+    // Mike Dec 24 2026: cancel an unpaid gift entry (e.g. GM-GA7P)
+    // instead of being stuck because Archive blocks action-needed
+    // gifts. SAFE ONLY: pending_payment / manual_pending, never
+    // paid, never deposited, never group. No refund is sent and no
+    // money moves — a paid gift must be refunded by hand first.
+    if ((order.payment_method ?? "stripe") === "group")
+      return fail(req, "Group gifts cannot be cancelled here. Archive the group instead.", 409);
+    if (order.status === "cancelled")
+      return json(req, { ok: true, message: "Already cancelled.", order: staffOrderView(order) });
+    const cancellable = (o: any) =>
+      ["pending_payment", "manual_pending"].includes(o.status) &&
+      !o.paid_at && !o.fulfilled_at && !o.ls_sale_id;
+    if (!cancellable(order))
+      return fail(req,
+        `Cannot cancel here — status is ${order.status}. Cancel is only for unpaid gifts. ` +
+        "No refund was sent. If money was taken, refund it by hand, then archive.", 409);
+    const nowIso = new Date().toISOString();
+    let siblings: any[] = [order];
+    if (order.checkout_id) {
+      const { data: sibs } = await db.from("gift_money_orders").select("*")
+        .eq("checkout_id", order.checkout_id);
+      siblings = sibs?.length ? sibs : [order];
+      if (!siblings.every(cancellable))
+        return fail(req,
+          "Cannot cancel here — one gift bought together was already paid or deposited. " +
+          "No refund was sent. Refund by hand first, then archive.", 409);
+    }
+    let q = db.from("gift_money_orders").update({
+      status: "cancelled",
+      archived_at: nowIso, archived_by: staff.name,
+      error: `Cancelled by ${staff.name} — unpaid gift cancelled by staff. No money was added and no refund was sent.`,
+      updated_at: nowIso,
+    }).in("status", ["pending_payment", "manual_pending"])
+      .is("paid_at", null).is("fulfilled_at", null).is("ls_sale_id", null);
+    q = order.checkout_id ? q.eq("checkout_id", order.checkout_id) : q.eq("id", id);
+    const { data: rows, error } = await q.select("*");
+    if (error) { logDbError(action, error); return fail(req, GENERIC, 500); }
+    const after = (rows ?? []).find((r: any) => r.id === id) ?? null;
+    if (!after || (rows ?? []).length !== siblings.length)
+      return fail(req,
+        "This gift just changed (maybe payment arrived). Refresh and check before cancelling. No refund was sent.", 409);
+    if (order.checkout_id)
+      await db.from("gift_checkouts").update({
+        status: "cancelled", archived_at: nowIso, archived_by: staff.name,
+        updated_at: nowIso,
+      }).eq("id", order.checkout_id)
+        .in("status", ["pending_payment", "manual_pending"]);
+    await audit("gift-cancelled-by-staff", `gift:${order.public_code}`,
+      { by: staff.name, status: order.status, gifts: (rows ?? []).length, refundSent: false });
+    return json(req, { ok: true,
+      message: (rows ?? []).length > 1
+        ? `Cancelled ${(rows ?? []).length} unpaid gifts bought together and archived them. No money was added and no refund was sent.`
+        : `Cancelled ${order.public_code} and archived it. No money was added and no refund was sent.`,
+      order: staffOrderView(after) });
+  }
   if (action === "staff-archive" || action === "staff-unarchive") {
     // Mike Dec 22 2026: paid/deposited gifts may archive too.
     // Hide only — money, note and text do not change. A gift that
@@ -7173,6 +7229,7 @@ Deno.serve(async (req: Request) => {
         groupWhoPendingConfigured: true,
         priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
         enteredIpConfigured: true, enteredGeoConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
+        staffCancelOrderConfigured: true,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
@@ -7256,6 +7313,7 @@ Deno.serve(async (req: Request) => {
       case "staff-resend-text":
       case "staff-mark-text-sent":
       case "staff-archive":
+      case "staff-cancel-order":
       case "staff-unarchive":
       case "staff-confirm-manual":
       case "staff-manual-not-seen":
