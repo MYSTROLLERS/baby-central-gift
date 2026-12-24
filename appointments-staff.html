@@ -21,6 +21,29 @@ h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
 .card.type-furniture{border-color:#e67e22;box-shadow:0 10px 30px rgba(230,126,34,.20)}
 .card.type-blocked,.card.blocked{background:#f2f2f2;border-color:#666;box-shadow:0 10px 30px rgba(0,0,0,.12)}
 .card.cancelled{opacity:.55;border-color:#c0392b;border-style:dashed;box-shadow:none}
+/* Small collapsed appointment boxes (Mike Dec 24): staff see only
+   customer name + date/time (+ type/status) and tap to open all info. */
+details.card{padding:13px 18px;margin:0 0 10px}
+details.card[open]{padding:18px 20px;margin:0 0 16px}
+.apptSummary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:46px}
+.apptSummary::-webkit-details-marker{display:none}
+.apptSummaryMain{min-width:0}
+.apptSummaryName{font-weight:800;font-size:17px;line-height:1.25}
+.apptSummaryWhen{font-weight:700;font-size:15px;margin-top:2px}
+.apptSummaryMeta{color:#666;font-size:13px;margin-top:2px}
+.apptSummary .badge{margin-top:5px}
+.apptChevron{flex:0 0 auto;width:34px;height:34px;border-radius:50%;background:#eef6fb;color:#155f89;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;transition:transform .15s}
+details.card[open] .apptChevron{transform:rotate(180deg)}
+.cardBody{border-top:1px solid #e3edf3;margin-top:12px;padding-top:12px}
+/* Small boxes are color-coded by type, matching the border/legend. */
+details.card.type-layette{background:#fff0f6}
+details.card.type-gear{background:#eaf4fc}
+details.card.type-registry{background:#f3efff}
+details.card.type-furniture{background:#fff3e6}
+details.card.type-blocked{background:#f2f2f2}
+details.card.cancelled{background:#fdecec}
+details.card[open]{background:#fff}
+details.card.type-blocked[open]{background:#f2f2f2}
 .borderLegend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;font-weight:700;color:#444;margin:0 0 14px}
 .borderLegend span{display:inline-flex;align-items:center;gap:6px}
 .borderLegend i{display:inline-block;width:16px;height:16px;border:3px solid #8ec9e8;border-radius:5px;background:#fff}
@@ -177,6 +200,9 @@ existing appointments will not move.</p>
 const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
 const GIFT_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
 let token=localStorage.getItem("bcStaffToken")||"", types=[], addSlot=null, editingBlockRuleId=null, blockRules=[], lastAppointments=[];
+// Remember which small appointment boxes staff opened, so a refresh /
+// action reload does not collapse the one they are working in.
+const openCards=new Set();
 const $=id=>document.getElementById(id);
 function show(t,ok){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"err");m.style.display="block";}
 async function call(body,api){const r=await fetch(api||API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
@@ -461,7 +487,26 @@ function renderAppointments(){
   }
   items.forEach(item=>{
     const a=item.a;
-    const c=document.createElement("div");c.className="card "+a.status+" "+cardTypeClass(a);
+    // Small collapsed box first: customer name + date/time only.
+    // Tap it and all the appointment info opens inside (Mike Dec 24).
+    const c=document.createElement("details");c.className="card "+a.status+" "+cardTypeClass(a);
+    c.open=openCards.has(a.id);
+    c.ontoggle=()=>{if(c.open)openCards.add(a.id);else openCards.delete(a.id);};
+    const summary=document.createElement("summary");summary.className="apptSummary";
+    let summaryBadge="";
+    if(a.status==="cancelled")summaryBadge='<div><span class="badge">CANCELLED</span></div>';
+    else if(a.status==="booked"&&a.confirmed)summaryBadge='<div><span class="badge confirmed">✓ Customer confirmed</span></div>';
+    else if(a.status==="booked"&&a.reminderDue)summaryBadge='<div><span class="badge remind">⏰ Reminder due</span></div>';
+    else if(a.status==="booked"&&a.textStatus==="manual_pending")summaryBadge='<div><span class="badge">Text waiting</span></div>';
+    summary.innerHTML='<div class="apptSummaryMain">'+
+      '<div class="apptSummaryName">'+esc(a.status==="blocked"?"Blocked: "+a.name:a.name)+"</div>"+
+      '<div class="apptSummaryWhen">'+esc(a.when)+"</div>"+
+      '<div class="apptSummaryMeta">'+esc(a.label)+" · Tap to open</div>"+
+      summaryBadge+"</div>"+
+      '<div class="apptChevron" aria-hidden="true">⌄</div>';
+    c.appendChild(summary);
+    const body=document.createElement("div");body.className="cardBody";
+    c.appendChild(body);
     let h='<div class="when">'+esc(a.when)+"</div><div>"+esc(a.label)+"</div>";
     if(a.status==="blocked")h+='<div class="muted">Blocked: '+esc(a.name)+"</div>";
     else{
@@ -477,10 +522,10 @@ function renderAppointments(){
         else if(a.textStatus==="sent")h+='<div><span class="badge done">Text sent</span></div>';
       }
     }
-    c.innerHTML=h;
+    body.innerHTML=h;
     if(a.status==="booked"){
       // 1) Contact the customer — the main job, first.
-      const contact=section(c,"1. Text / call customer","Text first. Copy buttons are for Ikeono.","secContact");
+      const contact=section(body,"1. Text / call customer","Text first. Copy buttons are for Ikeono.","secContact");
       let sms=null;
       if(a.phone){
         sms=document.createElement("a");sms.className="btn wide";sms.textContent="📱 Text customer";
@@ -518,7 +563,7 @@ function renderAppointments(){
       }
       // 2) Customer's own link — copy it into the text.
       if(a.manageUrl){
-        const linkSec=section(c,"2. Customer link","Customer taps this link to confirm, move, cancel, or change type.","secLink");
+        const linkSec=section(body,"2. Customer link","Customer taps this link to confirm, move, cancel, or change type.","secLink");
         const copyLink=document.createElement("button");copyLink.className="wide";copyLink.textContent="🔗 Copy customer link";
         copyLink.type="button";
         copyLink.onclick=()=>copyText(a.manageUrl,"Change link copied.",copyLink);
@@ -528,7 +573,7 @@ function renderAppointments(){
         inp.onclick=()=>inp.select();linkSec.appendChild(inp);
       }
       // 3) Staff changes the appointment.
-      const change=section(c,"3. Change appointment","Only if the customer asks you to change it.","secChange");
+      const change=section(body,"3. Change appointment","Only if the customer asks you to change it.","secChange");
       const tLab=document.createElement("label");
       tLab.style.cssText="display:block;font-weight:700;font-size:14px;margin:4px 0 6px";
       tLab.textContent="Change appointment type / length (same start time)";
@@ -565,7 +610,7 @@ function renderAppointments(){
       change.appendChild(move);change.appendChild(moveBox);
     }
     if(a.status==="booked"||a.status==="blocked"){
-      const danger=section(c,a.status==="blocked"?"Remove block":"Cancel appointment",
+      const danger=section(body,a.status==="blocked"?"Remove block":"Cancel appointment",
         a.status==="blocked"?"":"You will be asked to type CANCEL.","danger");
       const cancel=document.createElement("button");cancel.type="button";cancel.className="red wide";
       cancel.textContent=a.status==="blocked"?"Remove block":"Cancel appointment";
