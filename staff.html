@@ -257,8 +257,8 @@ function demoApi(action,body){
   if(action==="staff-price-match-list")
     return Promise.resolve({ok:true,requests:D.priceMatch,waiting:D.priceMatch.filter(r=>r.status==="waiting"&&!r.archived).length});
   const pm=D.priceMatch.find(r=>r.id===body.requestId);
-  if(pm&&action==="staff-price-match-approve"){pm.status="approved";pm.matchedPrice=pm.theirPrice;pm.approvalCode="PM-DEMO01";pm.decidedBy="Mike";
-    return Promise.resolve({ok:true,message:"Approved ✓ Code PM-DEMO01. Customer emailed. (demo)"});}
+  if(pm&&action==="staff-price-match-approve"){pm.status="approved";pm.matchedPrice=pm.theirPrice;pm.approvalCode="PM-DEMO01";pm.discount="$50.00";pm.discountReady=true;pm.decidedBy="Mike";
+    return Promise.resolve({ok:true,message:"Approved ✓ Discount code PM-DEMO01 takes $50.00 off automatically at checkout. Customer emailed. (demo)"});}
   if(pm&&action==="staff-price-match-decline"){if(!body.reasonIndex)return Promise.reject(new Error("Pick 1 of the 12 decline reasons first."));
     pm.status="declined";pm.declineReason=PM_REASONS[body.reasonIndex-1];pm.decidedBy="Mike";
     return Promise.resolve({ok:true,message:"Declined. Customer emailed the reason. (demo)"});}
@@ -626,6 +626,7 @@ function pmCard(r){
     (r.note?"<br>Customer note: "+esc(r.note):"")+
     (r.decidedBy?"<br>Decided by "+esc(r.decidedBy):"")+
     (r.declineReason?"<br>Reason: "+esc(r.declineReason):"")+
+    (r.approvalCode?"<br>Discount code: "+esc(r.approvalCode)+(r.discount?" ("+esc(r.discount)+" off at checkout)":"")+(r.discountReady?" ✓ ready":" — NOT finished, tap Retry"):"")+
     (r.archived?"<br>Archived":"")+"</div>"+badge;
   const a=[];
   if(r.theirLink)a.push('<a class="btn white" target="_blank" rel="noopener" href="'+esc(r.theirLink)+'">Open their price ↗</a>');
@@ -638,10 +639,11 @@ function pmCard(r){
       PM_REASONS.map((t,i)=>'<option value="'+(i+1)+'">'+(i+1)+". "+esc(t)+"</option>").join("")+"</select>"+
       '<input id="pmNote-'+esc(r.id)+'" placeholder="Extra note to customer (optional)" style="margin-top:10px">'+
       '<div class="actions">'+
-      '<button class="btn green" data-pm-approve="'+esc(r.id)+'" data-confirm="Approve price match? Customer gets an email: '+esc(r.product)+" at "+esc(r.theirPrice)+' with a PM code good 7 days.">Approve '+esc(r.theirPrice)+" ✓</button>"+
+      '<button class="btn green" data-pm-approve="'+esc(r.id)+'" data-confirm="Approve price match? A discount code for the difference is created automatically. Customer emails: enter it in the gift card box at checkout, pays '+esc(r.theirPrice)+'. Good 7 days.">Approve '+esc(r.theirPrice)+" ✓</button>"+
       '<button class="btn pinkb" data-pm-decline="'+esc(r.id)+'">Decline</button></div>';
   }else{
-    h+='<div class="actions">'+(r.archived
+    h+='<div class="actions">'+((r.status==="approved"&&!r.discountReady)
+      ?'<button class="btn green" data-act="staff-price-match-retry" data-pmid="'+esc(r.id)+'">Retry discount code</button>':"")+(r.archived
       ?'<button class="btn white" data-act="staff-price-match-unarchive" data-pmid="'+esc(r.id)+'">Unarchive</button>'
       :'<button class="btn grey" data-act="staff-price-match-archive" data-pmid="'+esc(r.id)+'">Archive</button>')+"</div>";
   }

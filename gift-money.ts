@@ -1445,7 +1445,8 @@ async function paymentTypes(method = "stripe") {
   const tenderName = method === "venmo" ? "Gift Certificate - Venmo"
     : method === "zelle" ? "Gift Certificate - Zelle"
     : method === "group" ? "Gift Certificate - Group"
-    : method === "birth" ? "Birth Welcome Gift Card" : "Gift Money - Stripe";
+    : method === "birth" ? "Birth Welcome Gift Card"
+    : method === "pricematch" ? "Price Match Discount" : "Gift Money - Stripe";
   let gift = method === "stripe" && LS_GIFT_PAYMENT_TYPE_ID
     ? types.find((t: any) => String(t.paymentTypeID) === LS_GIFT_PAYMENT_TYPE_ID)
     : method === "stripe" ? byName(/gift (money|certificate)|stripe/i)
@@ -6642,7 +6643,9 @@ async function txWebhook(req: Request, url: URL) {
 // GIFT_NOTIFY_EMAILS (orders1@mystrollers.com) and the customer gets a
 // confirmation email. Staff approve/decline in the staff boxes Price
 // Match box; decline needs 1 of 12 reasons. Customer is emailed the
-// result: approve = matched price + PM-XXXXXX code good 7 days,
+// result: approve = AUTOMATED discount: a real Lightspeed gift card
+// code PM-XXXXXX funded for the difference (our - matched), entered
+// in the gift-card box at online checkout or in store, good 7 days,
 // decline = the plain-words reason. Table: sql/price-match-migration.sql
 const PM_DECLINE_REASONS = [
   "It is a different model.",
@@ -6675,6 +6678,8 @@ const pmView = (r: any) => ({
   theirPrice: money(r.their_price_cents), theirStore: r.their_store,
   theirLink: r.their_link, note: r.customer_note,
   matchedPrice: r.matched_price_cents ? money(r.matched_price_cents) : null,
+  discount: r.discount_cents ? money(r.discount_cents) : null,
+  discountReady: !!(r.ls_credit_account_id && r.discount_cents),
   approvalCode: r.approval_code, codeExpiresAt: r.code_expires_at,
   declineReason: r.decline_reason, declineNote: r.decline_note,
   decidedBy: r.decided_by, decidedAt: r.decided_at,
@@ -6757,6 +6762,157 @@ async function priceMatchSubmit(req: Request, b: any, ip: string) {
   return json(req, { ok: true, code: row.public_code, emailSent: custOk,
     message: "Thank you! We got your request. We will email you the answer." });
 }
+
+// Automated price-match discount (Mike Dec 23 2026): on approve,
+// create + fund a real Lightspeed gift card for the DIFFERENCE
+// (our price - matched price). Customer enters PM code in the
+// gift-card box at online checkout / in store and pays the matched
+// price. Same proven shape as birth gift cards: CreditAccount
+// {name, code, description} no customer, funding Sale no customer,
+// -amount Gift Card leg, complete with +amount "Price Match
+// Discount" tender, balance must read exactly -amount.
+// Retry-safe: LS ids saved on the row; balance 0 or -amount only.
+// NOTE: Lightspeed cannot restrict a gift card to one product or
+// enforce expiry — name/description carry product + expiry for
+// staff, email tells customer 7 days / this product only.
+async function createPriceMatchGiftCard(row: any): Promise<void> {
+  if (!("ls_credit_account_id" in row) || !("ls_sale_id" in row) ||
+      !("discount_cents" in row))
+    throw new LsError("pm-setup", 0,
+      "run sql/price-match-auto-discount-migration.sql in Supabase first");
+  const code = clean(row.approval_code, 24).toUpperCase();
+  const cents = Number(row.discount_cents) ||
+    (Number(row.our_price_cents) - Number(row.matched_price_cents));
+  if (!code || !(cents > 0))
+    throw new LsError("pm-setup", 0, "missing PM code or discount amount");
+  const amount = cents / 100;
+  const expiry = receiptDate(row.code_expires_at);
+  const rule = clean(`Price Match ${money(cents)} off - ${row.product_name} - expires ${expiry}`, 180);
+  let cardId = clean(row.ls_credit_account_id, 20);
+  if (!cardId) {
+    const created = await ls("CreditAccount.json", { method: "POST",
+      body: JSON.stringify({ name: rule, code, description: rule }),
+    }, "pm-giftcard-create");
+    const card = created?.CreditAccount;
+    cardId = clean(card?.creditAccountID, 20);
+    if (!cardId || !isTrue(card?.giftCard))
+      throw new LsError("pm-giftcard-create", 0,
+        "Lightspeed did not return a gift card");
+    const { error } = await db.from("price_match_requests")
+      .update({ ls_credit_account_id: cardId, discount_cents: cents,
+        updated_at: new Date().toISOString() })
+      .eq("public_code", row.public_code);
+    if (error) throw new LsError("pm-save-card", 0,
+      `gift card ${code} created in Lightspeed (id ${cardId}) but saving it failed - do not approve again, tell Muse`);
+    row.ls_credit_account_id = cardId; row.discount_cents = cents;
+  }
+  await ls(`CreditAccount/${cardId}.json`, { method: "PUT",
+    body: JSON.stringify({ name: rule, description:
+      `${rule}. PM code for ${row.customer_name} (${row.public_code}). Staff: only for this product, on/before ${expiry}.` }),
+  }, "pm-giftcard-description").catch((e) =>
+    console.error("gift-money pm card description failed",
+      e instanceof LsError ? e.lsMessage : ""));
+  const cardNow = await ls(`CreditAccount/${cardId}.json`, {}, "pm-giftcard-read");
+  const cardAcct = cardNow?.CreditAccount;
+  if (!cardAcct || !isTrue(cardAcct.giftCard) || !notArchived(cardAcct))
+    throw new LsError("pm-giftcard-read", 0, "gift card missing/archived in Lightspeed");
+  const balance = Number(cardAcct.balance) || 0;
+  if (Math.abs(balance + amount) < 0.005) return; // already funded
+  if (Math.abs(balance) >= 0.005)
+    throw new LsError("pm-giftcard-verify", 0,
+      `gift card balance is ${balance}, expected 0 or ${-amount} - needs staff/Muse`);
+  const types = await paymentTypes("pricematch");
+  if (!types.giftCard)
+    throw new LsError("payment-types", 0, "Gift Card payment type not found");
+  let saleId = clean(row.ls_sale_id, 20);
+  if (!saleId) {
+    const sale = await ls("Sale.json", { method: "POST",
+      body: JSON.stringify({ shopID: await shopId(),
+        employeeID: await employeeId(), registerID: await registerId(),
+        SalePayments: { SalePayment: [{ amount: -amount,
+          paymentTypeID: types.giftCard, creditAccountID: cardId }] } }),
+    }, "pm-giftcard-sale-create");
+    saleId = String(sale.Sale.saleID);
+    const { error } = await db.from("price_match_requests")
+      .update({ ls_sale_id: saleId, updated_at: new Date().toISOString() })
+      .eq("public_code", row.public_code);
+    if (error) throw new LsError("pm-save-sale", 0,
+      `funding sale ${saleId} created but saving it failed - do not approve again, tell Muse`);
+    row.ls_sale_id = saleId;
+  }
+  const existing = await ls(`Sale/${saleId}.json?load_relations=["SalePayments"]`,
+    {}, "pm-giftcard-sale-read");
+  const payments = asArray(existing?.Sale?.SalePayments?.SalePayment)
+    .filter((x: any) => !isTrue(x.archived));
+  const depositLeg = payments.some((x: any) =>
+    Math.abs(Number(x.amount) + amount) < 0.005 &&
+    [types.giftCard, types.credit].includes(String(x.paymentTypeID)) &&
+    String(x.creditAccountID ?? cardId) === cardId);
+  if (!depositLeg)
+    throw new LsError("pm-giftcard-sale-read", 0,
+      `funding sale ${saleId} has no deposit leg for this card - needs staff/Muse, not retrying blind`);
+  const alreadyCollected = payments.some((x: any) =>
+    Number(x.amount) > 0 && Math.abs(Number(x.amount) - amount) < 0.005 &&
+    String(x.paymentTypeID) === types.gift);
+  if (!isTrue(existing?.Sale?.completed))
+    await ls(`Sale/${saleId}.json`, { method: "PUT",
+      body: JSON.stringify(alreadyCollected ? { completed: true } : {
+        completed: true, SalePayments: { SalePayment: [{
+          amount, paymentTypeID: types.gift }] } }),
+    }, "pm-giftcard-sale-complete");
+  const after = await ls(`CreditAccount/${cardId}.json`, {}, "pm-giftcard-verify");
+  const balanceAfter = Number(after?.CreditAccount?.balance) || 0;
+  if (Math.abs(balanceAfter + amount) >= 0.005)
+    throw new LsError("pm-giftcard-verify", 0,
+      `gift card balance is ${balanceAfter}, expected ${-amount} - needs staff/Muse`);
+}
+function pmApprovedEmail(row: any): { subject: string; lines: string[] } {
+  const matched = Number(row.matched_price_cents);
+  const diff = Number(row.discount_cents) ||
+    (Number(row.our_price_cents) - matched);
+  return {
+    subject: `Price match approved — ${row.product_name} — ${money(matched)} (${row.approval_code})`,
+    lines: [`Hi ${clean(row.customer_name, 80).split(" ")[0]},`, "",
+      "Good news! We matched the price.",
+      `Product: ${row.product_name}`,
+      `Your price: ${money(matched)} (was ${money(row.our_price_cents)})`,
+      "",
+      `Your discount code: ${row.approval_code}`,
+      `It takes ${money(diff)} off automatically.`,
+      "How to use it: add the product to your cart on mystrollers.com, " +
+      "then enter this code in the gift card box at checkout. " +
+      "You can also give the code in the store.",
+      ...(row.product_url ? [`Product page: ${row.product_url}`] : []),
+      `Good for 7 days, until ${receiptDate(row.code_expires_at)}. ` +
+      "For this product only, one use.",
+      "", "Questions? Call Baby Central at 718-372-2229.",
+      "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223"],
+  };
+}
+async function staffPriceMatchRetry(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const id = clean(b.requestId, 60);
+  const { data: row } = await db.from("price_match_requests").select("*")
+    .eq("id", id).maybeSingle();
+  if (!row) return fail(req, "Request not found.", 404);
+  if (row.status !== "approved")
+    return fail(req, "Only an approved request can retry the discount code.");
+  try { await createPriceMatchGiftCard(row); }
+  catch (e) {
+    const msg = e instanceof LsError ? e.lsMessage : "Lightspeed error";
+    return fail(req, `Discount code not finished: ${msg}. Tap Retry discount code.`, 502);
+  }
+  const { subject, lines } = pmApprovedEmail(row);
+  const sent = await pmEmail([row.customer_email], subject, lines);
+  if (!sent) await emailFailureAlert(`price-match-customer:${row.public_code}`,
+    `Price match customer email ${row.public_code}`);
+  await audit("price-match-discount-retry", `price-match-audit:${ip}`,
+    { code: row.public_code, by: staff.name });
+  return json(req, { ok: true, request: pmView(row), emailSent: sent,
+    message: `Discount code ${row.approval_code} ready (${money(row.discount_cents)} off).` +
+      (sent ? " Customer emailed." : " Customer email did NOT send — call them.") });
+}
 async function staffPriceMatchList(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -6786,17 +6942,12 @@ async function staffPriceMatchDecide(req: Request, b: any, ip: string, approve: 
     const code = pmCode("PM-");
     const expires = new Date(Date.now() + 7 * 86400_000).toISOString();
     update = { status: "approved", matched_price_cents: matched,
+      discount_cents: row.our_price_cents - matched,
       approval_code: code, code_expires_at: expires,
       decided_by: staff.name, decided_at: now, archived_at: null, updated_at: now };
-    subject = `Price match approved — ${row.product_name} — ${money(matched)} (${code})`;
-    lines = [`Hi ${clean(row.customer_name, 80).split(" ")[0]},`, "",
-      "Good news! We matched the price.",
-      `Product: ${row.product_name}`,
-      `Your price: ${money(matched)} (was ${money(row.our_price_cents)})`,
-      `Your code: ${code}`,
-      `Good for 7 days, until ${receiptDate(expires)}.`,
-      "Show this email and code in the store, or call us to order: 718-372-2229.",
-      "", "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223"];
+    // Subject/lines built by pmApprovedEmail AFTER the automated
+    // discount gift card is created + funded (below).
+    subject = ""; lines = [];
   } else {
     const idx = Number(b.reasonIndex);
     if (!Number.isInteger(idx) || idx < 1 || idx > PM_DECLINE_REASONS.length)
@@ -6823,12 +6974,24 @@ async function staffPriceMatchDecide(req: Request, b: any, ip: string, approve: 
   if (!claimed) return fail(req, "Already decided. Refresh the page.");
   await audit(approve ? "price-match-approved" : "price-match-declined",
     `price-match-audit:${ip}`, { code: row.public_code, by: staff.name });
+  if (approve) {
+    try { await createPriceMatchGiftCard(claimed); }
+    catch (e) {
+      const msg = e instanceof LsError ? e.lsMessage : "Lightspeed error";
+      await emailFailureAlert(`price-match-discount:${row.public_code}`,
+        `Price match discount code ${row.public_code} not finished: ${msg}`);
+      return fail(req,
+        `Approved, but the discount code is not finished: ${msg}. ` +
+        "Customer was NOT emailed yet. Tap Retry discount code.", 502);
+    }
+    ({ subject, lines } = pmApprovedEmail(claimed));
+  }
   const sent = await pmEmail([row.customer_email], subject, lines);
   if (!sent) await emailFailureAlert(`price-match-customer:${row.public_code}`,
     `Price match customer email ${row.public_code}`);
   return json(req, { ok: true, request: pmView(claimed), emailSent: sent,
     message: approve
-      ? `Approved ✓ Code ${claimed.approval_code}, ${money(claimed.matched_price_cents)}.` +
+      ? `Approved ✓ Discount code ${claimed.approval_code} takes ${money(claimed.discount_cents)} off automatically at checkout. Price ${money(claimed.matched_price_cents)}.` +
         (sent ? " Customer emailed." : " Customer email did NOT send — call them.")
       : "Declined. " + (sent ? "Customer emailed the reason."
         : "Customer email did NOT send — call them.") });
@@ -6906,7 +7069,7 @@ Deno.serve(async (req: Request) => {
         groupEmbeddedCardConfigured: true,
         groupChipAmountsConfigured: true,
         groupWhoPendingConfigured: true,
-        priceMatchConfigured: true,
+        priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
@@ -6930,6 +7093,7 @@ Deno.serve(async (req: Request) => {
       case "staff-price-match-list": return await staffPriceMatchList(req, b, ip);
       case "staff-price-match-approve": return await staffPriceMatchDecide(req, b, ip, true);
       case "staff-price-match-decline": return await staffPriceMatchDecide(req, b, ip, false);
+      case "staff-price-match-retry": return await staffPriceMatchRetry(req, b, ip);
       case "staff-price-match-archive": return await staffPriceMatchArchive(req, b, ip, true);
       case "staff-price-match-unarchive": return await staffPriceMatchArchive(req, b, ip, false);
       case "birth-notify": return await birthNotify(req, b, ip);
