@@ -47,6 +47,13 @@
 // appointment is still ahead); fail closed if hebcal cannot be checked.
 // Staff list includes a customer change/cancel link box (Mike Dec 24);
 // the same link is included in the staff-sent confirmation text.
+// Mincha block (Mike Dec 24): EVERY day, no appointment may overlap
+// 20 minutes before Brooklyn sunset for 40 minutes (sunset-20 to
+// sunset+20). Sunset from Hebcal zmanim for the store coordinates,
+// cached per date. Applies to availability slots, online + staff
+// booking, moves, and change type/length. Existing bookings are not
+// touched. If Hebcal cannot be checked, fail closed (no slots / no
+// booking) rather than book into Mincha.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -107,6 +114,11 @@ const SLOT_STEP_MIN = 30;
 const BUFFER_MIN = 15;          // breathing room after each appointment
 const MIN_NOTICE_MS = 4 * 3600_000;   // book at least 4 hours ahead
 const MAX_AHEAD_DAYS = 60;
+// Mincha: block sunset-20min for 40 minutes, every day (Mike Dec 24).
+const MINCHA_BEFORE_MIN = 20;
+const MINCHA_MINUTES = 40;
+const BROOKLYN_LAT = "40.59";   // 2436 McDonald Ave area, same as blackout
+const BROOKLYN_LON = "-73.97";
 
 // ---------- small helpers (gift-money patterns) ----------
 const clean = (v: unknown, n = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -190,6 +202,38 @@ const fmtWhen = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ
 const fmtTime = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ,
   hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 
+// ---------- Mincha block: sunset-20min for 40min, daily ----------
+// Sunset from Hebcal zmanim (Brooklyn store coordinates), cached per
+// NY date in this isolate. Returns [startMs, endMs], or null when
+// Hebcal cannot be checked (callers fail closed).
+const sunsetCache = new Map<string, number>();
+async function minchaRange(dateStr: string): Promise<[number, number] | null> {
+  let sunsetMs = sunsetCache.get(dateStr);
+  if (sunsetMs === undefined) {
+    try {
+      const r = await fetchTimeout(
+        `https://www.hebcal.com/zmanim?cfg=json&latitude=${BROOKLYN_LAT}` +
+        `&longitude=${BROOKLYN_LON}&tzid=America/New_York&date=${dateStr}`,
+        {}, 8000);
+      if (!r.ok) throw new Error(`hebcal zmanim ${r.status}`);
+      const data = await r.json();
+      const sunset = data?.times?.sunset ?? data?.sunset;
+      sunsetMs = new Date(sunset ?? "").getTime();
+      if (!Number.isFinite(sunsetMs) || nyDateStr(sunsetMs) !== dateStr)
+        throw new Error("hebcal zmanim bad sunset");
+      sunsetCache.set(dateStr, sunsetMs);
+    } catch (e) {
+      console.error("appointments mincha sunset check failed", dateStr,
+        String(e).slice(0, 160));
+      return null;
+    }
+  }
+  const startMs = sunsetMs - MINCHA_BEFORE_MIN * 60_000;
+  return [startMs, startMs + MINCHA_MINUTES * 60_000];
+}
+const overlapsMincha = (sMs: number, busyUntilMs: number,
+  mincha: [number, number]) => sMs < mincha[1] && busyUntilMs > mincha[0];
+
 // ---------- availability ----------
 async function busyRanges(fromMs: number, toMs: number, excludeId?: string) {
   let q = db.from("appointments").select("id,starts_at,busy_until")
@@ -210,8 +254,12 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
   const hours = HOURS[dow];
   if (!hours) return { closed: true, slots: [] as string[] };
   const dayStart = nyWallToUtc(dateStr, 0), dayEnd = dayStart + 36 * 3600_000;
-  const busy = await busyRanges(dayStart, dayEnd, excludeId);
-  if (!busy) return { closed: false, slots: [] as string[], dbError: true };
+  const [busy, mincha] = await Promise.all([
+    busyRanges(dayStart, dayEnd, excludeId), minchaRange(dateStr)]);
+  // Fail closed: no slots if the calendar OR the Mincha sunset check
+  // cannot be verified (never offer a slot that may hit Mincha).
+  if (!busy || !mincha) return { closed: false, slots: [] as string[], dbError: true };
+  const blocked: [number, number][] = [...busy, mincha];
   const now = Date.now();
   const slots: string[] = [];
   for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
@@ -219,7 +267,7 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
     const busyUntil = sMs + (type.minutes + BUFFER_MIN) * 60_000;
     if (sMs < now + MIN_NOTICE_MS) continue;
     if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
-    if (busy.some(([a, b]) => sMs < b && busyUntil > a)) continue;
+    if (blocked.some(([a, b]) => sMs < b && busyUntil > a)) continue;
     slots.push(new Date(sMs).toISOString());
   }
   return { closed: false, slots };
@@ -346,6 +394,13 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     return fail(req, "That time was just taken. Pick another time.", 409);
   const sMs = new Date(startsAt).getTime();
   if (isNaN(sMs)) return fail(req, "Pick a time.");
+  // Mincha block applies to staff-add too (online already passed the
+  // slot check, which includes Mincha; this is the direct guard).
+  const mincha = await minchaRange(nyDateStr(sMs));
+  if (!mincha)
+    return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  if (overlapsMincha(sMs, sMs + (type.minutes + BUFFER_MIN) * 60_000, mincha))
+    return fail(req, "That time is during Mincha. Pick another time.", 409);
   const token = newToken();
   const row = {
     public_code: publicCode(), type_id: typeId, status: "booked",
@@ -482,8 +537,11 @@ async function changeTypeRow(req: Request, row: any, newTypeId: string, by: stri
     return fail(req, "That length does not fit that day. Move the appointment first, then change the length.", 409);
   const endsMs = sMs + type.minutes * 60_000;
   const busyUntilMs = endsMs + BUFFER_MIN * 60_000;
-  const busy = await busyRanges(sMs, busyUntilMs, row.id);
-  if (!busy) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  const [busy, mincha] = await Promise.all([
+    busyRanges(sMs, busyUntilMs, row.id), minchaRange(dateStr)]);
+  if (!busy || !mincha) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  if (overlapsMincha(sMs, busyUntilMs, mincha))
+    return fail(req, "That length runs into Mincha (blocked 20 minutes before sunset for 40 minutes), so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
   if (busy.some(([a, b]) => sMs < b && busyUntilMs > a))
     return fail(req, "That longer appointment overlaps another appointment, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
   const { data, error } = await db.from("appointments")
@@ -664,6 +722,7 @@ Deno.serve(async (req: Request) => {
           customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants",
           changeLinkConfigured: true, reminderConfigured: true,
           customerConfirmConfigured: true, changeTypeConfigured: true,
+          minchaBlockConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
