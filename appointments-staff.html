@@ -7,9 +7,30 @@
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 60px,#8ec9e8 60px 120px,#f9e08a 120px 180px,#a8dcc0 180px 240px)}
 .wrap{max-width:760px;margin:0 auto;padding:18px 14px 48px}
 h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
-.card{background:#fff;border:2px solid #e3e3e3;border-radius:14px;padding:14px 16px;margin:0 0 10px}
-.card.cancelled{opacity:.55}.card.blocked{background:#fff8e6;border-color:#e8c96a}
-.card.mincha{background:#f3efff;border-color:#b39ddb}
+/* Staff appointment area: ONE big same-color box per appointment
+   (Mike Dec 24 — the one-box color belongs here, not on the customer
+   change page, which keeps its old separate boxes). Sections inside
+   share the same pale-blue background; only the action buttons keep
+   their own colors so each button is still easy to tell apart. */
+.card{background:#f2f9fd;border:3px solid #8ec9e8;border-radius:22px;padding:18px 20px;margin:0 0 16px;box-shadow:0 10px 30px rgba(29,127,184,.14)}
+.card.cancelled{opacity:.55}.card.blocked{background:#f2f9fd;border-color:#8ec9e8}
+.minchaBox{background:#f3efff;border:2px solid #b39ddb;border-radius:14px;padding:12px 16px;margin:0 0 14px}
+.minchaBox h3{margin:0;font-size:17px}.minchaBox .hint{color:#555;font-size:13px;margin:3px 0 8px}
+.minchaList{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:3px 18px;font-size:14px}
+.minchaList li{padding:3px 0;border-top:1px solid #ddd0f2}
+@media(max-width:560px){.minchaList{grid-template-columns:1fr}}
+.setupBox{background:#fff8e6;border:2px solid #e8c96a;border-radius:14px;padding:12px 16px;margin:0 0 14px}
+.setupBox summary{font-weight:700;font-size:17px;cursor:pointer;padding:4px 0}
+.setupBox label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
+.setupBox input,.setupBox select{margin:0}
+.days{display:flex;flex-wrap:wrap;gap:6px}.days label{display:flex;align-items:center;gap:5px;font-weight:600;margin:0;background:#fff;border:2px solid #ddd;border-radius:999px;padding:7px 11px}
+.days input{width:auto;margin:0}
+.ruleRow{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid #ecd9a0;padding:9px 0}
+.ruleRow .grow{flex:1}.ruleRow button{margin:0;padding:9px 12px;min-height:40px}
+.minchaSettings{border-top:1px solid #ddd0f2;margin-top:10px;padding-top:8px}
+.minchaSettings summary{font-weight:700;cursor:pointer}
+.minchaSettings label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
+.minchaSettings input{margin:0}
 .when{font-weight:700;font-size:17px}.muted{color:#666;font-size:14px}
 .badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;background:#fdecec;color:#b03a2e}
 .badge.done{background:#e7f6ec;color:#1e7a45}
@@ -22,23 +43,23 @@ button:active{transform:scale(.97);filter:brightness(.92)}
 button.pink{background:#e7548c}button.grey{background:#eee;color:#333}button.red{background:#fff;color:#c0392b;border:2px solid #c0392b}
 a.btn{display:inline-block;border-radius:10px;padding:12px 16px;min-height:46px;font-size:15px;font-weight:600;margin:6px 6px 0 0;background:#2e9e5b;color:#fff;text-decoration:none;position:relative;z-index:2;pointer-events:auto;touch-action:manipulation}
 input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px;background:#fff}
-.slots{display:flex;flex-wrap:wrap;gap:8px}.slot{background:#f2f9fd;color:#14587e;border:2px solid #8ec9e8;border-radius:999px}
+.slots{display:flex;flex-wrap:wrap;gap:8px}.slot{background:#fff;color:#14587e;border:2px solid #8ec9e8;border-radius:999px}
 .msg{border-radius:12px;padding:13px 15px;margin:12px 0;display:none}.ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .changebox{background:#f2f9fd;border:2px solid #8ec9e8;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
 .changebox label{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
 .changebox input{margin:0;font-size:14px;padding:10px;background:#fff}
-.typebox{background:#fff5f9;border:2px solid #f2b8d0;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
+.typebox{background:#f2f9fd;border:2px solid #8ec9e8;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
 .typebox label{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
 .typebox select{margin:0}
-.section{border-top:2px solid #eee;margin:14px 0 0;padding:12px 0 2px}
-.section h3{margin:0 0 2px;font-size:16px}
+.section{border-top:2px solid #cfe6f2;margin:14px 0 0;padding:12px 0 2px}
+.section h3{margin:0 0 2px;font-size:16px;color:#155f89}
 .section .hint{color:#666;font-size:13px;margin:0 0 4px}
 .subhead{font-weight:700;font-size:14px;margin:12px 0 0}
 .wide{display:block;width:100%;text-align:center;margin:8px 0 0}
 button.wide,a.btn.wide{width:100%}
 button:disabled{background:#ddd!important;color:#888;cursor:not-allowed}
-.danger{border-top:2px solid #f3d2d2}
+.danger{border-top:2px solid #cfe6f2}
 .name{font-weight:700;font-size:16px;margin-top:4px}
 .logo{display:block;width:190px;max-width:60vw;height:auto;margin:4px auto 0}
 h1{text-align:center}
@@ -59,6 +80,37 @@ h1{text-align:center}
 <div id="staffUI" style="display:none">
 <p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
 <div id="reminderQueue"></div>
+<div id="minchaBox"></div>
+<details class="setupBox" id="blockedSetup">
+<summary id="blockedSummary">🚫 Blocked times — add one-time or repeating</summary>
+<p class="muted">Block a time so customers cannot book it. Existing appointments will not move.</p>
+<label for="brLabel">Reason</label>
+<input id="brLabel" placeholder="e.g. Lunch, Yom Tov, closed early">
+<label for="brRepeat">Repeat</label>
+<select id="brRepeat">
+<option value="once">One time only</option>
+<option value="daily">Every day</option>
+<option value="weekly">Every week</option>
+</select>
+<label for="brDate">First date</label>
+<input type="date" id="brDate">
+<div class="row">
+<div><label for="brStart">Start time</label><input type="time" id="brStart"></div>
+<div><label for="brEnd">End time</label><input type="time" id="brEnd"></div>
+</div>
+<div id="brUntilWrap" style="display:none">
+<label for="brUntil">Repeat until (optional)</label>
+<input type="date" id="brUntil">
+</div>
+<div id="brDaysWrap" style="display:none">
+<label>Days of the week</label>
+<div class="days" id="brDays"></div>
+</div>
+<button class="pink wide" id="brSave" type="button">Add blocked time</button>
+<button class="grey wide" id="brCancelEdit" type="button" style="display:none">Cancel edit</button>
+<h3 style="margin:18px 0 4px">Your blocked times</h3>
+<div id="brList"><p class="muted">Loading…</p></div>
+</details>
 <h2>Coming up (next 14 days)</h2>
 <div id="list"><p class="muted">Loading…</p></div>
 
@@ -73,18 +125,12 @@ h1{text-align:center}
 <button class="pink" id="aBtn">Add appointment</button>
 </div>
 
-<h2>Block time off (holiday, closed early…)</h2>
-<div class="card">
-<div class="row"><input type="datetime-local" id="bStart"><input type="datetime-local" id="bEnd"></div>
-<input id="bNote" placeholder="Reason (e.g. Yom Tov, closed)">
-<button id="bBtn">Block this time</button>
-</div>
 </div>
 </div>
 <script>
 const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
 const GIFT_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
-let token=localStorage.getItem("bcStaffToken")||"", types=[], addSlot=null;
+let token=localStorage.getItem("bcStaffToken")||"", types=[], addSlot=null, editingBlockRuleId=null, blockRules=[];
 const $=id=>document.getElementById(id);
 function show(t,ok){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"err");m.style.display="block";}
 async function call(body,api){const r=await fetch(api||API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
@@ -126,31 +172,161 @@ function section(parent,title,hint,cls){
   if(hint){const p=document.createElement("p");p.className="hint";p.textContent=hint;d.appendChild(p);}
   parent.appendChild(d);return d;
 }
+function renderMinchaBox(mincha,settings){
+  const host=$("minchaBox");host.innerHTML="";
+  const cfg=settings||{beforeMinutes:20,durationMinutes:40};
+  const box=document.createElement("div");box.className="minchaBox";
+  const h=document.createElement("h3");
+  h.textContent="🕐 Mincha blocked times — next 14 days";
+  box.appendChild(h);
+  const hint=document.createElement("p");hint.className="hint";
+  hint.textContent=cfg.durationMinutes===0
+    ? "Mincha blocking is off (blocked for 0 minutes)."
+    : cfg.beforeMinutes+" minutes before sunset, for "+cfg.durationMinutes+
+      " minutes. No appointments during these times.";
+  box.appendChild(hint);
+  if(mincha.length){
+    const list=document.createElement("ul");list.className="minchaList";
+    mincha.forEach(m=>{
+      const li=document.createElement("li");
+      li.innerHTML=m.unknown
+        ? "<b>"+esc(m.date)+"</b> — ⚠️ sunset could not be checked, so no times can be booked that day"
+        : "<b>"+esc(m.when)+"</b> · Sunset "+esc(m.sunset);
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+  }
+  const det=document.createElement("details");det.className="minchaSettings";
+  det.innerHTML='<summary>Change Mincha times</summary>'+
+    '<p class="hint">Applies to future bookings. Existing appointments will not move.</p>'+
+    '<div class="row"><div><label>Minutes before sunset</label>'+
+    '<input type="number" min="0" max="240" step="1" inputmode="numeric" id="minchaBefore"></div>'+
+    '<div><label>Blocked for (minutes)</label>'+
+    '<input type="number" min="0" max="240" step="1" inputmode="numeric" id="minchaDuration"></div></div>';
+  const save=document.createElement("button");save.type="button";
+  save.className="wide";save.textContent="Save Mincha times";
+  save.onclick=async()=>{
+    const beforeMinutes=Number(det.querySelector("#minchaBefore").value);
+    const durationMinutes=Number(det.querySelector("#minchaDuration").value);
+    if(!Number.isInteger(beforeMinutes)||!Number.isInteger(durationMinutes)||
+       beforeMinutes<0||beforeMinutes>240||durationMinutes<0||durationMinutes>240)
+      return show("Enter whole minutes from 0 to 240.",false);
+    save.disabled=true;save.textContent="Saving…";
+    const x=await call({action:"staff-mincha-settings",staffToken:token,
+      beforeMinutes,durationMinutes});
+    show(x.ok?"Mincha times saved: "+beforeMinutes+" minutes before sunset, blocked for "+
+      durationMinutes+" minutes.":x.error,x.ok);
+    loadList();
+  };
+  det.appendChild(save);
+  det.querySelector("#minchaBefore").value=cfg.beforeMinutes;
+  det.querySelector("#minchaDuration").value=cfg.durationMinutes;
+  box.appendChild(det);
+  host.appendChild(box);
+}
+// ---- Blocked times setup: one-time / every day / every week ----
+const DAY_NAMES=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const minsToTime=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+
+  String(m%60).padStart(2,"0");
+const timeToMins=v=>{const p=String(v||"").split(":").map(Number);
+  return p.length===2&&p.every(Number.isFinite)?p[0]*60+p[1]:NaN;};
+const fmtMins=m=>{let h=Math.floor(m/60);const ap=h>=12?"PM":"AM";
+  h=h%12||12;return h+":"+String(m%60).padStart(2,"0")+" "+ap;};
+const fmtDate=d=>new Date(d+"T12:00:00").toLocaleDateString("en-US",
+  {weekday:"short",month:"short",day:"numeric",year:"numeric"});
+function blockRuleSummary(r){
+  const when=fmtMins(r.startMinutes)+"–"+fmtMins(r.endMinutes);
+  if(r.repeat==="once")return fmtDate(r.startDate)+" · "+when;
+  const until=r.endDate?" until "+fmtDate(r.endDate):"";
+  if(r.repeat==="daily")return "Every day from "+fmtDate(r.startDate)+until+" · "+when;
+  return "Every "+(r.weekdays||[]).map(d=>DAY_NAMES[d]).join(", ")+
+    " from "+fmtDate(r.startDate)+until+" · "+when;
+}
+function updateBlockForm(){
+  const repeat=$("brRepeat").value;
+  $("brUntilWrap").style.display=repeat==="once"?"none":"block";
+  $("brDaysWrap").style.display=repeat==="weekly"?"block":"none";
+  if(repeat==="weekly"&&$("brDate").value&&
+     !$("brDays").querySelector("input:checked")){
+    const dow=new Date($("brDate").value+"T12:00:00").getDay();
+    const cb=$("brDays").querySelector('input[value="'+dow+'"]');
+    if(cb)cb.checked=true;
+  }
+}
+function resetBlockForm(){
+  editingBlockRuleId=null;
+  $("brLabel").value="";$("brRepeat").value="once";
+  const tmr=new Date(Date.now()+864e5);
+  $("brDate").value=tmr.getFullYear()+"-"+String(tmr.getMonth()+1).padStart(2,"0")+
+    "-"+String(tmr.getDate()).padStart(2,"0");
+  $("brStart").value="";$("brEnd").value="";$("brUntil").value="";
+  $("brDays").querySelectorAll("input").forEach(x=>x.checked=false);
+  $("brSave").textContent="Add blocked time";
+  $("brCancelEdit").style.display="none";
+  updateBlockForm();
+}
+function editBlockRule(r){
+  editingBlockRuleId=r.id;
+  $("blockedSetup").open=true;
+  $("brLabel").value=r.label;$("brRepeat").value=r.repeat;
+  $("brDate").value=r.startDate;$("brUntil").value=r.endDate||"";
+  $("brStart").value=minsToTime(r.startMinutes);
+  $("brEnd").value=minsToTime(r.endMinutes);
+  $("brDays").querySelectorAll("input").forEach(x=>
+    x.checked=(r.weekdays||[]).includes(Number(x.value)));
+  $("brSave").textContent="Save changes";
+  $("brCancelEdit").style.display="block";
+  updateBlockForm();
+  $("blockedSetup").scrollIntoView({behavior:"smooth"});
+}
+function renderBlockRules(rules,error){
+  blockRules=rules||[];
+  $("blockedSummary").textContent="🚫 Blocked times ("+blockRules.length+
+    ") — add one-time or repeating";
+  const host=$("brList");host.innerHTML="";
+  if(error){host.innerHTML='<p class="muted">⚠️ Blocked times could not load.</p>';return;}
+  if(!blockRules.length){
+    host.innerHTML='<p class="muted">No blocked times set up yet.</p>';return;}
+  blockRules.forEach(r=>{
+    const row=document.createElement("div");row.className="ruleRow";
+    const grow=document.createElement("div");grow.className="grow";
+    grow.innerHTML="<b></b><div class=\"muted\"></div>";
+    grow.querySelector("b").textContent=r.label;
+    grow.querySelector(".muted").textContent=blockRuleSummary(r);
+    row.appendChild(grow);
+    const edit=document.createElement("button");edit.type="button";
+    edit.className="grey";edit.textContent="Edit";
+    edit.onclick=()=>editBlockRule(r);row.appendChild(edit);
+    const del=document.createElement("button");del.type="button";
+    del.className="red";del.textContent="Delete";
+    del.onclick=async()=>{
+      if(!confirm("Delete blocked time \""+r.label+"\" ("+
+          blockRuleSummary(r)+")?"))return;
+      const x=await call({action:"staff-block-rule-delete",
+        staffToken:token,id:r.id});
+      show(x.ok?"Blocked time deleted.":x.error,x.ok);
+      if(editingBlockRuleId===r.id)resetBlockForm();
+      loadList();
+    };
+    row.appendChild(del);
+    host.appendChild(row);
+  });
+}
 async function loadList(){
   const r=await call({action:"staff-list",staffToken:token});
   if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
   $("who").textContent="Hi "+r.staff;
   renderReminderQueue(r.appointments);
   const box=$("list");box.innerHTML="";
-  // Mincha blocked time shows every day, in time order with the
-  // appointments (Mike Dec 24). No buttons — it cannot be removed.
-  const mincha=(r.minchaBlocks||[]);
-  mincha.filter(m=>m.unknown).forEach(m=>{
-    const c=document.createElement("div");c.className="card mincha";
-    c.innerHTML='<div class="when">🕐 Mincha — '+esc(m.date)+'</div>'+
-      '<div class="muted">Sunset could not be checked, so no times can be booked that day until it can.</div>';
-    box.appendChild(c);});
-  const items=[...r.appointments.map(a=>({at:a.startsAt,a})),
-    ...mincha.filter(m=>!m.unknown).map(m=>({at:m.startsAt,mincha:m}))]
+  // Mincha blocked times: ONE compact box listing every day, so the
+  // daily blocks do not take up the page as separate cards (Mike
+  // Dec 24). No buttons — Mincha cannot be removed.
+  renderMinchaBox(r.minchaBlocks||[],r.minchaSettings);
+  renderBlockRules(r.blockRules||[],r.blockRulesError);
+  const items=r.appointments.map(a=>({at:a.startsAt,a}))
     .sort((x,y)=>String(x.at).localeCompare(String(y.at)));
-  if(!items.length){if(!box.firstChild)box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
+  if(!items.length){box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
   items.forEach(item=>{
-    if(item.mincha){const m=item.mincha;
-      const c=document.createElement("div");c.className="card mincha";
-      c.innerHTML='<div class="when">'+esc(m.when)+'</div>'+
-        '<div>🕐 '+esc(m.label)+'</div>'+
-        '<div class="muted">20 minutes before sunset, for 40 minutes. Sunset '+esc(m.sunset)+'.</div>';
-      box.appendChild(c);return;}
     const a=item.a;
     const c=document.createElement("div");c.className="card "+a.status;
     let h='<div class="when">'+esc(a.when)+"</div><div>"+esc(a.label)+"</div>";
@@ -308,6 +484,9 @@ async function enter(){
   $("aType").innerHTML=types.map(t=>'<option value="'+t.id+'">'+esc(t.label)+"</option>").join("");
   const upd=()=>{addSlot=null;loadSlots($("aDate").value,$("aType").value,$("aSlots"),s=>addSlot=s);};
   $("aDate").onchange=upd;$("aType").onchange=upd;
+  $("brDays").innerHTML=DAY_NAMES.map((d,i)=>
+    '<label><input type="checkbox" value="'+i+'">'+d+"</label>").join("");
+  resetBlockForm();
   loadList();
 }
 $("aBtn").onclick=async()=>{
@@ -317,12 +496,32 @@ $("aBtn").onclick=async()=>{
   show(r.ok?"Added: "+r.when+" — staff emailed.":r.error,r.ok);
   if(r.ok)loadList();
 };
-$("bBtn").onclick=async()=>{
-  const s=$("bStart").value,e=$("bEnd").value;
-  if(!s||!e)return show("Pick block start and end.",false);
-  const r=await call({action:"staff-block",staffToken:token,
-    startsAt:new Date(s).toISOString(),endsAt:new Date(e).toISOString(),note:$("bNote").value});
-  show(r.ok?"Blocked.":r.error,r.ok);if(r.ok)loadList();
+$("brRepeat").onchange=updateBlockForm;
+$("brDate").onchange=updateBlockForm;
+$("brCancelEdit").onclick=resetBlockForm;
+$("brSave").onclick=async()=>{
+  const repeat=$("brRepeat").value;
+  const startMinutes=timeToMins($("brStart").value);
+  const endMinutes=timeToMins($("brEnd").value);
+  if(!$("brDate").value)return show("Pick a date.",false);
+  if(!Number.isFinite(startMinutes)||!Number.isFinite(endMinutes)||
+     endMinutes<=startMinutes)
+    return show("Pick a start and end time. End must be after start.",false);
+  const weekdays=[...$("brDays").querySelectorAll("input:checked")]
+    .map(x=>Number(x.value));
+  if(repeat==="weekly"&&!weekdays.length)
+    return show("Pick at least one day of the week.",false);
+  $("brSave").disabled=true;
+  const x=await call({action:"staff-block-rule-save",staffToken:token,
+    id:editingBlockRuleId||undefined,label:$("brLabel").value,repeat,
+    startDate:$("brDate").value,
+    endDate:repeat==="once"?null:($("brUntil").value||null),
+    weekdays,startMinutes,endMinutes});
+  $("brSave").disabled=false;
+  show(x.ok?(editingBlockRuleId?"Blocked time saved.":"Blocked time added: "+
+    blockRuleSummary(x.blockRule)):x.error,x.ok);
+  if(x.ok)resetBlockForm();
+  loadList();
 };
 if(token)enter();
 </script></body></html>
