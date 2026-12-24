@@ -7063,7 +7063,9 @@ async function ecomApi(path: string, init: any = {}, stage = "ecom"): Promise<an
   }).catch(() => null);
   const data = r ? await r.json().catch(() => null) : null;
   if (!r || !r.ok) {
-    const msg = clean(data?.error?.message ?? data?.message ?? "", 200);
+    const msg = clean(data?.error?.message ?? data?.message ??
+      (typeof data?.error === "string" ? data.error : "") ??
+      asArray(data?.errors).map((x: any) => x?.message ?? x).join("; "), 300);
     console.error("gift-money ecom stage=" + stage, "status=" + (r?.status ?? 0), msg);
     throw new LsError(stage, r?.status ?? 0,
       `Lightspeed eCom discount failed${r ? " (" + r.status + ")" : ""}${msg ? ": " + msg : ""} - tap Retry discount code`);
@@ -7075,29 +7077,84 @@ const pmDateNY = (d: Date) => new Intl.DateTimeFormat("en-CA",
 async function pmProductId(row: any): Promise<string> {
   const saved = clean(row.ecom_product_id, 20);
   if (/^\d+$/.test(saved)) return saved;
-  let u: URL;
-  try { u = new URL(clean(row.product_url, 500)); } catch {
-    throw new LsError("pm-product", 0,
-      "no product page link on this request, so the code cannot be locked to the item - needs Muse/Mike"); }
-  if (!/(^|\.)mystrollers\.com$/.test(u.hostname) || !u.pathname.endsWith(".html"))
-    throw new LsError("pm-product", 0,
-      "product link is not a mystrollers.com product page, so the code cannot be locked to the item - needs Muse/Mike");
-  const r = await fetchTimeout(`https://www.mystrollers.com${u.pathname}?format=json`,
-    { headers: { Accept: "application/json" } }).catch(() => null);
-  const prod = r?.ok ? (await r.json().catch(() => ({})))?.product : null;
-  const id = clean(prod?.id, 20);
-  if (!/^\d+$/.test(id))
-    throw new LsError("pm-product", 0,
-      "could not read the product id from the product page - tap Retry discount code");
-  return id;
+  let u: URL | null = null;
+  try { u = new URL(clean(row.product_url, 500)); } catch { u = null; }
+  const allowed = !!u &&
+    /(^|\.)(mystrollers\.com|babycentralny\.com|shoplightspeed\.com)$/.test(u.hostname);
+  if (u && allowed) {
+    // 1) Product page JSON (verified shape: product.id).
+    for (const host of [...new Set(["www.mystrollers.com", u.hostname])]) {
+      const r = await fetchTimeout(`https://${host}${u.pathname}?format=json`,
+        { headers: { Accept: "application/json" } }).catch(() => null);
+      const data = r?.ok ? await r.json().catch(() => null) : null;
+      const id = clean(data?.product?.id ?? data?.product?.productId ?? data?.id, 20);
+      if (/^\d+$/.test(id)) return id;
+    }
+    // 2) Product page HTML: only clearly-labelled product id fields
+    // (never a bare variant id).
+    const page = await fetchTimeout(`https://www.mystrollers.com${u.pathname}`,
+      { headers: { Accept: "text/html" } }).catch(() => null);
+    const html = page?.ok ? await page.text().catch(() => "") : "";
+    const m = html.match(/"(?:product_id|productId)"\s*:\s*"?(\d{3,})"?/) ||
+      html.match(/data-product-id=["'](\d{3,})["']/);
+    if (m) return m[1];
+    // 3) eCom API (Products Read): exact URL slug, then exact title.
+    // Fallback only, so the paginated scan cost is paid on retry.
+    const slug = u.pathname.split("/").filter(Boolean).pop()
+      ?.replace(/\.html$/i, "").toLowerCase() ?? "";
+    const wantTitle = clean(row.product_name, 200).toLowerCase();
+    if (slug && ECOM_API_KEY && ECOM_API_SECRET) {
+      for (let pageNo = 1; pageNo <= 12; pageNo++) {
+        const listed = await ecomApi(
+          `products.json?limit=250&page=${pageNo}&fields=id,url,title`,
+          {}, "pm-ecom-product-lookup").catch(() => null);
+        const items = asArray(listed?.products ?? listed?.product);
+        if (!items.length) break;
+        const hit = items.find((x: any) =>
+          clean(x?.url, 300).toLowerCase().replace(/\.html$/i, "")
+            .split("/").filter(Boolean).pop() === slug) ??
+          items.find((x: any) =>
+            clean(x?.title, 200).toLowerCase() === wantTitle);
+        if (hit?.id && /^\d+$/.test(String(hit.id))) return String(hit.id);
+        if (items.length < 250) break;
+      }
+    }
+  }
+  throw new LsError("pm-product", 0,
+    "could not read the product id for this item, so the code cannot be locked to it - customer NOT emailed, tap Retry discount code");
+}
+// eCom returns discount fields in several shapes (products as a
+// scalar, an id array, or objects; numbers as strings; isActive as
+// 1/"true"). Normalise before judging, or a good code looks wrong,
+// its id never saves (PM-FHEKVW, Dec 24 2026: ecom_discount_id
+// stayed null), and every Retry re-creates / duplicates it.
+function pmDiscountProductIds(d: any): string[] {
+  const out: string[] = [];
+  const walk = (v: any) => {
+    if (v == null) return;
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    if (typeof v === "object") {
+      const id = v.id ?? v.productId ?? v.product_id;
+      if (id != null && /^\d+$/.test(String(id))) out.push(String(id));
+      else Object.values(v).forEach(walk);
+      return;
+    }
+    for (const part of String(v).split(/[^0-9]+/))
+      if (/^\d+$/.test(part)) out.push(part);
+  };
+  walk(d?.products ?? d?.product ?? d?.productIds);
+  return [...new Set(out)];
 }
 function pmDiscountMatches(d: any, row: any, productId: string, cents: number): boolean {
-  const products = asArray(d?.products).map((x: any) => String(x?.id ?? x));
+  const products = pmDiscountProductIds(d);
+  const active = d?.isActive === true || d?.isActive === 1 ||
+    clean(d?.isActive, 10).toLowerCase() === "true" ||
+    clean(d?.isActive, 10) === "1";
   return clean(d?.code, 40).toUpperCase() ===
       clean(row.approval_code, 24).toUpperCase() &&
-    d?.isActive !== false && clean(d?.type, 20) === "price" &&
+    active && clean(d?.type, 20).toLowerCase() === "price" &&
     Math.abs(Number(d?.discount) - cents / 100) < 0.005 &&
-    clean(d?.applyTo, 30) === "products" &&
+    ["products", "product"].includes(clean(d?.applyTo, 30).toLowerCase()) &&
     products.length === 1 && products[0] === productId &&
     Number(d?.usageLimit) === 1;
 }
@@ -7121,40 +7178,85 @@ async function createPriceMatchItemDiscount(row: any): Promise<void> {
     row.ecom_discount_id = discountId; row.ecom_product_id = productId;
     row.discount_cents = cents;
   };
-  const existingId = clean(row.ecom_discount_id, 20);
-  if (existingId) {
-    const got = await ecomApi(`discounts/${existingId}.json`, {}, "pm-ecom-read");
-    if (pmDiscountMatches(got?.discount, row, productId, cents)) return;
-    throw new LsError("pm-ecom-verify", 0,
-      `saved eCom discount ${existingId} does not match this item/amount - needs Muse, not creating another`);
-  }
-  // Recover a create whose response was lost: same exact code may
-  // already exist. Adopt only an exact item/amount match.
-  const listed = await ecomApi(
-    `discounts.json?code=${encodeURIComponent(code)}`, {}, "pm-ecom-list")
-    .catch(() => null);
-  const found = asArray(listed?.discounts)
-    .find((d: any) => pmDiscountMatches(d, row, productId, cents));
-  if (found?.id) { await saveIds(String(found.id)); return; }
   const expires = row.code_expires_at ? new Date(row.code_expires_at)
     : new Date(Date.now() + 7 * 86400_000);
   // eCom codes expire at 00:00 on endDate, so end one day later to
   // give the customer the full 7 days the email promises.
-  const endDate = pmDateNY(new Date(expires.getTime() + 86400_000));
-  const created = await ecomApi("discounts.json", { method: "POST",
-    body: JSON.stringify({ discount: {
-      code, isActive: true, type: "price", discount: cents / 100,
-      applyTo: "products", products: productId, shipment: "default",
-      usageLimit: 1, timesUsed: 0, minimumAmount: 0,
-      allowCombination: false,
-      startDate: pmDateNY(new Date()), endDate,
-    } }),
-  }, "pm-ecom-create");
-  const d = created?.discount;
-  if (!d?.id || !pmDiscountMatches(d, row, productId, cents))
+  const payload = { discount: {
+    code, isActive: true, type: "price", discount: cents / 100,
+    applyTo: "products", products: [Number(productId)],
+    shipment: "default", usageLimit: 1, timesUsed: 0, minimumAmount: 0,
+    allowCombination: false,
+    startDate: pmDateNY(new Date()),
+    endDate: pmDateNY(new Date(expires.getTime() + 86400_000)),
+  } };
+  // Verify, and if eCom stored something different, PUT the exact
+  // payload back and re-read. The id is saved BEFORE this runs, so
+  // a mismatch holds the email and Retry repairs this same code
+  // instead of creating a duplicate.
+  const verifyOrRepair = async (discountId: string, first: any) => {
+    if (pmDiscountMatches(first, row, productId, cents)) return;
+    const got = await ecomApi(`discounts/${discountId}.json`, {},
+      "pm-ecom-read").catch(() => null);
+    if (pmDiscountMatches(got?.discount ?? got, row, productId, cents)) return;
+    await ecomApi(`discounts/${discountId}.json`,
+      { method: "PUT", body: JSON.stringify(payload) }, "pm-ecom-repair");
+    const after = await ecomApi(`discounts/${discountId}.json`, {},
+      "pm-ecom-verify");
+    if (!pmDiscountMatches(after?.discount ?? after, row, productId, cents))
+      throw new LsError("pm-ecom-verify", 0,
+        `eCom discount ${code} (id ${discountId}) still does not match this item/amount after repair - customer NOT emailed, tap Retry discount code`);
+  };
+  const adopt = async (d: any) => {
+    const discountId = clean(d?.id, 20);
+    if (!discountId) return false;
+    await saveIds(discountId);
+    await verifyOrRepair(discountId, d);
+    return true;
+  };
+  const existingId = clean(row.ecom_discount_id, 20);
+  if (existingId) {
+    const got = await ecomApi(`discounts/${existingId}.json`, {}, "pm-ecom-read");
+    await verifyOrRepair(existingId, got?.discount ?? got);
+    if (clean(row.ecom_product_id, 20) !== productId) await saveIds(existingId);
+    return;
+  }
+  // Recover a create whose response was lost (or whose verify
+  // failed before the id saved): find our exact code, adopt +
+  // repair it. ?code= may not filter, so scan pages too.
+  for (let pageNo = 1; pageNo <= 5; pageNo++) {
+    const listed = await ecomApi(
+      `discounts.json?code=${encodeURIComponent(code)}&limit=250&page=${pageNo}`,
+      {}, "pm-ecom-list").catch(() => null);
+    const items = asArray(listed?.discounts ?? listed?.discount);
+    if (!items.length) break;
+    const found = items.find((d: any) =>
+      clean(d?.code, 40).toUpperCase() === code);
+    if (found && await adopt(found)) return;
+    if (items.length < 250) break;
+  }
+  let created: any;
+  try {
+    created = await ecomApi("discounts.json",
+      { method: "POST", body: JSON.stringify(payload) }, "pm-ecom-create");
+  } catch (e) {
+    // Duplicate-code rejection means an earlier create landed:
+    // recover it by exact code instead of failing every Retry.
+    const msg = e instanceof LsError ? e.lsMessage : "";
+    if (!/exist|duplicate|already|unique/i.test(msg)) throw e;
+    const listed = await ecomApi(
+      `discounts.json?code=${encodeURIComponent(code)}&limit=250`,
+      {}, "pm-ecom-list").catch(() => null);
+    const found = asArray(listed?.discounts ?? listed?.discount)
+      .find((d: any) => clean(d?.code, 40).toUpperCase() === code);
+    if (found && await adopt(found)) return;
+    throw e;
+  }
+  const d = created?.discount ?? created;
+  if (!d?.id)
     throw new LsError("pm-ecom-verify", 0,
-      "eCom did not return an item-only discount matching this product/amount - needs Muse, customer not emailed");
-  await saveIds(String(d.id));
+      "eCom did not return a discount id - customer NOT emailed, tap Retry discount code");
+  await adopt(d);
 }
 async function createPriceMatchDiscount(row: any): Promise<void> {
   // Already-approved legacy rows with a gift card finish that path;
@@ -7371,6 +7473,7 @@ Deno.serve(async (req: Request) => {
         groupWhoPendingConfigured: true,
         priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
         priceMatchItemDiscountConfigured: !!(ECOM_API_KEY && ECOM_API_SECRET),
+        priceMatchEcomNullFixConfigured: true,
         enteredIpConfigured: true, enteredGeoConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
         staffCancelOrderConfigured: true, staffCancelCodeConfigured: true,
         singleLeanTextConfigured: true,
