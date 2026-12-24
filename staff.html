@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261224ipc";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261224ipc. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261224ipg";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261224ipg. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -429,8 +429,8 @@ function copyBtn(label,text,okMsg){
   return '<button class="btn white" data-copy="'+esc(text)+'" data-ok="'+esc(okMsg||"Copied.")+'">'+esc(label)+"</button>";
 }
 function enteredLine(x){
-  if(x&&(x.enteredInStore||x.enteredLabel==="Entered in Baby Central POS"))
-    return '<span class="pos-badge">Entered in Baby Central POS</span>';
+  if(x&&(x.enteredInStore||String(x.enteredLabel||"").indexOf("Entered in Baby Central POS")===0))
+    return '<span class="pos-badge">Entered in Baby Central POS</span> · '+esc(x.enteredLocation||"Brooklyn, NY");
   return x&&x.enteredLabel?esc(x.enteredLabel):"IP: not recorded";
 }
 function orderCard(o){

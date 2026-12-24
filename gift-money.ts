@@ -173,16 +173,73 @@ function clientIp(req: Request): string {
 // its IP. Staff-only views expose this; public gift/group views do not.
 const BABY_CENTRAL_POS_IP = "71.183.120.29";
 const enteredIp = (ip: string) => ip && ip !== "unknown" ? ip : null;
-const enteredIpView = (value: unknown) => {
+// Mike Dec 24 2026: add city/state after IP/POS on staff page.
+// Geo is staff-view only (never checkout/payment, so money paths
+// never wait on it), cached in memory per Edge instance, short
+// timeout, failures just show the IP alone. Store POS is known:
+// Brooklyn, NY — no lookup needed. IP geolocation is approximate
+// (carrier/VPN can shift the city); staff display only.
+type EnteredGeo = { city: string; state: string } | null;
+const enteredGeoCache = new Map<string, { geo: EnteredGeo; expires: number }>();
+const isPublicIp = (ip: string) => {
+  if (!ip || ip === "unknown") return false;
+  if (ip.includes(":")) return !/^(::1|fe80:|f[cd])/i.test(ip);
+  const p = ip.split(".").map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  return !(p[0] === 10 || p[0] === 127 || p[0] === 0 ||
+    (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+    (p[0] === 192 && p[1] === 168) || (p[0] === 169 && p[1] === 254) ||
+    (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || p[0] >= 224);
+};
+async function lookupEnteredGeo(ip: string): Promise<EnteredGeo> {
+  if (ip === BABY_CENTRAL_POS_IP) return { city: "Brooklyn", state: "NY" };
+  if (!isPublicIp(ip)) return null;
+  const hit = enteredGeoCache.get(ip);
+  if (hit && hit.expires > Date.now()) return hit.geo;
+  let geo: EnteredGeo = null;
+  try {
+    const r = await fetchTimeout(`https://ipwho.is/${encodeURIComponent(ip)}`, {}, 1500);
+    const d: any = r.ok ? await r.json() : null;
+    if (d?.success !== false && d?.city) {
+      const state = clean(d.region_code, 10) || clean(d.region, 40);
+      geo = { city: clean(d.city, 80), state };
+      if (!geo.city) geo = null;
+    }
+  } catch { geo = null; }
+  enteredGeoCache.set(ip, { geo, expires: Date.now() + (geo ? 7 * 864e5 : 36e5) });
+  if (enteredGeoCache.size > 500) enteredGeoCache.clear();
+  return geo;
+}
+const enteredIpView = (value: unknown, geo?: EnteredGeo) => {
   const ip = normalizeIp(clean(value, 80));
+  const inStore = ip === BABY_CENTRAL_POS_IP;
+  const g = geo ?? (inStore ? { city: "Brooklyn", state: "NY" } : null);
+  const location = g?.city ? (g.state ? `${g.city}, ${g.state}` : g.city) : null;
   return {
     enteredIp: ip || null,
-    enteredInStore: ip === BABY_CENTRAL_POS_IP,
+    enteredInStore: inStore,
+    enteredCity: g?.city ?? null,
+    enteredState: g?.state ?? null,
+    enteredLocation: location,
     enteredLabel: !ip ? "IP: not recorded"
-      : ip === BABY_CENTRAL_POS_IP ? "Entered in Baby Central POS"
-      : `IP: ${ip}`,
+      : inStore ? `Entered in Baby Central POS${location ? ` · ${location}` : ""}`
+      : `IP: ${ip}${location ? ` · ${location}` : ""}`,
   };
 };
+// Enrich staff views in place: unique IPs only, capped, batched.
+async function enrichEnteredGeo(views: any[]) {
+  const ips = [...new Set(views.map((v) => v?.enteredIp).filter(Boolean))]
+    .filter((ip: string) => ip !== BABY_CENTRAL_POS_IP && isPublicIp(ip)).slice(0, 30);
+  const found = new Map<string, EnteredGeo>();
+  for (let i = 0; i < ips.length; i += 6) {
+    const batch = ips.slice(i, i + 6);
+    const geos = await Promise.all(batch.map((ip: string) => lookupEnteredGeo(ip)));
+    batch.forEach((ip: string, j: number) => found.set(ip, geos[j]));
+  }
+  for (const v of views)
+    if (v?.enteredIp && found.has(v.enteredIp))
+      Object.assign(v, enteredIpView(v.enteredIp, found.get(v.enteredIp)));
+}
 function cors(req: Request) {
   const origin = req.headers.get("origin") ?? "";
   const allow = ALLOWED_ORIGINS.includes("*") || ALLOWED_ORIGINS.includes(origin)
@@ -2843,6 +2900,7 @@ async function staffGroups(req: Request, b: any, ip: string) {
       })),
     });
   }
+  await enrichEnteredGeo(out.flatMap((g: any) => [g, ...g.contributions]));
   return json(req, { ok: true, groups: out });
 }
 
@@ -3436,7 +3494,9 @@ async function staffSearch(req: Request, b: any, ip: string) {
       (qDigits.length >= 4 && (o.recipient_phone.endsWith(qDigits) || o.buyer_phone.endsWith(qDigits)));
   });
   await audit("gift-staff-search", `gift-staff-audit:${ip}`, { by: staff.name, results: rows.length });
-  return json(req, { ok: true, orders: rows.map(staffOrderView) });
+  const views = rows.map(staffOrderView);
+  await enrichEnteredGeo(views);
+  return json(req, { ok: true, orders: views });
 }
 // Staff-only balance check (Mike Dec 21, 2026). Same staff session
 // auth as staff-search; public balance lookup stays test-only.
@@ -7112,7 +7172,7 @@ Deno.serve(async (req: Request) => {
         groupChipAmountsConfigured: true,
         groupWhoPendingConfigured: true,
         priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
-        enteredIpConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
+        enteredIpConfigured: true, enteredGeoConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
