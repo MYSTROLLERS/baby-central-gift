@@ -20,6 +20,12 @@ input[type=date],input[type=text],input[type=tel],textarea{width:100%;padding:13
 .ghost{background:#fff;color:#c0392b;border:2px solid #c0392b}
 .confirm{background:#2e9e5b}
 .confirmedBox{background:#e7f6ec;border:2px solid #2e9e5b;border-radius:12px;padding:14px 16px;margin:14px 0;font-size:17px;font-weight:700;color:#1e7a45;text-align:center}
+.moveBox{border:3px solid #1d7fb8;background:#f2f9fd;border-radius:16px;padding:18px;margin:22px 0}
+.moveBox h2{margin:0 0 6px;font-size:21px;color:#155f89}
+.moveBox .steps{margin:0 0 14px;color:#333;font-size:15px;line-height:1.5}
+.moveBox label{display:block;font-weight:700;margin:12px 0 6px}
+.movePick{border:2px dashed #8ec9e8;background:#fff;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:16px;text-align:center}
+.moveBtn{background:#1d7fb8}
 .msg{border-radius:12px;padding:14px 16px;margin:14px 0;display:none;font-size:16px}
 .ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
 .muted{color:#666;font-size:14px}
@@ -55,9 +61,16 @@ Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
 <p id="manageInfo" style="font-size:17px"></p>
 <button class="big confirm" id="confirmBtn">✓ Confirm my appointment</button>
 <div class="confirmedBox" id="confirmedBox" style="display:none">✓ Confirmed — see you then!</div>
-<h2>Move it</h2>
+<div class="moveBox" id="moveBox">
+<h2>↔ Move my appointment</h2>
+<p class="steps">1. Pick a new day.<br>2. Pick a new time.<br>3. Press <b>Confirm move</b>. Your appointment does not move until you press it.</p>
+<label for="mDate">New day</label>
 <input type="date" id="mDate">
+<label>New time</label>
 <div id="mSlots" class="slots"><p class="muted">Pick a day to see times.</p></div>
+<div class="movePick" id="movePick">No new time picked yet.</div>
+<button class="big moveBtn" id="moveBtn" disabled>Confirm move</button>
+</div>
 <button class="big ghost" id="cancelBtn">Cancel appointment</button>
 <p class="muted"><a href="appointments.html">Book a new appointment</a></p>
 </div>
@@ -79,7 +92,7 @@ async function loadSlots(dateEl,boxEl,onPick){
   if(r.closed){boxEl.innerHTML='<p class="muted">Closed that day. Pick another day.</p>';return;}
   if(!r.slots.length){boxEl.innerHTML='<p class="muted">No times left that day. Pick another day.</p>';return;}
   r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";b.textContent=s.label;
-    b.onclick=()=>{boxEl.querySelectorAll(".slot").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");onPick(s.startsAt);};
+    b.onclick=()=>{boxEl.querySelectorAll(".slot").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");onPick(s.startsAt,s.label);};
     boxEl.appendChild(b);});
 }
 async function initBook(){
@@ -119,11 +132,26 @@ async function initManage(token){
     $("confirmBtn").disabled=false;
     if(x.ok){show("Confirmed! See you "+x.when+".",true);initManage(token);}
     else show(x.error,false);};
+  $("moveBox").style.display=booked?"block":"none";
+  $("cancelBtn").style.display=booked?"block":"none";
+  let moveSlot=null;
+  const resetMove=()=>{moveSlot=null;$("moveBtn").disabled=true;
+    $("movePick").textContent="No new time picked yet.";};
+  const pickMove=(s,label)=>{moveSlot=s;$("moveBtn").disabled=false;
+    const day=new Date(s).toLocaleDateString("en-US",{timeZone:"America/New_York",weekday:"short",month:"short",day:"numeric"});
+    $("movePick").textContent="New time picked: "+day+" at "+label+". Press Confirm move below.";};
   const d=$("mDate");d.min=todayNY();
-  d.onchange=()=>loadSlots(d,$("mSlots"),async s=>{
-    const x=await call({action:"manage-reschedule",token,startsAt:s});
+  if(r.startsAt)d.value=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(r.startsAt));
+  resetMove();
+  if(booked)loadSlots(d,$("mSlots"),pickMove);
+  d.onchange=()=>{resetMove();loadSlots(d,$("mSlots"),pickMove);};
+  $("moveBtn").onclick=async()=>{
+    if(!moveSlot)return show("Pick a new day and time first.",false);
+    $("moveBtn").disabled=true;$("moveBtn").textContent="Moving…";
+    const x=await call({action:"manage-reschedule",token,startsAt:moveSlot});
+    $("moveBtn").textContent="Confirm move";
     if(x.ok){show("Moved! New time: "+x.when+". We will text your cell to confirm.",true);initManage(token);}
-    else show(x.error,false);});
+    else{show(x.error,false);resetMove();loadSlots(d,$("mSlots"),pickMove);}};
   $("cancelBtn").onclick=async()=>{
     if(!confirm("Cancel this appointment?"))return;
     const x=await call({action:"manage-cancel",token});
