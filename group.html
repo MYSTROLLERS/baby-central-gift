@@ -133,9 +133,9 @@ textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-all
 <p style="margin:12px 0 0" class="hidden" id="paidAnotherWrap"><button class="green" id="paidAnotherGiftBtn" type="button">Send another gift</button></p>
 <div id="archivedNote" class="hidden" style="background:#fdecec;border:1px solid #f3b8b8;border-radius:14px;padding:16px;margin:16px 0;text-align:center;font-weight:700">This group gift is closed and cannot take chip-ins.<br>Please call Baby Central at 718-372-2229.</div>
 <div id="anotherGroup" class="hidden" style="background:#eefaf2;border:1px solid #a8dfc5;border-radius:14px;padding:16px;margin:16px 0;text-align:center">
-<h3 style="margin:0 0 6px">🎉 Goal reached!</h3>
-<p style="margin:0 0 14px;font-weight:700">Do you want to create another group gift?</p>
-<button class="primary" id="createAnotherBtn" type="button">Create Another Group Gift</button>
+<h3 id="anotherGroupTitle" style="margin:0 0 6px">🎉 This group gift is done!</h3>
+<p id="anotherGroupText" style="margin:0 0 14px;font-weight:700">If you would like to create a new group gift, here is the link:</p>
+<button class="primary" id="createAnotherBtn" type="button">Create a New Group Gift</button>
 <p style="margin:12px 0 0"><button class="green" id="goalAnotherGiftBtn" type="button">Send another gift</button></p>
 <button class="linkbtn" id="anotherNoBtn" type="button">Not now</button>
 </div>
@@ -147,6 +147,13 @@ textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-all
 <h2 class="center" style="margin:4px 0" id="chipTitle">Chip In</h2>
 <p class="center hint" id="chipProgress"></p>
 <div id="chipContributors"></div>
+<div id="chipDone" class="hidden" style="background:#eefaf2;border:1px solid #a8dfc5;border-radius:14px;padding:20px 16px;margin:16px 0;text-align:center">
+<h3 id="chipDoneTitle" style="margin:0 0 8px;font-size:24px">🎉 This group gift is done!</h3>
+<p id="chipDoneText" style="margin:0 0 16px;font-weight:700"></p>
+<button class="primary" id="chipDoneBtn" type="button">Create a New Group Gift</button>
+<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261223done">gift.mystrollers.com/group.html</a></p>
+</div>
+<div id="chipFormWrap">
 <label>How much?</label><div class="amounts" id="chipAmounts"></div>
 <p class="or">— or —</p>
 <div class="custombox" id="chipCustomBox">
@@ -173,6 +180,7 @@ textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-all
 </div>
 <button class="pink" id="chipBtn">Chip In $50</button>
 <p style="margin:10px 0 0"><button class="secondary" id="backGroupBtn">← Back</button></p>
+</div>
 </section>
 
 <section class="card hidden" id="viewPay">
@@ -515,13 +523,33 @@ $("createBtn").onclick=async()=>{
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
     groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
-    history.replaceState(null,"","group.html?v=20261223who&g="+groupCode);
+    history.replaceState(null,"","group.html?v=20261223done&g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
   $("createBtn").disabled=false;
 };
 
 // ---- group view ----
+// Mike Dec 23 2026: group done / fully covered (incl. pending
+// payments covering the whole goal, his $0-left photo) -> say the
+// group gift is done + create-new link, hide the chip-in form and
+// never show an "Only $0 is left" banner.
+function groupDoneState(){
+  if(!group||group.archived||group.status==="cancelled")return null;
+  const goalC=group.goalCents||0,collected=group.collectedCents||0;
+  const reserved=group.reservedCents||0;
+  const avail=group.availableCents??
+    Math.max(0,goalC-collected-reserved);
+  if(goalC>0&&(group.status==="completed"||collected>=goalC))
+    return{kind:"done",title:"🎉 This group gift is done!",
+      text:"The goal was reached. Thank you! If you would like to create a new group gift, here is the link:",
+      progress:group.collected+" of "+group.goal+" collected — done!"};
+  if(goalC>0&&avail<1000&&(collected>0||reserved>0))
+    return{kind:"pending",title:"🎉 This group gift is done!",
+      text:"The whole goal is covered — the payments above are pending and being checked. If you would like to create a new group gift, here is the link:",
+      progress:group.goal+" goal — fully covered, payments pending"};
+  return null;
+}
 function renderGroup(){
   if(!group)return;
   const pct=group.goalCents?Math.min(100,Math.round(group.collectedCents/group.goalCents*100)):0;
@@ -532,6 +560,7 @@ function renderGroup(){
   $("progressSub").textContent=group.archived?"This group gift is closed."
     :group.status==="completed"?"100% — complete! 🎉 Money is in the account."
     :group.status!=="open"?"This group gift is complete. Thank you!"
+    :groupDoneState()?"🎉 This group gift is done — the whole goal is covered. Payments are being checked."
     :group.needsSecondPerson&&group.collectedCents>0
       ?"A group gift needs at least 2 people. Please share the link and invite another person to chip in."
       :pct+"% there — "+group.remaining+" to go! A group gift needs at least 2 people.";
@@ -551,18 +580,30 @@ function renderGroup(){
     "</div>";
   $("contributors").innerHTML=whoHtml;
   $("chipContributors").innerHTML=whoHtml;
-  const link=location.origin+location.pathname+"?v=20261223who&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261223done&g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
   $("chipMessage").value=group.organizerMessage||"";$("chipMessage").disabled=true;$("chipMessage").readOnly=true;
   $("chipTitle").textContent="Chip In — "+group.title;
-  $("chipProgress").textContent=group.collected+" of "+group.goal+" collected — "+
+  const doneState=groupDoneState();
+  $("chipProgress").textContent=doneState?doneState.progress:
+    group.collected+" of "+group.goal+" collected — "+
     (group.reservedCents>0&&group.available?group.available+" left to pay":group.remaining+" to go");
-  $("goChipBtn").classList.toggle("hidden",group.status!=="open"||!!group.archived);
+  if(doneState){
+    $("chipDoneTitle").textContent=doneState.title;
+    $("chipDoneText").textContent=doneState.text;
+    $("anotherGroupTitle").textContent=doneState.title;
+    $("anotherGroupText").textContent=doneState.text;
+    const m=$("msg");
+    if(m.textContent.includes("is left to reach the goal")){
+      m.textContent="";m.style.display="none";}
+  }
+  $("chipDone").classList.toggle("hidden",!doneState);
+  $("chipFormWrap").classList.toggle("hidden",!!doneState);
+  $("goChipBtn").classList.toggle("hidden",group.status!=="open"||!!group.archived||!!doneState);
   $("archivedNote").classList.toggle("hidden",!group.archived);
-  const goalReached=!group.archived&&group.goalCents>0&&group.collectedCents>=group.goalCents&&group.status!=="cancelled";
-  $("anotherGroup").classList.toggle("hidden",!goalReached||anotherDismissedFor===groupCode);
+  $("anotherGroup").classList.toggle("hidden",!doneState||anotherDismissedFor===groupCode);
 }
 async function loadGroup(){
   try{group=await api("group-view",{code:groupCode,
@@ -578,7 +619,7 @@ async function refreshGroupAmounts(){
 $("chipPhone").addEventListener("change",()=>{
   if($("chipPhone").value.replace(/\D/g,"").length===10)refreshGroupAmounts();});
 $("copyLinkBtn").onclick=async()=>{
-  const link=location.origin+location.pathname+"?v=20261223who&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261223done&g="+groupCode;
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
@@ -594,9 +635,10 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261223who");
+  history.replaceState(null,"","group.html?v=20261223done");
   renderAmounts();show("Start");$("friendCell").focus();
 };
+$("chipDoneBtn").onclick=()=>$("createAnotherBtn").click();
 $("backGroupBtn").onclick=()=>show("Group");
 $("doneGroupBtn").onclick=()=>loadGroup();
 // "Send another gift" (Mike, Dec 20 2026): back to the live gift home.
