@@ -27,11 +27,17 @@
 //   staff-reschedule {staffToken, id, startsAt}
 //   staff-mark-text-sent {staffToken, id}
 //   staff-mark-reminder-sent {staffToken, id}
+//   reminder-email-check (cron secret header x-appt-cron-secret)
 // Day-before reminder (Mike Dec 24): staff page queues tomorrow's
 // appointments for a reminder text (manual send, same as booking text);
 // the text links to the customer page, where a big Confirm button sets
 // confirmed_at and the staff card then shows green "Customer confirmed".
 // Moving an appointment resets confirmed + reminder for the new date.
+// Staff reminder email (Mike Dec 24): pg_cron polls every 15 min; when an
+// appointment is within 24 hours and the reminder text is still pending,
+// staff get ONE email listing who to text (exact text included). Never
+// during Shabbat/Yom Tov blackout (held, sent after havdalah if the
+// appointment is still ahead); fail closed if hebcal cannot be checked.
 // Staff list includes a customer change/cancel link box (Mike Dec 24);
 // the same link is included in the staff-sent confirmation text.
 
@@ -55,6 +61,7 @@ const RESEND_API_KEY = env("RESEND_API_KEY");
 const NOTIFY_EMAILS = (env("APPT_NOTIFY_EMAILS") || env("GIFT_NOTIFY_EMAILS") ||
   "orders1@mystrollers.com").split(",").map((x) => x.trim()).filter(Boolean);
 const EMAIL_FROM = env("GIFT_EMAIL_FROM") || "Baby Central <quotes@mystrollers.com>";
+const APPT_CRON_SECRET = env("APPT_CRON_SECRET");
 const PAGE_URL = env("APPT_PAGE_URL") || "https://gift.mystrollers.com/appointments.html";
 const STAFF_PAGE_URL = env("APPT_STAFF_PAGE_URL") ||
   "https://gift.mystrollers.com/appointments-staff.html";
@@ -423,7 +430,8 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
       ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
       busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
       text_status: "manual_pending",
-      confirmed_at: null, reminder_status: "pending", reminder_sent_at: null })
+      confirmed_at: null, reminder_status: "pending", reminder_sent_at: null,
+      staff_reminder_email_sent_at: null })
     .eq("id", row.id).eq("status", "booked").select("*").single();
   if (error || !data) {
     if (String(error?.code) === "23P01")
@@ -456,6 +464,128 @@ async function confirmRow(req: Request, row: any) {
   return json(req, { ok: true, ...publicView(data) });
 }
 
+
+// ---------- staff reminder email, 24h before (Mike Dec 24) ----------
+// pg_cron every 15 min (sql/appointments-reminder-email-cron.sql) with
+// header x-appt-cron-secret. Due = booked, starts within 24 hours (still
+// ahead), reminder text not sent yet, customer not confirmed, staff not
+// emailed yet for this appointment. One digest email per run; rows are
+// claimed first (staff_reminder_email_sent_at) so overlapping runs can
+// never double-email, and the claim is rolled back if the email fails.
+// Blackout: same hebcal candle/havdalah pairing as gift-money daily
+// summary; fail closed (skip, next run retries after havdalah).
+function timingSafeEq(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+async function apptBlackout(now: Date): Promise<boolean> {
+  const day = 86400_000;
+  const urls = [
+    "https://www.hebcal.com/shabbat?cfg=json&latitude=40.59&longitude=-73.97&tzid=America/New_York",
+    `https://www.hebcal.com/hebcal?cfg=json&v=1&i=off&maj=on&c=on&latitude=40.59&longitude=-73.97&tzid=America/New_York&start=${nyDateStr(now.getTime() - 3 * day)}&end=${nyDateStr(now.getTime() + 3 * day)}`,
+  ];
+  const candles: number[] = [], havdalahs: number[] = [];
+  for (const u of urls) {
+    const r = await fetchTimeout(u, {}, 10000);
+    if (!r.ok) throw new Error(`hebcal ${r.status}`);
+    const data = await r.json();
+    for (const item of data?.items ?? []) {
+      const t = new Date(item?.date ?? "").getTime();
+      if (!Number.isFinite(t)) continue;
+      if (item.category === "candles") candles.push(t);
+      if (item.category === "havdalah") havdalahs.push(t);
+    }
+  }
+  if (!candles.length || !havdalahs.length)
+    throw new Error("hebcal no candle/havdalah items");
+  return candles.some((c) => c <= now.getTime() &&
+    havdalahs.some((h) => h > c && h - c < 4 * day && now.getTime() < h));
+}
+async function reminderEmailCheck(req: Request, b: any) {
+  const given = req.headers.get("x-appt-cron-secret") ?? "";
+  if (!APPT_CRON_SECRET || !timingSafeEq(given, APPT_CRON_SECRET))
+    return fail(req, "Not allowed.", 403);
+  const now = new Date();
+  const dryRun = b?.dryRun === true;
+  if (!dryRun) {
+    let blackout = true; // fail closed if hebcal cannot be checked
+    try { blackout = await apptBlackout(now); }
+    catch (e) { console.error("appointments reminder-email blackout check failed", String(e).slice(0, 160)); }
+    if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout", emailed: 0 });
+  }
+  const until = new Date(now.getTime() + 24 * 3600_000).toISOString();
+  const { data, error } = await db.from("appointments").select("*")
+    .eq("status", "booked").eq("reminder_status", "pending")
+    .is("confirmed_at", null).is("staff_reminder_email_sent_at", null)
+    .gt("starts_at", now.toISOString()).lte("starts_at", until)
+    .order("starts_at", { ascending: true }).limit(100);
+  if (error) {
+    console.error("appointments reminder-email query", error.code ?? "");
+    return fail(req, "Could not load appointments.", 500);
+  }
+  const due = data ?? [];
+  if (dryRun) return json(req, { ok: true, dryRun: true, due: due.length,
+    appointments: due.map((r: any) => ({ code: r.public_code, name: r.name,
+      when: `${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}`, hasPhone: !!r.phone })) });
+  if (!due.length) return json(req, { ok: true, emailed: 0 });
+  if (!RESEND_API_KEY || !NOTIFY_EMAILS.length)
+    return json(req, { ok: true, emailed: 0, skipped: "staff email not configured" });
+  // Claim first so a second overlapping run cannot email the same rows.
+  const claimAt = new Date().toISOString();
+  const { data: claimed, error: claimErr } = await db.from("appointments")
+    .update({ staff_reminder_email_sent_at: claimAt })
+    .in("id", due.map((r: any) => r.id))
+    .is("staff_reminder_email_sent_at", null)
+    .eq("status", "booked").eq("reminder_status", "pending")
+    .select("*").order("starts_at", { ascending: true });
+  if (claimErr || !claimed?.length) {
+    if (claimErr) console.error("appointments reminder-email claim", claimErr.code ?? "");
+    return json(req, { ok: true, emailed: 0 });
+  }
+  await ensureManageLinks(claimed);
+  const lines = claimed.map((r: any) =>
+    `${r.name} — ${TYPES[r.type_id]?.label ?? r.type_id} — ${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` +
+    (r.phone ? ` — ${r.phone}` : " — NO PHONE ON FILE, add it on the staff page") +
+    `\nText to send:\n${reminderText(r)}`);
+  let sent = false;
+  try {
+    const r = await fetchTimeout("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: EMAIL_FROM, to: NOTIFY_EMAILS,
+        subject: `⏰ Text reminder due: ${claimed.length} appointment${claimed.length === 1 ? "" : "s"} in the next 24 hours`,
+        html: `<h2>⏰ Please text these customers their appointment reminder</h2>` +
+          claimed.map((row: any) =>
+            `<p><b>${esc(row.name)}</b> — ${esc(TYPES[row.type_id]?.label ?? row.type_id)} — ` +
+            `${esc(fmtWhen(row.starts_at))}–${esc(fmtTime(row.ends_at))}` +
+            (row.phone ? ` — ${esc(row.phone)}` : ` — <b>NO PHONE ON FILE</b>, add it on the staff page`) +
+            `<br>Text to send:<br>${esc(reminderText(row))}</p>`).join("") +
+          `<p>Send from the staff page (Text reminder / Copy reminder text), then Mark reminder sent:<br>${STAFF_PAGE_URL}</p>`,
+        text: `Please text these customers their appointment reminder:\n\n` +
+          lines.join("\n\n") +
+          `\n\nSend from the staff page, then Mark reminder sent: ${STAFF_PAGE_URL}`,
+      }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}`);
+    sent = true;
+  } catch (e) {
+    console.error("appointments reminder-email failed", String(e).slice(0, 200));
+  }
+  if (!sent) {
+    // Roll the claim back so the next cron run retries.
+    await db.from("appointments").update({ staff_reminder_email_sent_at: null })
+      .in("id", claimed.map((r: any) => r.id))
+      .eq("staff_reminder_email_sent_at", claimAt);
+    return json(req, { ok: true, emailed: 0, skipped: "email failed, will retry" }, 502);
+  }
+  await audit("appt-reminder-email", `appt-reminder-email:${claimAt}`,
+    { count: claimed.length, codes: claimed.map((r: any) => r.public_code) });
+  return json(req, { ok: true, emailed: claimed.length });
+}
+
 // ---------- dispatch ----------
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
@@ -471,7 +601,8 @@ Deno.serve(async (req: Request) => {
           staffEmailConfigured: !!RESEND_API_KEY, notifyCount: NOTIFY_EMAILS.length,
           customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants",
           changeLinkConfigured: true, reminderConfigured: true,
-          customerConfirmConfigured: true });
+          customerConfirmConfigured: true,
+          staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
           .map(([id, t]) => ({ id, ...t })), maxAheadDays: MAX_AHEAD_DAYS });
@@ -581,6 +712,8 @@ Deno.serve(async (req: Request) => {
         if (error) return fail(req, "Could not save.", 500);
         return json(req, { ok: true });
       }
+      case "reminder-email-check":
+        return await reminderEmailCheck(req, b);
       default:
         return fail(req, "Unknown action.", 404);
     }
