@@ -11,9 +11,12 @@
 // username/password login as gift staff page), Resend env
 // (RESEND_API_KEY / GIFT_EMAIL_FROM), kiosk_audit for rate limits.
 // New table: sql/appointments-migration.sql (run FIRST).
-// No double-booking: Postgres exclusion constraint on the busy range
-// (appointment + 15-min buffer; staff blocks live in the same table),
-// so two people tapping the same slot cannot both win.
+// Seats (Mike Dec 24): Layette has 1 seat; Gear, Registry, and
+// Furniture have 2 seats each. Staff can edit seats per service for
+// FUTURE bookings. A Postgres trigger (advisory-locked) enforces the
+// seat count on the busy range (appointment + 15-min buffer), so two
+// people tapping the last seat cannot both win. Staff blocks remain
+// exclusive: no appointment may overlap a block.
 //
 // Actions (POST JSON {action,...}):
 //   health | config | availability {date, typeId}
@@ -31,6 +34,8 @@
 //   staff-mark-reminder-sent {staffToken, id}
 //   staff-needs-action {staffToken}  (gift staff Needs action box)
 //   staff-mincha-settings {staffToken, beforeMinutes, durationMinutes}
+//   staff-seat-settings {staffToken, layetteSeats, gearSeats,
+//     registrySeats, furnitureSeats}  (future bookings only)
 //   staff-block-rule-save {staffToken, id?, label, repeat, startDate,
 //     endDate, weekdays, startMinutes, endMinutes}  (once|daily|weekly)
 //   staff-block-rule-delete {staffToken, id}
@@ -44,7 +49,7 @@
 // Layette 1.5 hr -> 3 hr keeping the same start time. The new busy range
 // (length + 15-min buffer) is conflict-checked against every other
 // booked/blocked row first; on overlap NOTHING changes and the caller is
-// told to move first. The DB exclusion constraint is the final guard.
+// told to move first. The DB seat trigger is the final guard.
 // Needs action box (Mike Dec 24): 24 hours before the appointment it
 // also appears in the gift staff "Needs action" box (staff-needs-action)
 // until the reminder text is marked sent or the customer confirms.
@@ -69,6 +74,13 @@
 // every-week blocked times (appointment_block_rules), editable and
 // deletable in the staff backend. They block future availability /
 // booking / moves / length changes; existing appointments do not move.
+// Seats per service (Mike Dec 24): Layette 1 seat (both lengths share
+// the same Layette seats), Gear 2, Registry 2, Furniture 2. Staff can
+// edit each number in the staff backend; the new numbers apply to
+// future bookings/moves/length changes only and never move or cancel
+// existing appointments. Different services have separate seats, so
+// e.g. 2 Gear + 2 Registry can run at the same time, but a 3rd Gear
+// cannot. The 15-minute buffer counts as busy for seat overlap.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -100,18 +112,27 @@ const ALLOWED_ORIGINS = (env("APPT_ALLOWED_ORIGINS") ||
 
 // ---------- types & hours (Mike / Calendly setup Dec 24 2026) ----------
 // Layette: 1 hr 30 min for 1 gender, 3 hr for 2 genders (Mike Dec 24).
-const TYPES: Record<string, { label: string; minutes: number; blurb: string }> = {
+type SeatGroup = "layette" | "gear" | "registry" | "furniture";
+const TYPES: Record<string, { label: string; minutes: number; blurb: string;
+    seatGroup: SeatGroup }> = {
   "layette-90": { label: "Layette Clothing — 1 Hr 30 Min (1 gender)", minutes: 90,
+    seatGroup: "layette",
     blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
   "layette-180": { label: "Layette Clothing — 3 Hr (2 genders)", minutes: 180,
+    seatGroup: "layette",
     blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
-  "gear": { label: "Gear Consult — 1 Hr", minutes: 60,
+  "gear": { label: "Gear Consult — 1 Hr", minutes: 60, seatGroup: "gear",
     blurb: "Strollers, car seats and gear, in person at Baby Central." },
-  "registry": { label: "Registry Consult — 1 Hr", minutes: 60,
+  "registry": { label: "Registry Consult — 1 Hr", minutes: 60, seatGroup: "registry",
     blurb: "Build your baby registry with us in person at Baby Central." },
-  "furniture": { label: "Furniture Consult — 1 Hr", minutes: 60,
+  "furniture": { label: "Furniture Consult — 1 Hr", minutes: 60, seatGroup: "furniture",
     blurb: "Nursery furniture, in person at Baby Central." },
 };
+type SeatSettings = Record<SeatGroup, number>;
+const SEAT_DEFAULTS: SeatSettings = { layette: 1, gear: 2, registry: 2, furniture: 2 };
+const validSeatSettings = (seats: any) =>
+  (["layette", "gear", "registry", "furniture"] as SeatGroup[])
+    .every((g) => Number.isInteger(seats?.[g]) && seats[g] >= 1 && seats[g] <= 10);
 // Appointment hours, America/New_York. [open, close] in minutes from
 // midnight; null = closed. Saturday closed (Shabbat). Jewish holidays:
 // staff add a block (staff page) — same as Calendly manual blocks.
@@ -222,7 +243,8 @@ const fmtTime = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ
 // ---------- Mincha block + staff blocked times ----------
 // Mincha settings persist in appointment_settings (singleton id=1).
 // Cached briefly per isolate; staff-list and saves force a refresh.
-type MinchaSettings = { beforeMinutes: number; durationMinutes: number };
+type MinchaSettings = { beforeMinutes: number; durationMinutes: number;
+  seats: SeatSettings };
 let minchaSettingsCache: { at: number; value: MinchaSettings } | null = null;
 const validMinchaSettings = (before: unknown, duration: unknown) =>
   Number.isInteger(before) && Number.isInteger(duration) &&
@@ -233,17 +255,21 @@ async function getMinchaSettings(force = false): Promise<MinchaSettings | null> 
       Date.now() - minchaSettingsCache.at < 10_000)
     return minchaSettingsCache.value;
   const { data, error } = await db.from("appointment_settings")
-    .select("mincha_before_min,mincha_minutes").eq("id", 1).maybeSingle();
+    .select("mincha_before_min,mincha_minutes,layette_seats,gear_seats,registry_seats,furniture_seats")
+    .eq("id", 1).maybeSingle();
   if (error) {
     console.error("appointments mincha settings", error.code ?? "");
     return null; // fail closed until the SQL has run / DB is back
   }
-  const value = data
+  const value: MinchaSettings = data
     ? { beforeMinutes: data.mincha_before_min,
-        durationMinutes: data.mincha_minutes }
+        durationMinutes: data.mincha_minutes,
+        seats: { layette: data.layette_seats, gear: data.gear_seats,
+          registry: data.registry_seats, furniture: data.furniture_seats } }
     : { beforeMinutes: MINCHA_DEFAULT_BEFORE_MIN,
-        durationMinutes: MINCHA_DEFAULT_MINUTES };
-  if (!validMinchaSettings(value.beforeMinutes, value.durationMinutes))
+        durationMinutes: MINCHA_DEFAULT_MINUTES, seats: { ...SEAT_DEFAULTS } };
+  if (!validMinchaSettings(value.beforeMinutes, value.durationMinutes) ||
+      !validSeatSettings(value.seats))
     return null;
   minchaSettingsCache = { at: Date.now(), value };
   return value;
@@ -364,17 +390,55 @@ async function customBlockRanges(dateStr: string):
     });
 }
 
-// ---------- availability ----------
-async function busyRanges(fromMs: number, toMs: number, excludeId?: string) {
-  let q = db.from("appointments").select("id,starts_at,busy_until")
+// ---------- availability + seats ----------
+type BusyRow = { startMs: number; busyUntilMs: number; typeId: string;
+  status: string; seatGroup: SeatGroup | null };
+async function busyRows(fromMs: number, toMs: number, excludeId?: string):
+    Promise<BusyRow[] | null> {
+  let q = db.from("appointments").select("id,type_id,status,starts_at,busy_until")
     .in("status", ["booked", "blocked"])
     .lt("starts_at", new Date(toMs).toISOString())
     .gt("busy_until", new Date(fromMs).toISOString());
   if (excludeId) q = q.neq("id", excludeId);
   const { data, error } = await q;
   if (error) { console.error("appointments busy", error.code ?? ""); return null; }
-  return (data ?? []).map((r: any) =>
-    [new Date(r.starts_at).getTime(), new Date(r.busy_until).getTime()] as [number, number]);
+  return (data ?? []).map((r: any) => ({
+    startMs: new Date(r.starts_at).getTime(),
+    busyUntilMs: new Date(r.busy_until).getTime(),
+    typeId: r.type_id, status: r.status,
+    seatGroup: TYPES[r.type_id]?.seatGroup ?? null }));
+}
+// Highest number of same-service appointments busy at any one moment
+// inside [sMs, busyUntilMs). Staggered overlaps do not stack unless
+// they are actually simultaneous; touching at an endpoint is free.
+function maxConcurrent(rows: BusyRow[], seatGroup: SeatGroup,
+    sMs: number, busyUntilMs: number): number {
+  const events: [number, number][] = [];
+  for (const r of rows) {
+    if (r.status !== "booked" || r.seatGroup !== seatGroup) continue;
+    const start = Math.max(r.startMs, sMs);
+    const end = Math.min(r.busyUntilMs, busyUntilMs);
+    if (start < end) events.push([start, 1], [end, -1]);
+  }
+  events.sort((a, b) => a[0] - b[0] || a[1] - b[1]); // ends before starts
+  let current = 0, max = 0;
+  for (const [, delta] of events) {
+    current += delta;
+    if (current > max) max = current;
+  }
+  return max;
+}
+function seatAvailability(rows: BusyRow[], typeId: string, sMs: number,
+    busyUntilMs: number, seats: SeatSettings) {
+  const group = TYPES[typeId]?.seatGroup;
+  if (!group) return { ok: false, seatsLeft: 0, seatsTotal: 0 };
+  const seatsTotal = seats[group];
+  // Staff block rows are exclusive for every service.
+  if (rows.some((r) => r.status === "blocked" &&
+      sMs < r.busyUntilMs && busyUntilMs > r.startMs))
+    return { ok: false, seatsLeft: 0, seatsTotal };
+  const seatsLeft = seatsTotal - maxConcurrent(rows, group, sMs, busyUntilMs);
+  return { ok: seatsLeft > 0, seatsLeft: Math.max(0, seatsLeft), seatsTotal };
 }
 async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
   const type = TYPES[typeId];
@@ -382,24 +446,29 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
   const [y, m, d] = dateStr.split("-").map(Number);
   const dow = new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay();
   const hours = HOURS[dow];
-  if (!hours) return { closed: true, slots: [] as string[] };
+  if (!hours) return { closed: true, slots: [] as any[] };
   const dayStart = nyWallToUtc(dateStr, 0), dayEnd = dayStart + 36 * 3600_000;
-  const [busy, mincha, custom] = await Promise.all([
-    busyRanges(dayStart, dayEnd, excludeId), minchaRange(dateStr),
+  const [busy, settings, custom] = await Promise.all([
+    busyRows(dayStart, dayEnd, excludeId), getMinchaSettings(),
     customBlockRanges(dateStr)]);
-  // Fail closed: no slots if the calendar, Mincha settings/sunset, or
-  // staff blocked times cannot be verified.
-  if (!busy || !mincha || !custom) return { closed: false, slots: [] as string[], dbError: true };
-  const blocked: [number, number][] = [...busy, mincha, ...custom];
+  const mincha = settings ? await minchaRange(dateStr, settings) : null;
+  // Fail closed: no slots if the calendar, seats/Mincha settings or
+  // sunset, or staff blocked times cannot be verified.
+  if (!busy || !settings || !mincha || !custom)
+    return { closed: false, slots: [] as any[], dbError: true };
+  const blocked: [number, number][] = [mincha, ...custom];
   const now = Date.now();
-  const slots: string[] = [];
+  const slots: any[] = [];
   for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
     const sMs = nyWallToUtc(dateStr, start);
     const busyUntil = sMs + (type.minutes + BUFFER_MIN) * 60_000;
     if (sMs < now + MIN_NOTICE_MS) continue;
     if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
     if (blocked.some(([a, b]) => sMs < b && busyUntil > a)) continue;
-    slots.push(new Date(sMs).toISOString());
+    const seat = seatAvailability(busy, typeId, sMs, busyUntil, settings.seats);
+    if (!seat.ok) continue;
+    slots.push({ startsAt: new Date(sMs).toISOString(),
+      seatsLeft: seat.seatsLeft, seatsTotal: seat.seatsTotal });
   }
   return { closed: false, slots };
 }
@@ -407,7 +476,8 @@ async function slotIsFree(typeId: string, startsAtIso: string, excludeId?: strin
   const sMs = new Date(startsAtIso).getTime();
   if (!TYPES[typeId] || isNaN(sMs)) return false;
   const res = await slotsFor(nyDateStr(sMs), typeId, excludeId);
-  return !!res && res.slots.includes(new Date(sMs).toISOString());
+  return !!res && res.slots.some((s: any) =>
+    s.startsAt === new Date(sMs).toISOString());
 }
 
 // ---------- staff auth (same login as gift staff page) ----------
@@ -539,15 +609,19 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   if (isNaN(sMs)) return fail(req, "Pick a time.");
   // Mincha block applies to staff-add too (online already passed the
   // slot check, which includes Mincha; this is the direct guard).
-  const [mincha, custom] = await Promise.all([
-    minchaRange(nyDateStr(sMs)), customBlockRanges(nyDateStr(sMs))]);
-  if (!mincha || !custom)
+  const busyUntilMs = sMs + (type.minutes + BUFFER_MIN) * 60_000;
+  const [settings, busy, custom] = await Promise.all([
+    getMinchaSettings(), busyRows(sMs, busyUntilMs),
+    customBlockRanges(nyDateStr(sMs))]);
+  const mincha = settings ? await minchaRange(nyDateStr(sMs), settings) : null;
+  if (!settings || !busy || !mincha || !custom)
     return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
-  if (overlapsMincha(sMs, sMs + (type.minutes + BUFFER_MIN) * 60_000, mincha))
+  if (overlapsMincha(sMs, busyUntilMs, mincha))
     return fail(req, "That time is during Mincha. Pick another time.", 409);
-  if (custom.some((range) =>
-      overlapsRange(sMs, sMs + (type.minutes + BUFFER_MIN) * 60_000, range)))
+  if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
     return fail(req, "That time is blocked. Pick another time.", 409);
+  if (!seatAvailability(busy, typeId, sMs, busyUntilMs, settings.seats).ok)
+    return fail(req, "All seats for that time were just taken. Pick another time.", 409);
   const token = newToken();
   const row = {
     public_code: publicCode(), type_id: typeId, status: "booked",
@@ -561,9 +635,9 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   };
   const { data, error } = await db.from("appointments").insert(row).select("*").single();
   if (error) {
-    // Exclusion constraint = somebody won the slot a second earlier.
-    if (String(error.code) === "23P01" || /exclusion|overlap/i.test(error.message ?? ""))
-      return fail(req, "That time was just taken. Pick another time.", 409);
+    // Seat trigger = somebody won the last seat a second earlier.
+    if (String(error.code) === "23P01" || /seats full|exclusion|overlap/i.test(error.message ?? ""))
+      return fail(req, "All seats for that time were just taken. Pick another time.", 409);
     console.error("appointments book", error.code ?? "", String(error.message ?? "").slice(0, 200));
     return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
   }
@@ -685,16 +759,17 @@ async function changeTypeRow(req: Request, row: any, newTypeId: string, by: stri
     return fail(req, "That length does not fit that day. Move the appointment first, then change the length.", 409);
   const endsMs = sMs + type.minutes * 60_000;
   const busyUntilMs = endsMs + BUFFER_MIN * 60_000;
-  const [busy, mincha, custom] = await Promise.all([
-    busyRanges(sMs, busyUntilMs, row.id), minchaRange(dateStr),
+  const [busy, settings, custom] = await Promise.all([
+    busyRows(sMs, busyUntilMs, row.id), getMinchaSettings(),
     customBlockRanges(dateStr)]);
-  if (!busy || !mincha || !custom) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  const mincha = settings ? await minchaRange(dateStr, settings) : null;
+  if (!busy || !settings || !mincha || !custom) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
   if (overlapsMincha(sMs, busyUntilMs, mincha))
     return fail(req, "That length runs into the Mincha blocked time, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
   if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
     return fail(req, "That length runs into a blocked time, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
-  if (busy.some(([a, b]) => sMs < b && busyUntilMs > a))
-    return fail(req, "That longer appointment overlaps another appointment, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
+  if (!seatAvailability(busy, newTypeId, sMs, busyUntilMs, settings.seats).ok)
+    return fail(req, "That change overlaps another appointment and all seats for that service are taken, so nothing was changed. Move this appointment first to a time with a free seat, then change the length.", 409);
   const { data, error } = await db.from("appointments")
     .update({ type_id: newTypeId,
       ends_at: new Date(endsMs).toISOString(),
@@ -706,7 +781,7 @@ async function changeTypeRow(req: Request, row: any, newTypeId: string, by: stri
     .select("*").single();
   if (error || !data) {
     if (String(error?.code) === "23P01")
-      return fail(req, "That longer appointment overlaps another appointment, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
+      return fail(req, "That change overlaps another appointment and all seats for that service are taken, so nothing was changed. Move this appointment first to a time with a free seat, then change the length.", 409);
     return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
   }
   await audit("appt-type-changed", `appt-type:${clientIp(req)}`,
@@ -876,10 +951,16 @@ Deno.serve(async (req: Request) => {
           customerConfirmConfigured: true, changeTypeConfigured: true,
           minchaBlockConfigured: true, minchaStaffViewConfigured: true,
           minchaSettingsConfigured: true, blockedTimesConfigured: true,
+          seatsConfigured: true, seatSettingsConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
-      case "config":
+      case "config": {
+        const settings = await getMinchaSettings();
+        const seats = settings?.seats ?? SEAT_DEFAULTS;
         return json(req, { ok: true, types: Object.entries(TYPES)
-          .map(([id, t]) => ({ id, ...t })), maxAheadDays: MAX_AHEAD_DAYS });
+          .map(([id, t]) => ({ id, ...t, seats: seats[t.seatGroup] })),
+          seatSettings: seats, seatsConfigured: !!settings,
+          maxAheadDays: MAX_AHEAD_DAYS });
+      }
       case "availability": {
         // Customer move/change slots must not block on their OWN row:
         // excludeToken resolves server-side to that appointment only.
@@ -893,7 +974,9 @@ Deno.serve(async (req: Request) => {
         if (!res) return fail(req, "Pick a type and date.");
         if ((res as any).dbError) return fail(req, "Times could not load. Please try again or call/text 718-372-2229.", 500);
         return json(req, { ok: true, ...res,
-          slots: res.slots.map((s) => ({ startsAt: s, label: fmtTime(s) })) });
+          slots: res.slots.map((s: any) => ({ startsAt: s.startsAt,
+            label: fmtTime(s.startsAt), seatsLeft: s.seatsLeft,
+            seatsTotal: s.seatsTotal })) });
       }
       case "book": {
         if (await rateLimited(`appt-book:${ip}`, 10))
@@ -943,6 +1026,8 @@ Deno.serve(async (req: Request) => {
             beforeMinutes: MINCHA_DEFAULT_BEFORE_MIN,
             durationMinutes: MINCHA_DEFAULT_MINUTES },
           minchaSettingsError: !minchaSettings,
+          seatSettings: minchaSettings?.seats ?? { ...SEAT_DEFAULTS },
+          seatSettingsError: !minchaSettings,
           minchaBlocks: await minchaBlocksForRange(
             new Date(from).getTime(), new Date(to).getTime(), minchaSettings),
           blockRules: (blockRules ?? []).map(blockRuleView),
@@ -964,12 +1049,38 @@ Deno.serve(async (req: Request) => {
           console.error("appointments mincha settings save", error.code ?? "");
           return fail(req, "Could not save Mincha settings.", 500);
         }
-        minchaSettingsCache = { at: Date.now(),
-          value: { beforeMinutes, durationMinutes } };
+        // Refresh whole settings so cached seats stay correct too.
+        minchaSettingsCache = null;
+        await getMinchaSettings(true);
         await audit("appt-mincha-settings", `appt-mincha:${ip}`,
           { by: staff.name, beforeMinutes, durationMinutes });
         return json(req, { ok: true,
           minchaSettings: { beforeMinutes, durationMinutes } });
+      }
+      case "staff-seat-settings": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const seats: SeatSettings = {
+          layette: Number(b.layetteSeats), gear: Number(b.gearSeats),
+          registry: Number(b.registrySeats), furniture: Number(b.furnitureSeats) };
+        if (!validSeatSettings(seats))
+          return fail(req, "Enter whole seats from 1 to 10 for each service.");
+        const { error } = await db.from("appointment_settings").upsert({
+          id: 1, layette_seats: seats.layette, gear_seats: seats.gear,
+          registry_seats: seats.registry, furniture_seats: seats.furniture,
+          updated_at: new Date().toISOString(), updated_by: staff.name,
+        }, { onConflict: "id" });
+        if (error) {
+          console.error("appointments seat settings save", error.code ?? "");
+          return fail(req, "Could not save seats.", 500);
+        }
+        // Refresh the whole settings cache so Mincha + seats stay in sync.
+        minchaSettingsCache = null;
+        const settings = await getMinchaSettings(true);
+        await audit("appt-seat-settings", `appt-seats:${ip}`,
+          { by: staff.name, seats });
+        return json(req, { ok: true,
+          seatSettings: settings?.seats ?? seats });
       }
       case "staff-block-rule-save": {
         const staff = await staffAuth(b);
@@ -1053,7 +1164,8 @@ Deno.serve(async (req: Request) => {
           note: clean(b.note, 300) || null, text_status: "none", reminder_status: "none",
         }).select("*").single();
         if (error) {
-          if (String(error.code) === "23P01")
+          if (String(error.code) === "23P01" ||
+              /seats full|overlap/i.test(error.message ?? ""))
             return fail(req, "That block overlaps an appointment. Cancel/move it first.", 409);
           return fail(req, "Could not save block.", 500);
         }
