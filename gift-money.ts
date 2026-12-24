@@ -3876,6 +3876,11 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
     // gifts. SAFE ONLY: pending_payment / manual_pending, never
     // paid, never deposited, never group. No refund is sent and no
     // money moves — a paid gift must be refunded by hand first.
+    // Mike Dec 24 2026: pressing Cancel must ask for a code first.
+    // Staff login is username/password now (PIN is bootstrap-only),
+    // so the code is typing CANCEL; verified here, not just in UI.
+    if (clean(b.confirmCode, 20).toUpperCase() !== "CANCEL")
+      return fail(req, "Wrong code. Gift was NOT cancelled. Type CANCEL exactly.", 403);
     if ((order.payment_method ?? "stripe") === "group")
       return fail(req, "Group gifts cannot be cancelled here. Archive the group instead.", 409);
     if (order.status === "cancelled")
@@ -3919,7 +3924,8 @@ async function staffOrderAction(req: Request, b: any, ip: string, action: string
       }).eq("id", order.checkout_id)
         .in("status", ["pending_payment", "manual_pending"]);
     await audit("gift-cancelled-by-staff", `gift:${order.public_code}`,
-      { by: staff.name, status: order.status, gifts: (rows ?? []).length, refundSent: false });
+      { by: staff.name, status: order.status, gifts: (rows ?? []).length,
+        refundSent: false, confirmCodeEntered: true });
     return json(req, { ok: true,
       message: (rows ?? []).length > 1
         ? `Cancelled ${(rows ?? []).length} unpaid gifts bought together and archived them. No money was added and no refund was sent.`
@@ -7229,7 +7235,7 @@ Deno.serve(async (req: Request) => {
         groupWhoPendingConfigured: true,
         priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
         enteredIpConfigured: true, enteredGeoConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
-        staffCancelOrderConfigured: true,
+        staffCancelOrderConfigured: true, staffCancelCodeConfigured: true,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });

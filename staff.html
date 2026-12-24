@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261224cancel";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261224cancel. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261224cancelcode";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261224cancelcode. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -89,7 +89,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="needsList"></div></section>
 
 <section class="view" id="v-orders"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides a gift (paid too). Money, note and text do not change. Cancel gift is only for unpaid gifts — it cancels and archives, with no refund sent.</p>
+<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides a gift (paid too). Money, note and text do not change. Cancel gift is only for unpaid gifts — press it, then type CANCEL. It cancels and archives, with no refund sent.</p>
 <label class="check"><input type="checkbox" id="showArchivedOrders"> Show archived</label>
 <div id="ordersList"></div></section>
 
@@ -281,6 +281,8 @@ function demoApi(action,body){
     ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();}
   if(action==="staff-unarchive"&&ord){ord.archived=false;ord.archivedBy=null;ord.archivedAt=null;}
   if(action==="staff-cancel-order"&&ord){
+    if(String(body.confirmCode||"").trim().toUpperCase()!=="CANCEL")
+      return Promise.reject(new Error("Wrong code. Gift was NOT cancelled. Type CANCEL exactly."));
     if(!["pending_payment","manual_pending"].includes(ord.status))
       return Promise.reject(new Error("Cannot cancel here — Cancel is only for unpaid gifts. No refund was sent."));
     ord.status="cancelled";ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();
@@ -472,8 +474,7 @@ function orderCard(o){
       '" data-confirm="Add '+esc(o.amount)+" to "+esc(o.recipientName)+'\'s account now?">Retry adding money</button>');
   if(!o.archived&&["pending_payment","manual_pending"].includes(o.status)&&o.paymentMethod!=="group")
     a.push('<button class="btn redb" data-act="staff-cancel-order" data-id="'+esc(o.id)+
-      '" data-confirm="Cancel this unpaid gift ('+esc(o.code)+')? It will be cancelled and archived. '+
-      'No money will be added and NO refund will be sent. Tap OK only if payment was not received.">Cancel gift</button>');
+      '" data-giftcode="'+esc(o.code)+'">Cancel gift</button>');
   if(o.archived)
     a.push('<button class="btn white" data-act="staff-unarchive" data-id="'+esc(o.id)+'">Unarchive</button>');
   else
@@ -826,6 +827,16 @@ document.addEventListener("click",async(e)=>{
   if(b.dataset.channel)body.channel=b.dataset.channel;
   if(b.dataset.target)body.target=b.dataset.target;
   if(b.dataset.pmid)body.requestId=b.dataset.pmid;
+  if(b.dataset.act==="staff-cancel-order"){
+    const entered=prompt("Enter code to cancel this gift ("+(b.dataset.giftcode||"gift")+").\n\n"+
+      "Type CANCEL to cancel it.\n"+
+      "It will be cancelled and archived. No money will be added and NO refund will be sent.\n"+
+      "Only cancel if payment was not received.");
+    if(entered===null)return;
+    if(entered.trim().toUpperCase()!=="CANCEL"){
+      show("err","Wrong code. Gift was NOT cancelled. Type CANCEL exactly.");return;}
+    body.confirmCode="CANCEL";
+  }
   if(b.dataset.target==="parents"){
     body.staffConfirmedParents=true;
     if(!b.dataset.cell){
