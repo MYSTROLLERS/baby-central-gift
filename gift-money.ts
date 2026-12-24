@@ -2459,8 +2459,24 @@ async function maybeCompleteGroup(groupId: string) {
     await completeGroup(groupId, "deadline");
 }
 
-const groupPublicView = (group: any, rows: any[]) => {
+// Reserved = chips already started: claimed manual (Venmo/Zelle
+// waiting for staff) always, unpaid card/manual pending <70 min.
+// The viewer's own unpaid pending chip never reserves against
+// themselves (Mike Dec 23 2026: own $90 retry said "Only $10 left"
+// on a $0/$100 group while the page showed $25-$90 buttons).
+const groupReservedCents = (rows: any[], excludePhone = "") =>
+  rows.filter((r: any) =>
+    r.status === "manual_pending" ||
+    (r.status === "pending_payment" &&
+      Date.now() - new Date(r.created_at).getTime() < 70 * 60_000 &&
+      !(excludePhone && digits(r.contributor_phone) === excludePhone)))
+    .reduce((sum: number, r: any) => sum + r.amount_cents, 0);
+
+const groupPublicView = (group: any, rows: any[], viewerPhone = "") => {
   const collected = groupCollected(rows);
+  const reservedCents = groupReservedCents(rows, viewerPhone);
+  const availableCents = Math.max(0,
+    group.goal_cents - collected - reservedCents);
   const parts = clean(group.recipient_name, 80).split(" ");
   return {
     ok: true, code: group.public_code, status: group.status, title: group.title,
@@ -2474,12 +2490,26 @@ const groupPublicView = (group: any, rows: any[]) => {
     collectedCents: collected, collected: money(collected),
     remainingCents: Math.max(0, group.goal_cents - collected),
     remaining: money(Math.max(0, group.goal_cents - collected)),
+    reservedCents, availableCents, available: money(availableCents),
     deadlineAt: group.deadline_at,
-    contributors: rows.filter((r) => r.status === "paid").map((r) => ({
-      name: r.contributor_name, amount: money(r.amount_cents),
-      amountCents: r.amount_cents, message: "",
-    })),
-    pendingCount: rows.filter((r) => r.status === "manual_pending").length,
+    // Mike Dec 23 2026: show how much from who, and if a payment
+    // is pending show that. Pending = claimed Venmo/Zelle waiting
+    // for staff, or a card/manual chip started in the last 70 min
+    // (same window that reserves). Stale/expired chips stay hidden.
+    // Name + amount + status only — no phone/email/method.
+    contributors: rows.filter((r) => r.status === "paid" ||
+      r.status === "manual_pending" ||
+      (r.status === "pending_payment" &&
+        Date.now() - new Date(r.created_at).getTime() < 70 * 60_000))
+      .map((r) => ({
+        name: r.contributor_name, amount: money(r.amount_cents),
+        amountCents: r.amount_cents, message: "",
+        status: r.status === "paid" ? "paid" : "pending",
+        pending: r.status !== "paid",
+      })),
+    pendingCount: rows.filter((r) => r.status === "manual_pending" ||
+      (r.status === "pending_payment" &&
+        Date.now() - new Date(r.created_at).getTime() < 70 * 60_000)).length,
     paidContributorCount: paidContributorKeys(rows).size,
     needsSecondPerson: group.status === "open" && paidContributorKeys(rows).size < 2,
   };
@@ -2585,7 +2615,9 @@ async function groupView(req: Request, b: any, ip: string) {
   if (!group) return fail(req, "Group gift not found.", 404);
   await maybeCompleteGroup(group.id); // deadline deposits what's collected
   const { data: fresh } = await db.from("gift_groups").select("*").eq("id", group.id).maybeSingle();
-  return json(req, groupPublicView(fresh ?? group, await groupRows(group.id)));
+  const viewerPhone = digits(b.contributorPhone);
+  return json(req, groupPublicView(fresh ?? group, await groupRows(group.id),
+    viewerPhone.length === 10 ? viewerPhone : ""));
 }
 
 async function groupChip(req: Request, b: any, ip: string) {
@@ -2616,12 +2648,10 @@ async function groupChip(req: Request, b: any, ip: string) {
     return fail(req, "This group gift is already complete. Thank you!");
   const rows = await groupRows(group.id);
   // Reserve room for chips already started (card <70 min, manual
-  // pending) so two people cannot overfund past the $1,000 cap.
-  const reserved = rows.filter((r: any) =>
-    r.status === "manual_pending" ||
-    (r.status === "pending_payment" &&
-      Date.now() - new Date(r.created_at).getTime() < 70 * 60_000))
-    .reduce((sum: number, r: any) => sum + r.amount_cents, 0);
+  // pending) so two people cannot overfund past the goal — except
+  // this same person's own unpaid chip, which the new chip
+  // supersedes below instead of reserving against themselves.
+  const reserved = groupReservedCents(rows, phone);
   const remaining = fresh.goal_cents - groupCollected(rows) - reserved;
   if (remaining <= 0) { await completeGroup(group.id, "goal");
     return fail(req, "This group gift just reached its goal. Thank you!"); }
@@ -2646,6 +2676,18 @@ async function groupChip(req: Request, b: any, ip: string) {
     rateLimited(`gift-group-chip:${ip}`, 20),
     rateLimited(`gift-group-chip:${phone}`, 10)]);
   if (rlIp || rlPhone) return fail(req, "Too many tries. Please wait a little, or call the store.", 429);
+  // Supersede this phone's unpaid chips on this group (abandoned
+  // card box / payment-method switch). Claimed manual_pending and
+  // paid chips are never touched. A late payment on a superseded
+  // chip is flagged refund_flagged by the webhook, never ignored.
+  const { data: superseded } = await db.from("gift_group_contributions")
+    .update({ status: "expired", updated_at: new Date().toISOString(),
+      error: "Superseded by a new chip-in from the same cell." })
+    .eq("group_id", group.id).eq("contributor_phone", phone)
+    .eq("status", "pending_payment").select("id");
+  if (superseded?.length)
+    await audit("gift-group-chip-superseded", `gift:${group.public_code}`,
+      { phone, count: superseded.length });
   const code = contribCode();
   const paymentAmountCents = manualPaymentCents(method, amountCents);
   const { data: contrib, error: insErr } = await db.from("gift_group_contributions").insert({
@@ -2953,8 +2995,9 @@ async function stripeWebhook(req: Request) {
   if (event.type === "checkout.session.completed" && obj.payment_status === "paid" && contribId) {
     const { data: contrib } = await db.from("gift_group_contributions").select("*")
       .eq("id", contribId).maybeSingle();
-    if (contrib && contrib.status === "pending_payment") {
-      if (Number(obj.amount_total) !== contrib.amount_cents) {
+    if (contrib && ["pending_payment", "expired", "cancelled"].includes(contrib.status)) {
+      if (contrib.status !== "pending_payment" ||
+          Number(obj.amount_total) !== contrib.amount_cents) {
         await db.from("gift_group_contributions").update({
           status: "refund_flagged",
           error: `Stripe amount ${obj.amount_total} != chip ${contrib.amount_cents} — do not count, check with staff.`,
@@ -3014,14 +3057,16 @@ async function stripeWebhook(req: Request) {
     // instead — skip those so a chip is never counted twice.
     const { data: contrib } = await db.from("gift_group_contributions")
       .select("*").eq("id", contribId).maybeSingle();
-    if (contrib && contrib.status === "pending_payment" &&
+    if (contrib && ["pending_payment", "expired", "cancelled"].includes(contrib.status) &&
         !contrib.stripe_session_id) {
-      if (Number(obj.amount_received ?? obj.amount) !== contrib.amount_cents) {
+      if (contrib.status !== "pending_payment" ||
+          Number(obj.amount_received ?? obj.amount) !== contrib.amount_cents) {
         await db.from("gift_group_contributions").update({
           status: "refund_flagged",
           error: `Stripe amount ${obj.amount_received ?? obj.amount} != chip ${contrib.amount_cents} — do not count, check with staff.`,
           updated_at: new Date().toISOString(),
-        }).eq("id", contrib.id).eq("status", "pending_payment");
+        }).eq("id", contrib.id)
+          .in("status", ["pending_payment", "expired", "cancelled"]);
         const { data: mgrp } = await db.from("gift_groups").select("*")
           .eq("id", contrib.group_id).maybeSingle();
         if (mgrp) await emailGroup(mgrp,
@@ -6641,6 +6686,8 @@ Deno.serve(async (req: Request) => {
         groupOneMessageConfigured: true,
         groupStarterMessageLockedConfigured: true,
         groupEmbeddedCardConfigured: true,
+        groupChipAmountsConfigured: true,
+        groupWhoPendingConfigured: true,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
