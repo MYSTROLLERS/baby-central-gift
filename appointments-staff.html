@@ -7,13 +7,13 @@
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 60px,#8ec9e8 60px 120px,#f9e08a 120px 180px,#a8dcc0 180px 240px)}
 .wrap{max-width:760px;margin:0 auto;padding:18px 14px 48px}
 h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
-/* Staff appointment area: ONE big same-color box per appointment
-   (Mike Dec 24 — the one-box color belongs here, not on the customer
-   change page, which keeps its old separate boxes). Sections inside
-   share the same pale-blue background; only the action buttons keep
-   their own colors so each button is still easy to tell apart. */
-.card{background:#f2f9fd;border:3px solid #8ec9e8;border-radius:22px;padding:18px 20px;margin:0 0 16px;box-shadow:0 10px 30px rgba(29,127,184,.14)}
-.card.cancelled{opacity:.55}.card.blocked{background:#f2f9fd;border-color:#8ec9e8}
+/* Staff appointment card (Mike Dec 24): white outer card, and each
+   numbered section is its OWN colored box so staff can tell them
+   apart at a glance — 1 Text/call green, 2 Customer link blue,
+   3 Change pink, Cancel red. The customer change page is untouched
+   and keeps its old separate boxes. */
+.card{background:#fff;border:3px solid #8ec9e8;border-radius:22px;padding:18px 20px;margin:0 0 16px;box-shadow:0 10px 30px rgba(29,127,184,.14)}
+.card.cancelled{opacity:.55}.card.blocked{background:#fff;border-color:#8ec9e8}
 .minchaBox{background:#f3efff;border:2px solid #b39ddb;border-radius:14px;padding:12px 16px;margin:0 0 14px}
 .minchaBox h3{margin:0;font-size:17px}.minchaBox .hint{color:#555;font-size:13px;margin:3px 0 8px}
 .minchaList{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:3px 18px;font-size:14px}
@@ -56,14 +56,21 @@ input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radiu
 .typebox{background:#f2f9fd;border:2px solid #8ec9e8;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
 .typebox label{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
 .typebox select{margin:0}
-.section{border-top:2px solid #cfe6f2;margin:14px 0 0;padding:12px 0 2px}
+.section{border:2px solid #cfe6f2;border-radius:14px;margin:12px 0 0;padding:12px 14px 14px}
 .section h3{margin:0 0 2px;font-size:16px;color:#155f89}
-.section .hint{color:#666;font-size:13px;margin:0 0 4px}
+.section .hint{color:#555;font-size:13px;margin:0 0 4px}
+.secContact{background:#e7f6ec;border-color:#2e9e5b}
+.secContact h3{color:#17663a}
+.secLink{background:#eaf4fc;border-color:#1d7fb8}
+.secLink h3{color:#155f89}
+.secChange{background:#fff0f6;border-color:#e7548c}
+.secChange h3{color:#b02a5e}
 .subhead{font-weight:700;font-size:14px;margin:12px 0 0}
 .wide{display:block;width:100%;text-align:center;margin:8px 0 0}
 button.wide,a.btn.wide{width:100%}
 button:disabled{background:#ddd!important;color:#888;cursor:not-allowed}
-.danger{border-top:2px solid #cfe6f2}
+.danger{background:#fdecec;border-color:#d9534f}
+.danger h3{color:#b03a2e}
 .name{font-weight:700;font-size:16px;margin-top:4px}
 .logo{display:block;width:190px;max-width:60vw;height:auto;margin:4px auto 0}
 h1{text-align:center}
@@ -134,6 +141,15 @@ h1{text-align:center}
 </div>
 </details>
 
+<details class="setupBox blockedBox" id="seatsBox">
+<summary>🪑 Appointment seats</summary>
+<p class="muted">How many customers can book the same time for each service.
+Layette 1 seat; Gear, Registry, and Furniture 2 seats each. Both Layette
+lengths share the Layette seats. Changes apply to future bookings only —
+existing appointments will not move.</p>
+<div id="seatsForm"><p class="muted">Loading…</p></div>
+</details>
+
 </div>
 </div>
 <script>
@@ -171,7 +187,8 @@ async function loadSlots(date,typeId,box,onPick,excludeId){
   const r=await call(body);
   if(!r.ok){box.innerHTML='<p class="muted">'+esc(r.error)+"</p>";return;}
   if(r.closed||!r.slots.length){box.innerHTML='<p class="muted">No times that day.</p>';return;}
-  r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";b.textContent=s.label;
+  r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";
+    b.textContent=s.label+(s.seatsTotal>1&&s.seatsLeft===1?" • 1 seat left":"");
     b.onclick=()=>{box.querySelectorAll(".slot").forEach(x=>x.style.background="");b.style.background="#bfe3f5";onPick(s.startsAt);};
     box.appendChild(b);});
 }
@@ -321,6 +338,42 @@ function renderBlockRules(rules,error){
     host.appendChild(row);
   });
 }
+function renderSeats(seats,error){
+  const host=$("seatsForm");host.innerHTML="";
+  if(error){host.innerHTML='<p class="muted">⚠️ Seats could not load.</p>';return;}
+  const cfg=seats||{layette:1,gear:2,registry:2,furniture:2};
+  const fields=[["layette","Layette seats"],["gear","Gear seats"],
+    ["registry","Registry seats"],["furniture","Furniture seats"]];
+  const row=document.createElement("div");row.className="row";
+  row.style.flexWrap="wrap";
+  fields.forEach(([key,label])=>{
+    const wrap=document.createElement("div");wrap.style.minWidth="120px";
+    const lab=document.createElement("label");lab.textContent=label;
+    lab.style.cssText="display:block;font-weight:700;font-size:14px;margin:10px 0 4px";
+    const inp=document.createElement("input");inp.type="number";
+    inp.min="1";inp.max="10";inp.step="1";inp.inputMode="numeric";
+    inp.id="seats-"+key;inp.value=cfg[key];inp.style.margin="0";
+    wrap.appendChild(lab);wrap.appendChild(inp);row.appendChild(wrap);
+  });
+  host.appendChild(row);
+  const save=document.createElement("button");save.type="button";
+  save.className="pink wide";save.textContent="Save seats";
+  save.onclick=async()=>{
+    const body={action:"staff-seat-settings",staffToken:token,
+      layetteSeats:Number($("seats-layette").value),
+      gearSeats:Number($("seats-gear").value),
+      registrySeats:Number($("seats-registry").value),
+      furnitureSeats:Number($("seats-furniture").value)};
+    if([body.layetteSeats,body.gearSeats,body.registrySeats,body.furnitureSeats]
+        .some(v=>!Number.isInteger(v)||v<1||v>10))
+      return show("Enter whole seats from 1 to 10 for each service.",false);
+    save.disabled=true;save.textContent="Saving…";
+    const x=await call(body);
+    show(x.ok?"Seats saved. They apply to future bookings only.":x.error,x.ok);
+    loadList();
+  };
+  host.appendChild(save);
+}
 async function loadList(){
   const r=await call({action:"staff-list",staffToken:token});
   if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
@@ -332,6 +385,7 @@ async function loadList(){
   // page, so staff do not see them every day (Mike Dec 24).
   renderMinchaBox(r.minchaBlocks||[],r.minchaSettings);
   renderBlockRules(r.blockRules||[],r.blockRulesError);
+  renderSeats(r.seatSettings,r.seatSettingsError);
   const items=r.appointments.map(a=>({at:a.startsAt,a}))
     .sort((x,y)=>String(x.at).localeCompare(String(y.at)));
   if(!items.length){box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
@@ -356,7 +410,7 @@ async function loadList(){
     c.innerHTML=h;
     if(a.status==="booked"){
       // 1) Contact the customer — the main job, first.
-      const contact=section(c,"1. Text / call customer","Text first. Copy buttons are for Ikeono.");
+      const contact=section(c,"1. Text / call customer","Text first. Copy buttons are for Ikeono.","secContact");
       if(a.phone){
         const sms=document.createElement("a");sms.className="btn wide";sms.textContent="📱 Text customer";
         sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.text||"");contact.appendChild(sms);
@@ -391,7 +445,7 @@ async function loadList(){
       }
       // 2) Customer's own link — copy it into the text.
       if(a.manageUrl){
-        const linkSec=section(c,"2. Customer link","Customer taps this link to confirm, move, cancel, or change type.");
+        const linkSec=section(c,"2. Customer link","Customer taps this link to confirm, move, cancel, or change type.","secLink");
         const copyLink=document.createElement("button");copyLink.className="wide";copyLink.textContent="🔗 Copy customer link";
         copyLink.type="button";
         copyLink.onclick=()=>copyText(a.manageUrl,"Change link copied.",copyLink);
@@ -401,7 +455,7 @@ async function loadList(){
         inp.onclick=()=>inp.select();linkSec.appendChild(inp);
       }
       // 3) Staff changes the appointment.
-      const change=section(c,"3. Change appointment","Only if the customer asks you to change it.");
+      const change=section(c,"3. Change appointment","Only if the customer asks you to change it.","secChange");
       const tLab=document.createElement("label");
       tLab.style.cssText="display:block;font-weight:700;font-size:14px;margin:4px 0 6px";
       tLab.textContent="Change appointment type / length (same start time)";
@@ -490,7 +544,8 @@ $("loginBtn").onclick=async()=>{
 async function enter(){
   $("loginUI").style.display="none";$("staffUI").style.display="block";
   const r=await call({action:"config"});types=r.types||[];
-  $("aType").innerHTML=types.map(t=>'<option value="'+t.id+'">'+esc(t.label)+"</option>").join("");
+  $("aType").innerHTML=types.map(t=>'<option value="'+t.id+'">'+esc(t.label)+
+    (t.seats?" ("+t.seats+(t.seats===1?" seat":" seats")+")":"")+"</option>").join("");
   const upd=()=>{addSlot=null;loadSlots($("aDate").value,$("aType").value,$("aSlots"),s=>addSlot=s);};
   $("aDate").onchange=upd;$("aType").onchange=upd;
   $("brDays").innerHTML=DAY_NAMES.map((d,i)=>
