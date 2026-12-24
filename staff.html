@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261224ip";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261224ip. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261224ipc";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261224ipc. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -39,6 +39,7 @@ h1{font-size:27px;text-align:center}.sub{text-align:center;color:#5b6b87;margin:
 .badge{display:inline-block;font-size:12px;font-weight:800;border-radius:8px;padding:3px 9px;margin-top:8px}
 .b-wait{background:#fef3c7;color:#92400e}.b-ok{background:#dcfce7;color:#14532d}
 .b-need{background:#ffe4e6;color:#9f1239}.b-info{background:#e0f2fe;color:#075985}
+.pos-badge{display:inline-block;background:#16a34a;color:#fff;font-weight:900;font-size:14px;border-radius:999px;padding:5px 12px;margin-top:4px;box-shadow:0 1px 4px rgba(22,163,74,.45)}
 .actions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
 .btn{flex:1;min-width:130px;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;text-align:center;text-decoration:none}
 .btn:disabled{opacity:.55}
@@ -428,6 +429,8 @@ function copyBtn(label,text,okMsg){
   return '<button class="btn white" data-copy="'+esc(text)+'" data-ok="'+esc(okMsg||"Copied.")+'">'+esc(label)+"</button>";
 }
 function enteredLine(x){
+  if(x&&(x.enteredInStore||x.enteredLabel==="Entered in Baby Central POS"))
+    return '<span class="pos-badge">Entered in Baby Central POS</span>';
   return x&&x.enteredLabel?esc(x.enteredLabel):"IP: not recorded";
 }
 function orderCard(o){
