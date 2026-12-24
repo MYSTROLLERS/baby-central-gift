@@ -17,7 +17,7 @@ h2{font-size:18px;margin:24px 0 10px}
 .type.sel{border-color:#e7548c;background:#fff5f9}
 input[type=date],input[type=text],input[type=tel],textarea,select{width:100%;padding:13px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px}
 .slots{display:flex;flex-wrap:wrap;gap:8px}
-.slot{border:2px solid #8ec9e8;background:#f2f9fd;border-radius:999px;padding:10px 16px;font-size:16px;cursor:pointer}
+.slot{border:2px solid #8ec9e8;background:#fff;border-radius:999px;padding:10px 16px;font-size:16px;cursor:pointer}
 .slot.sel{background:#1d7fb8;color:#fff;border-color:#1d7fb8}
 .big{display:block;width:100%;background:#e7548c;color:#fff;border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:700;cursor:pointer;margin-top:18px}
 .big:disabled{background:#ccc}
@@ -26,14 +26,14 @@ input[type=date],input[type=text],input[type=tel],textarea,select{width:100%;pad
 .confirmedBox{background:#e7f6ec;border:2px solid #2e9e5b;border-radius:12px;padding:14px 16px;margin:14px 0;font-size:17px;font-weight:700;color:#1e7a45;text-align:center}
 .cancelledBox{background:#fdecec;border:3px solid #c0392b;border-radius:14px;padding:18px 16px;margin:14px 0;font-size:20px;font-weight:800;color:#a93226;text-align:center}
 .cancelledBox span{display:block;font-size:15px;font-weight:400;color:#555;margin-top:6px}
-.moveBox{border:3px solid #1d7fb8;background:#f2f9fd;border-radius:16px;padding:18px;margin:22px 0}
+.moveBox{border:0;background:transparent;padding:0;margin:0}
 .moveBox h2{margin:0 0 6px;font-size:21px;color:#155f89}
 .moveBox .steps{margin:0 0 14px;color:#333;font-size:15px;line-height:1.5}
 .moveBox label{display:block;font-weight:700;margin:12px 0 6px}
 .movePick{border:2px dashed #8ec9e8;background:#fff;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:16px;text-align:center}
 .moveBtn{background:#1d7fb8}
-.changeTypeBox{border:3px solid #e7548c;background:#fff5f9;border-radius:16px;padding:18px;margin:22px 0;box-shadow:0 8px 24px rgba(231,84,140,.12)}
-.changeTypeBox h2{margin:0 0 6px;font-size:21px;color:#c2185b}
+.changeTypeBox{border:0;background:transparent;padding:0;margin:0}
+.changeTypeBox h2{margin:0 0 6px;font-size:21px;color:#155f89}
 .changeTypeBox .steps{margin:0 0 14px;color:#333;font-size:15px;line-height:1.5}
 .changeTypeBox label{display:block;font-weight:700;margin:12px 0 6px}
 .changeTypeBtn{background:#e7548c}
@@ -55,9 +55,13 @@ input[type=date],input[type=text],input[type=tel],textarea,select{width:100%;pad
 .movedCard{margin-top:16px}
 .movedCard .movedLead{font-size:18px;font-weight:700;color:#176b3c;margin:0}
 .movedCard .changeAgainBtn{background:#fff;color:#155f89;border:2px solid #1d7fb8}
-.manageCard{background:linear-gradient(180deg,#fff5f9,#f2f9fd);border:3px solid #f2b8d0;border-radius:22px;padding:26px 22px 22px;margin:18px 0 16px;text-align:center;box-shadow:0 10px 30px rgba(231,84,140,.14)}
-.manageIcon{width:76px;height:76px;margin:0 auto 12px;border-radius:50%;background:#fff;border:3px solid #f2b8d0;font-size:38px;line-height:72px}
-.manageEyebrow{font-size:13px;font-weight:800;letter-spacing:2px;color:#c2185b;margin:0 0 6px}
+.customerBox{background:#f2f9fd;border:3px solid #8ec9e8;border-radius:22px;padding:10px 22px 22px;margin:18px 0 16px;box-shadow:0 10px 30px rgba(29,127,184,.14)}
+.customerSection{border-top:2px solid #cfe6f2;padding:20px 0 6px;margin-top:18px}
+.customerSection>h2{margin:0 0 6px;font-size:21px;color:#155f89}
+.customerSection .hint{margin:0 0 12px;color:#333;font-size:15px;line-height:1.5}
+.manageCard{background:transparent;border:0;padding:16px 0 6px;margin:0;text-align:center}
+.manageIcon{width:76px;height:76px;margin:0 auto 12px;border-radius:50%;background:#fff;border:3px solid #8ec9e8;font-size:38px;line-height:72px}
+.manageEyebrow{font-size:13px;font-weight:800;letter-spacing:2px;color:#155f89;margin:0 0 6px}
 .manageWhat{font-size:24px;font-weight:800;margin:0 0 8px;line-height:1.3}
 .manageWhen{font-size:20px;font-weight:700;color:#155f89;margin:0 0 10px;line-height:1.4}
 .manageWho{font-size:17px;margin:0 0 4px}
@@ -65,7 +69,6 @@ input[type=date],input[type=text],input[type=tel],textarea,select{width:100%;pad
 .manageStatus{display:inline-block;margin-top:14px;padding:7px 18px;border-radius:999px;font-size:15px;font-weight:800;background:#e7f6ec;color:#1e7a45;border:2px solid #2e9e5b}
 .manageStatus.cancelled{background:#fdecec;color:#a93226;border-color:#c0392b}
 #confirmBtn{box-shadow:0 8px 20px rgba(46,158,91,.28);margin-top:4px}
-.moveBox{box-shadow:0 8px 24px rgba(29,127,184,.12)}
 .slot:hover{border-color:#1d7fb8}
 #cancelBtn{background:#fff;box-shadow:none}
 .bookNew{text-align:center;margin-top:18px}
@@ -111,6 +114,7 @@ Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
 </div>
 
 <div id="manageUI" style="display:none">
+<div class="customerBox" id="customerBox">
 <div class="manageCard" id="manageCard">
 <div class="manageIcon">📅</div>
 <p class="manageEyebrow">YOUR APPOINTMENT</p>
@@ -133,18 +137,22 @@ Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
 </div>
 </div>
 <div class="cancelledBox" id="cancelledBox" style="display:none">✕ Cancelled<span>This appointment was cancelled. Questions? Call/text 718-372-2229.</span></div>
+<div class="customerSection" id="confirmSection">
+<h2>1. ✓ Confirm my appointment</h2>
+<p class="hint">Tap the green button to tell us you are coming.</p>
 <button class="big confirm" id="confirmBtn">✓ Confirm my appointment</button>
 <div class="confirmedBox" id="confirmedBox" style="display:none">✓ Confirmed — see you then!</div>
-<div class="changeTypeBox" id="changeTypeBox">
-<h2>⏱ Change appointment type / length</h2>
+</div>
+<div class="customerSection changeTypeBox" id="changeTypeBox">
+<h2>2. ⏱ Change appointment type / length</h2>
 <p class="steps">Need more time? For example, change Layette from <b>1 Hr 30 Min</b> to <b>3 Hr</b>.<br>
 Your <b>start time stays the same</b>. We check the calendar first — if the longer time overlaps another appointment, <b>nothing changes</b> and we will tell you.</p>
 <label for="changeTypeSelect">New appointment type / length</label>
 <select id="changeTypeSelect"></select>
 <button class="big changeTypeBtn" id="changeTypeBtn" disabled>Change type / length (keep same start)</button>
 </div>
-<div class="moveBox" id="moveBox">
-<h2>↔ Move my appointment</h2>
+<div class="customerSection moveBox" id="moveBox">
+<h2>3. ↔ Move my appointment</h2>
 <p class="steps">1. Pick a new day.<br>2. Pick a new time.<br>3. Press <b>Confirm move</b>. Your appointment does not move until you press it.</p>
 <label for="mDate">New day</label>
 <input type="date" id="mDate">
@@ -153,8 +161,13 @@ Your <b>start time stays the same</b>. We check the calendar first — if the lo
 <div class="movePick" id="movePick">No new time picked yet.</div>
 <button class="big moveBtn" id="moveBtn" disabled>Confirm move</button>
 </div>
+<div class="customerSection" id="cancelSection">
+<h2>4. Cancel appointment</h2>
+<p class="hint">Only if you cannot come. You will be asked to confirm.</p>
 <button class="big ghost" id="cancelBtn">Cancel appointment</button>
+</div>
 <p class="bookNew"><a href="appointments.html?v=20261224booked2">Book a new appointment</a></p>
+</div>
 </div>
 </div>
 <script>
@@ -197,6 +210,8 @@ function showMoved(x,r,token){
   $("confirmBtn").style.display="none";
   $("confirmedBox").style.display="none";
   $("cancelBtn").style.display="none";
+  $("confirmSection").style.display="none";
+  $("cancelSection").style.display="none";
   $("manageWhen").textContent=x.when||"";
   $("manageStatus").textContent="✓ Moved";
   $("manageStatus").className="manageStatus";
@@ -271,6 +286,8 @@ async function initManage(token){
   $("moveBox").style.display=booked?"block":"none";
   $("changeTypeBox").style.display=booked?"block":"none";
   $("cancelBtn").style.display=booked?"block":"none";
+  $("confirmSection").style.display=booked?"block":"none";
+  $("cancelSection").style.display=booked?"block":"none";
   // Change type/length (keep same start, conflict-checked on server).
   const cfg=await call({action:"config"});types=cfg.types||[];
   const sel=$("changeTypeSelect");sel.innerHTML="";
@@ -316,6 +333,8 @@ async function initManage(token){
       $("changeTypeBox").style.display="none";
       $("confirmBtn").style.display="none";
       $("confirmedBox").style.display="none";
+      $("confirmSection").style.display="none";
+      $("cancelSection").style.display="none";
       $("cancelledBox").style.display="block";
       $("manageStatus").textContent="✕ Cancelled";
       $("manageStatus").className="manageStatus cancelled";
