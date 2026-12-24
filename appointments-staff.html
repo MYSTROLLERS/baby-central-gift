@@ -58,7 +58,7 @@ h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
 .queue h3{margin:0 0 8px;font-size:17px}
 button{border:0;border-radius:10px;padding:12px 16px;min-height:46px;font-size:15px;font-weight:600;cursor:pointer;margin:6px 6px 0 0;background:#1d7fb8;color:#fff;position:relative;z-index:2;pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:rgba(0,0,0,.15)}
 button:active{transform:scale(.97);filter:brightness(.92)}
-button.pink{background:#e7548c}button.grey{background:#eee;color:#333}button.red{background:#fff;color:#c0392b;border:2px solid #c0392b}
+button.pink{background:#e7548c}button.grey{background:#eee;color:#333}button.green{background:#2e9e5b;color:#fff}button.red{background:#fff;color:#c0392b;border:2px solid #c0392b}
 a.btn{display:inline-block;border-radius:10px;padding:12px 16px;min-height:46px;font-size:15px;font-weight:600;margin:6px 6px 0 0;background:#2e9e5b;color:#fff;text-decoration:none;position:relative;z-index:2;pointer-events:auto;touch-action:manipulation}
 input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px;background:#fff}
 .slots{display:flex;flex-wrap:wrap;gap:8px}.slot{background:#fff;color:#14587e;border:2px solid #8ec9e8;border-radius:999px}
@@ -80,6 +80,7 @@ input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radiu
 .secChange{background:#fff0f6;border-color:#e7548c}
 .secChange h3{color:#b02a5e}
 .subhead{font-weight:700;font-size:14px;margin:12px 0 0}
+.customerText{margin:8px 0 2px;min-height:110px;line-height:1.4;resize:vertical;background:#fff}
 .wide{display:block;width:100%;text-align:center;margin:8px 0 0}
 button.wide,a.btn.wide{width:100%}
 button:disabled{background:#ddd!important;color:#888;cursor:not-allowed}
@@ -217,6 +218,29 @@ function section(parent,title,hint,cls){
   const h=document.createElement("h3");h.textContent=title;d.appendChild(h);
   if(hint){const p=document.createElement("p");p.className="hint";p.textContent=hint;d.appendChild(p);}
   parent.appendChild(d);return d;
+}
+// Customer text staff can SEE, EDIT, and COPY (Mike Dec 24: "need to
+// update the text to the customer.. I cant copy it"). The text used to
+// exist only inside the Copy button / sms: link, and Copy text only
+// showed while a confirmation was waiting — transferred bookings had
+// no copy button at all. Now every booked card shows the full text in
+// an editable box; Copy copies the edited text, and the Text customer
+// / Text reminder link updates as staff type.
+function editableText(parent,heading,value,copyLabel,copiedLabel,smsLink,phone){
+  const sh=document.createElement("div");sh.className="subhead";
+  sh.textContent=heading;parent.appendChild(sh);
+  const ta=document.createElement("textarea");ta.className="customerText";
+  ta.rows=5;ta.value=value||"";ta.setAttribute("aria-label",heading);
+  parent.appendChild(ta);
+  if(smsLink&&phone){
+    const upd=()=>{smsLink.href="sms:+1"+phone+"&body="+encodeURIComponent(ta.value);};
+    ta.oninput=upd;upd();
+  }
+  const copy=document.createElement("button");copy.type="button";
+  copy.className="grey";copy.textContent=copyLabel;
+  copy.onclick=()=>copyText(ta.value,copiedLabel,copy);
+  parent.appendChild(copy);
+  return ta;
 }
 function renderMinchaBox(mincha,settings){
   const host=$("minchaBox");host.innerHTML="";
@@ -457,35 +481,38 @@ function renderAppointments(){
     if(a.status==="booked"){
       // 1) Contact the customer — the main job, first.
       const contact=section(c,"1. Text / call customer","Text first. Copy buttons are for Ikeono.","secContact");
+      let sms=null;
       if(a.phone){
-        const sms=document.createElement("a");sms.className="btn wide";sms.textContent="📱 Text customer";
+        sms=document.createElement("a");sms.className="btn wide";sms.textContent="📱 Text customer";
         sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.text||"");contact.appendChild(sms);
         const callA=document.createElement("a");callA.className="btn";callA.textContent="Call";callA.href="tel:+1"+a.phone;contact.appendChild(callA);
-        const copyPhone=document.createElement("button");copyPhone.type="button";copyPhone.className="grey";copyPhone.textContent="Copy phone #";
+        const copyPhone=document.createElement("button");copyPhone.type="button";copyPhone.className="green";copyPhone.textContent="Copy phone #";
         copyPhone.onclick=()=>copyText(a.phone,"Phone number copied: "+a.phone,copyPhone);
         contact.appendChild(copyPhone);
       }
-      if(a.textStatus==="manual_pending"){
-        const sh=document.createElement("div");sh.className="subhead";
-        sh.textContent="Confirmation text waiting — copy, paste in Ikeono, then mark sent:";
-        contact.appendChild(sh);
-        const copy=document.createElement("button");copy.type="button";copy.className="grey";copy.textContent="Copy text";
-        copy.onclick=()=>copyText(a.text||"","Text copied. Paste it in Ikeono, then tap Mark text sent.",copy);
-        contact.appendChild(copy);
-        const sent=document.createElement("button");sent.textContent="Mark text sent";
+      // Always show the customer text, editable + copyable — not only
+      // while a confirmation is waiting (transferred bookings had no
+      // copy button before).
+      editableText(contact,
+        a.textStatus==="manual_pending"
+          ? "Confirmation text waiting — edit if needed, copy, paste in Ikeono, then mark sent:"
+          : "Text to customer — edit if needed, then copy:",
+        a.text||"","Copy text",
+        "Text copied. Paste it in Ikeono, then tap Mark text sent.",
+        sms,a.phone);
+      if(a.textStatus!=="sent"){
+        const sent=document.createElement("button");sent.type="button";sent.textContent="Mark text sent";
         sent.onclick=async()=>{await call({action:"staff-mark-text-sent",staffToken:token,id:a.id});loadList();};
         contact.appendChild(sent);
       }
       if(a.reminderDue&&a.phone){
-        const sh=document.createElement("div");sh.className="subhead";
-        sh.textContent="Day-before reminder due:";
-        contact.appendChild(sh);
-        const smsR=document.createElement("a");smsR.className="btn";smsR.textContent="Text reminder";
+        const smsR=document.createElement("a");smsR.className="btn wide";smsR.textContent="Text reminder";
         smsR.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");contact.appendChild(smsR);
-        const copyR=document.createElement("button");copyR.type="button";copyR.className="grey";copyR.textContent="Copy reminder text";
-        copyR.onclick=()=>copyText(a.reminderText||"","Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",copyR);
-        contact.appendChild(copyR);
-        const sentR=document.createElement("button");sentR.textContent="Mark reminder sent";
+        editableText(contact,"Day-before reminder — edit if needed, then copy:",
+          a.reminderText||"","Copy reminder text",
+          "Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",
+          smsR,a.phone);
+        const sentR=document.createElement("button");sentR.type="button";sentR.textContent="Mark reminder sent";
         sentR.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
         contact.appendChild(sentR);
       }
@@ -565,12 +592,13 @@ function renderReminderQueue(appts){
     line.innerHTML="<b></b> · "+esc(a.when)+" · "+esc(a.phone);
     line.querySelector("b").textContent=a.name;
     box.appendChild(line);
-    const sms=document.createElement("a");sms.className="btn";sms.textContent="Text reminder";
+    const sms=document.createElement("a");sms.className="btn wide";sms.textContent="Text reminder";
     sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");box.appendChild(sms);
-    const copy=document.createElement("button");copy.type="button";copy.className="grey";copy.textContent="Copy reminder text";
-    copy.onclick=()=>copyText(a.reminderText||"","Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",copy);
-    box.appendChild(copy);
-    const sent=document.createElement("button");sent.textContent="Mark reminder sent";
+    editableText(box,"Reminder text — edit if needed, then copy:",
+      a.reminderText||"","Copy reminder text",
+      "Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",
+      sms,a.phone);
+    const sent=document.createElement("button");sent.type="button";sent.textContent="Mark reminder sent";
     sent.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
     box.appendChild(sent);
   });
