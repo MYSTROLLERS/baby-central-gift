@@ -189,7 +189,7 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
   if (!hours) return { closed: true, slots: [] as string[] };
   const dayStart = nyWallToUtc(dateStr, 0), dayEnd = dayStart + 36 * 3600_000;
   const busy = await busyRanges(dayStart, dayEnd, excludeId);
-  if (!busy) return null;
+  if (!busy) return { closed: false, slots: [] as string[], dbError: true };
   const now = Date.now();
   const slots: string[] = [];
   for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
@@ -389,7 +389,7 @@ Deno.serve(async (req: Request) => {
       case "health":
         return json(req, { ok: true, appointmentsConfigured: true,
           staffEmailConfigured: !!RESEND_API_KEY, notifyCount: NOTIFY_EMAILS.length,
-          customerEmail: false, customerText: "manual_pending" });
+          customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants" });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
           .map(([id, t]) => ({ id, ...t })), maxAheadDays: MAX_AHEAD_DAYS });
@@ -397,6 +397,7 @@ Deno.serve(async (req: Request) => {
         const res = await slotsFor(clean(b.date, 10), clean(b.typeId, 40),
           clean(b.excludeId, 40) || undefined);
         if (!res) return fail(req, "Pick a type and date.");
+        if ((res as any).dbError) return fail(req, "Times could not load. Please try again or call/text 718-372-2229.", 500);
         return json(req, { ok: true, ...res,
           slots: res.slots.map((s) => ({ startsAt: s, label: fmtTime(s) })) });
       }

@@ -60,7 +60,7 @@ const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
 let typeId=null, slot=null, types=[];
 const $=id=>document.getElementById(id);
 function show(text,ok){const m=$("msg");m.textContent=text;m.className="msg "+(ok?"ok":"err");m.style.display="block";m.scrollIntoView({behavior:"smooth",block:"center"});}
-async function call(body){const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
+async function call(body){try{const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return await r.json();}catch(e){return {ok:false,error:"Times could not load. Check your connection and try again."};}}
 function todayNY(){return new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 async function loadSlots(dateEl,boxEl,onPick){
   const date=dateEl.value; boxEl.innerHTML="";
@@ -81,7 +81,7 @@ async function initBook(){
     b.innerHTML="<b></b><span></span>";b.querySelector("b").textContent=t.label;b.querySelector("span").textContent=t.blurb;
     b.onclick=()=>{document.querySelectorAll(".type").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");typeId=t.id;slot=null;loadSlots($("date"),$("slots"),s=>slot=s);};
     $("types").appendChild(b);});
-  const d=$("date");d.min=todayNY();
+  const d=$("date");d.min=todayNY();d.value=new Date(Date.now()+864e5).toISOString().slice(0,10);
   const max=new Date(Date.now()+60*864e5);d.max=max.toISOString().slice(0,10);
   d.onchange=()=>{slot=null;loadSlots(d,$("slots"),s=>slot=s);};
   $("bookBtn").onclick=async()=>{
