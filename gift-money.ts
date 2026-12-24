@@ -6635,6 +6635,224 @@ async function txWebhook(req: Request, url: URL) {
 }
 // ===== END own-texting backend =====
 
+
+// ---------- Price Match (Mike Dec 23 2026) ----------
+// Customer submits from gift.mystrollers.com/price-match.html (linked
+// under the price on product pages). Staff get an email at
+// GIFT_NOTIFY_EMAILS (orders1@mystrollers.com) and the customer gets a
+// confirmation email. Staff approve/decline in the staff boxes Price
+// Match box; decline needs 1 of 12 reasons. Customer is emailed the
+// result: approve = matched price + PM-XXXXXX code good 7 days,
+// decline = the plain-words reason. Table: sql/price-match-migration.sql
+const PM_DECLINE_REASONS = [
+  "It is a different model.",
+  "It is a different color or size.",
+  "It is out of stock at the other store.",
+  "The other store is not an authorized dealer for this brand.",
+  "That price is from a marketplace or third-party seller, not the store itself.",
+  "That price is for clearance, open-box, or a floor sample.",
+  "That price needs a coupon or promo code.",
+  "That is a members-only or loyalty price.",
+  "With shipping added, their total is not lower than ours.",
+  "That sale already ended.",
+  "That is a bundle or free-gift deal, not the same offer.",
+  "We could not verify it — the link or photo was unclear. Please send it again.",
+];
+const pmCode = (prefix: string) => {
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const buf = new Uint8Array(6); crypto.getRandomValues(buf);
+  return prefix + [...buf].map((n) => chars[n % chars.length]).join("");
+};
+const pmCents = (v: unknown) => {
+  const n = Number(String(v ?? "").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+};
+const pmView = (r: any) => ({
+  id: r.id, code: r.public_code, status: r.status,
+  customerName: r.customer_name, customerCell: r.customer_cell,
+  customerEmail: r.customer_email, product: r.product_name,
+  productUrl: r.product_url, ourPrice: money(r.our_price_cents),
+  theirPrice: money(r.their_price_cents), theirStore: r.their_store,
+  theirLink: r.their_link, note: r.customer_note,
+  matchedPrice: r.matched_price_cents ? money(r.matched_price_cents) : null,
+  approvalCode: r.approval_code, codeExpiresAt: r.code_expires_at,
+  declineReason: r.decline_reason, declineNote: r.decline_note,
+  decidedBy: r.decided_by, decidedAt: r.decided_at,
+  archived: !!r.archived_at, createdAt: r.created_at,
+});
+async function pmEmail(to: string[], subject: string, lines: string[]) {
+  if (!RESEND_API_KEY || !to.length) return false;
+  return await sendResend({ from: GIFT_EMAIL_FROM, to,
+    ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+    subject, text: lines.join("\n"),
+    html: lines.map((l) => l ? `<p>${escHtml(l)}</p>` : "").join("") });
+}
+async function priceMatchSubmit(req: Request, b: any, ip: string) {
+  if (clean(b.website, 100)) return json(req, { ok: true }); // honeypot
+  if (await rateLimited(`price-match:${ip}`, 5))
+    return fail(req, "Too many requests. Please call Baby Central at 718-372-2229.", 429);
+  const name = clean(b.customerName, 80);
+  const cell = digits(b.customerCell);
+  const email = clean(b.customerEmail, 200).toLowerCase();
+  const product = clean(b.product, 200);
+  const productUrl = clean(b.productUrl, 500);
+  const ourCents = pmCents(b.ourPrice), theirCents = pmCents(b.theirPrice);
+  const theirStore = clean(b.theirStore, 120);
+  const theirLink = clean(b.theirLink, 500);
+  const note = cleanMessage(b.note, 500);
+  if (!name) return fail(req, "Please enter your name.");
+  if (cell.length !== 10) return fail(req, "Please enter your 10-digit cell number.");
+  if (!isEmail(email)) return fail(req, "Please enter your email so we can send the answer.");
+  if (!product) return fail(req, "Please enter the product name.");
+  if (!ourCents) return fail(req, "Please enter our price.");
+  if (!theirCents) return fail(req, "Please enter the other store's price.");
+  if (theirCents >= ourCents)
+    return fail(req, "That price is not lower than ours. If we made a mistake, call us at 718-372-2229.");
+  if (theirLink && !/^https?:\/\//i.test(theirLink))
+    return fail(req, "Please paste the full link to the other store's price, starting with https://");
+  if (!theirLink && !theirStore)
+    return fail(req, "Please paste the link to the other store's price, or write the store name.");
+  let row: any = null;
+  for (let i = 0; i < 5 && !row; i++) {
+    const { data, error } = await db.from("price_match_requests").insert({
+      public_code: pmCode("PMR-"), status: "waiting",
+      customer_name: name, customer_cell: cell, customer_email: email,
+      product_name: product, product_url: productUrl || null,
+      our_price_cents: ourCents, their_price_cents: theirCents,
+      their_store: theirStore || null, their_link: theirLink || null,
+      customer_note: note || null,
+    }).select("*").maybeSingle();
+    if (data) row = data;
+    else if (error && !String(error.message).includes("duplicate")) {
+      logDbError("price-match-submit", error); return fail(req, GENERIC, 500);
+    }
+  }
+  if (!row) return fail(req, GENERIC, 500);
+  await audit("price-match-submit", `price-match:${ip}`,
+    { code: row.public_code, ourCents, theirCents });
+  const staffOk = await pmEmail(GIFT_NOTIFY_EMAILS,
+    `Price Match Request — ${product} — ${money(ourCents)} → ${money(theirCents)} (${row.public_code})`,
+    ["A customer asked us to match a price. It is waiting in the staff Price Match box.",
+     "", `Product: ${product}`,
+     `Our price: ${money(ourCents)}  Their price: ${money(theirCents)}`,
+     `Customer: ${name} · ${cell} · ${email}`,
+     ...(theirStore ? [`Other store: ${theirStore}`] : []),
+     ...(theirLink ? [`Their link: ${theirLink}`] : []),
+     ...(productUrl ? [`Our product page: ${productUrl}`] : []),
+     ...(note ? [`Customer note: ${note}`] : []),
+     "", "Approve or decline here: https://gift.mystrollers.com/staff.html"]);
+  const custOk = await pmEmail([email],
+    `We got your price match request — Baby Central (${row.public_code})`,
+    [`Hi ${name.split(" ")[0]},`, "",
+     "Thank you. We got your price match request and we are checking it.",
+     `Product: ${product}`,
+     `Our price: ${money(ourCents)}  Price you found: ${money(theirCents)}`,
+     "", "We will email you the answer. Same item and color, brand new, " +
+     "in stock at an authorized U.S. store. No clearance, open-box, coupons, " +
+     "or marketplace sellers.",
+     "", "Questions? Call Baby Central at 718-372-2229.",
+     "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223"]);
+  if (!staffOk) await emailFailureAlert(`price-match-staff:${row.public_code}`,
+    `Price match staff email ${row.public_code}`);
+  return json(req, { ok: true, code: row.public_code, emailSent: custOk,
+    message: "Thank you! We got your request. We will email you the answer." });
+}
+async function staffPriceMatchList(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const { data, error } = await db.from("price_match_requests").select("*")
+    .order("created_at", { ascending: false }).limit(100);
+  if (error) { logDbError("staff-price-match-list", error); return fail(req, GENERIC, 500); }
+  const rows = data ?? [];
+  return json(req, { ok: true, requests: rows.map(pmView),
+    waiting: rows.filter((r: any) => r.status === "waiting" && !r.archived_at).length,
+    declineReasons: PM_DECLINE_REASONS });
+}
+async function staffPriceMatchDecide(req: Request, b: any, ip: string, approve: boolean) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const id = clean(b.requestId, 60);
+  const { data: row } = await db.from("price_match_requests").select("*")
+    .eq("id", id).maybeSingle();
+  if (!row) return fail(req, "Request not found.", 404);
+  if (row.status !== "waiting")
+    return fail(req, `Already ${row.status} by ${row.decided_by ?? "staff"}. Refresh the page.`);
+  const now = new Date().toISOString();
+  let update: any, subject: string, lines: string[];
+  if (approve) {
+    const matched = pmCents(b.matchedPrice) || row.their_price_cents;
+    if (matched <= 0 || matched > row.our_price_cents)
+      return fail(req, "Matched price must be lower than or equal to our price.");
+    const code = pmCode("PM-");
+    const expires = new Date(Date.now() + 7 * 86400_000).toISOString();
+    update = { status: "approved", matched_price_cents: matched,
+      approval_code: code, code_expires_at: expires,
+      decided_by: staff.name, decided_at: now, archived_at: null, updated_at: now };
+    subject = `Price match approved — ${row.product_name} — ${money(matched)} (${code})`;
+    lines = [`Hi ${clean(row.customer_name, 80).split(" ")[0]},`, "",
+      "Good news! We matched the price.",
+      `Product: ${row.product_name}`,
+      `Your price: ${money(matched)} (was ${money(row.our_price_cents)})`,
+      `Your code: ${code}`,
+      `Good for 7 days, until ${receiptDate(expires)}.`,
+      "Show this email and code in the store, or call us to order: 718-372-2229.",
+      "", "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223"];
+  } else {
+    const idx = Number(b.reasonIndex);
+    if (!Number.isInteger(idx) || idx < 1 || idx > PM_DECLINE_REASONS.length)
+      return fail(req, "Pick 1 of the 12 decline reasons first.");
+    const reason = PM_DECLINE_REASONS[idx - 1];
+    const note = cleanMessage(b.declineNote, 500);
+    update = { status: "declined", decline_reason: reason,
+      decline_note: note || null, decided_by: staff.name,
+      decided_at: now, archived_at: null, updated_at: now };
+    subject = `About your price match request — Baby Central (${row.public_code})`;
+    lines = [`Hi ${clean(row.customer_name, 80).split(" ")[0]},`, "",
+      "Thank you for asking. We checked your price match request.",
+      `Product: ${row.product_name}`,
+      `Our price: ${money(row.our_price_cents)}  Price you found: ${money(row.their_price_cents)}`,
+      "", `We cannot match this one: ${reason}`,
+      ...(note ? [note] : []),
+      "", "If you have a different link, send it and we will check again. " +
+      "Or call us at 718-372-2229 — we are happy to help.",
+      "", "Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223"];
+  }
+  const { data: claimed, error } = await db.from("price_match_requests")
+    .update(update).eq("id", id).eq("status", "waiting").select("*").maybeSingle();
+  if (error) { logDbError("staff-price-match-decide", error); return fail(req, GENERIC, 500); }
+  if (!claimed) return fail(req, "Already decided. Refresh the page.");
+  await audit(approve ? "price-match-approved" : "price-match-declined",
+    `price-match-audit:${ip}`, { code: row.public_code, by: staff.name });
+  const sent = await pmEmail([row.customer_email], subject, lines);
+  if (!sent) await emailFailureAlert(`price-match-customer:${row.public_code}`,
+    `Price match customer email ${row.public_code}`);
+  return json(req, { ok: true, request: pmView(claimed), emailSent: sent,
+    message: approve
+      ? `Approved ✓ Code ${claimed.approval_code}, ${money(claimed.matched_price_cents)}.` +
+        (sent ? " Customer emailed." : " Customer email did NOT send — call them.")
+      : "Declined. " + (sent ? "Customer emailed the reason."
+        : "Customer email did NOT send — call them.") });
+}
+async function staffPriceMatchArchive(req: Request, b: any, ip: string, archive: boolean) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const id = clean(b.requestId, 60);
+  const { data: row } = await db.from("price_match_requests").select("*")
+    .eq("id", id).maybeSingle();
+  if (!row) return fail(req, "Request not found.", 404);
+  if (archive && row.status === "waiting")
+    return fail(req, "This request is still waiting. Approve or decline it first, then archive.");
+  const { data, error } = await db.from("price_match_requests").update({
+    archived_at: archive ? new Date().toISOString() : null,
+    archived_by: archive ? staff.name : null,
+    updated_at: new Date().toISOString(),
+  }).eq("id", id).select("*").maybeSingle();
+  if (error) { logDbError("staff-price-match-archive", error); return fail(req, GENERIC, 500); }
+  return json(req, { ok: true, request: pmView(data),
+    message: archive ? "Archived. Hidden unless Show archived is on."
+      : "Moved back to the list." });
+}
+
 // ---------- main ----------
 Deno.serve(async (req: Request) => {
   const ip = clientIp(req);
@@ -6688,6 +6906,7 @@ Deno.serve(async (req: Request) => {
         groupEmbeddedCardConfigured: true,
         groupChipAmountsConfigured: true,
         groupWhoPendingConfigured: true,
+        priceMatchConfigured: true,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
@@ -6707,6 +6926,12 @@ Deno.serve(async (req: Request) => {
       case "staff-text-special-save":
       case "staff-text-special-send":
       case "staff-text-optouts": return await staffText(req, b, ip);
+      case "price-match-submit": return await priceMatchSubmit(req, b, ip);
+      case "staff-price-match-list": return await staffPriceMatchList(req, b, ip);
+      case "staff-price-match-approve": return await staffPriceMatchDecide(req, b, ip, true);
+      case "staff-price-match-decline": return await staffPriceMatchDecide(req, b, ip, false);
+      case "staff-price-match-archive": return await staffPriceMatchArchive(req, b, ip, true);
+      case "staff-price-match-unarchive": return await staffPriceMatchArchive(req, b, ip, false);
       case "birth-notify": return await birthNotify(req, b, ip);
       case "staff-birth-list": return await staffBirthList(req, b, ip);
       case "staff-birth-approve": return await staffBirthApprove(req, b, ip);

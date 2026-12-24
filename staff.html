@@ -114,6 +114,11 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div class="vtitle">💵 Payment seen</div><p class="vsub">Money goes in only after staff see Zelle / Venmo.</p>
 <div id="payList"></div></section>
 
+<section class="view" id="v-pricematch"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🏷️ Price Match</div><p class="vsub">Customer found it cheaper. Tap their link to check. Approve = customer gets an email with the matched price and a PM code good 7 days. Decline = pick 1 of 12 reasons, customer gets that reason by email.</p>
+<label class="check"><input type="checkbox" id="showArchivedPm"> Show archived</label>
+<div id="pmList"></div></section>
+
 <section class="view" id="v-balance"><button class="back" onclick="go('home')">← All boxes</button>
 <div class="vtitle">🔎 Check balance</div><p class="vsub">Last name OR phone number. No need for both.</p>
 <input id="balLast" placeholder="Last name, like Cohen" autocomplete="off">
@@ -145,8 +150,9 @@ const $=(id)=>document.getElementById(id);
 const DEMO=new URLSearchParams(location.search).has("demo");
 const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
 let staffToken="",expiresAt=0,lockTimer=null;
-let DATA={orders:[],groups:[],births:[],registries:[],regStats:null};
-let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false;
+let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[]};
+const PM_REASONS=["Different model","Different color or size","Out of stock at the other store","Not an authorized dealer","Marketplace / third-party seller","Clearance, open-box, or floor sample","Price needs a coupon or promo code","Members-only / loyalty price","With shipping, their total is not lower","That sale already ended","Bundle or free-gift deal — not the same offer","Cannot verify — link/photo unclear, please resend"];
+let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false,showArchivedPm=false;
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const moneyNum=(t)=>{const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;};
 const fmtDate=(v)=>{const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");};
@@ -228,6 +234,7 @@ function demoData(){
      whatsappPermission:false,welcomeText:true,duplicateWarning:"",error:"",archived:true,
      archivedBy:"Mike",archivedAt:now,
      couponCode:"BABY-022027-1010",coupon:"$10",couponStatus:"active",couponExpiresAt:"2027-02-20",createdAt:now}],
+   priceMatch:[{id:"pm1",code:"PMR-DEMO01",status:"waiting",customerName:"Sarah Cohen",customerCell:"9175554821",customerEmail:"sarah@example.com",product:"Chicco Close to You SE Bassinet - Charcoal",productUrl:"",ourPrice:"$249.99",theirPrice:"$199.99",theirStore:"Other Store",theirLink:"https://example.com/item",note:"",matchedPrice:null,approvalCode:null,declineReason:null,archived:false,createdAt:now}],
    registries:[{code:"DEMO01",parents:"Allison Y.",dueDate:"2026-12-25",archived:false,
      wantedQty:21,purchasedQty:8,neededQty:13,totalCents:172000,purchasedCents:64000}],
    regStats:{registries:1}};
@@ -247,6 +254,16 @@ function demoApi(action,body){
   if(action==="staff-groups")return Promise.resolve({ok:true,groups:D.groups});
   if(action==="staff-birth-list")
     return Promise.resolve({ok:true,mode:"live",waiting:D.births.filter(b=>!b.archived&&birthWaiting(b)).length,announcements:D.births});
+  if(action==="staff-price-match-list")
+    return Promise.resolve({ok:true,requests:D.priceMatch,waiting:D.priceMatch.filter(r=>r.status==="waiting"&&!r.archived).length});
+  const pm=D.priceMatch.find(r=>r.id===body.requestId);
+  if(pm&&action==="staff-price-match-approve"){pm.status="approved";pm.matchedPrice=pm.theirPrice;pm.approvalCode="PM-DEMO01";pm.decidedBy="Mike";
+    return Promise.resolve({ok:true,message:"Approved ✓ Code PM-DEMO01. Customer emailed. (demo)"});}
+  if(pm&&action==="staff-price-match-decline"){if(!body.reasonIndex)return Promise.reject(new Error("Pick 1 of the 12 decline reasons first."));
+    pm.status="declined";pm.declineReason=PM_REASONS[body.reasonIndex-1];pm.decidedBy="Mike";
+    return Promise.resolve({ok:true,message:"Declined. Customer emailed the reason. (demo)"});}
+  if(pm&&action==="staff-price-match-archive"){if(pm.status==="waiting")return Promise.reject(new Error("Still waiting. Approve or decline first."));pm.archived=true;}
+  if(pm&&action==="staff-price-match-unarchive")pm.archived=false;
   if(action==="staff-registries")
     return Promise.resolve({ok:true,stats:D.regStats,registries:D.registries});
   if(action==="staff-balance-lookup")
@@ -330,6 +347,7 @@ $("refreshBtn").onclick=()=>loadAll();
 $("showArchivedOrders").onchange=(e)=>{showArchivedOrders=e.target.checked;renderAll();};
 $("showArchivedBirths").onchange=(e)=>{showArchivedBirths=e.target.checked;renderAll();};
 $("showArchivedGroups").onchange=(e)=>{showArchivedGroups=e.target.checked;renderAll();};
+$("showArchivedPm").onchange=(e)=>{showArchivedPm=e.target.checked;renderAll();};
 /* ---------- load + counts ---------- */
 const singles=()=>DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived);
 const groupCanArchive=(g)=>moneyNum(g.collected)<=0||g.status==="completed";
@@ -357,15 +375,17 @@ function counts(){
     texts=DATA.orders.filter(textWaiting).length,
     orders=singles().filter(o=>o.status==="manual_pending"||stuck(o)).length,
     groups=openGroups().length,tv=DATA.births.filter(tvWaiting).length,
-    needs=pay+birth+texts+DATA.orders.filter(stuck).length+groups+tv;
-  return {needs,orders,groups,birth,texts,pay,tv};
+    pm=DATA.priceMatch.filter(r=>r.status==="waiting"&&!r.archived).length,
+    needs=pay+birth+texts+DATA.orders.filter(stuck).length+groups+tv+pm;
+  return {needs,orders,groups,birth,texts,pay,tv,pm};
 }
 async function loadAll(){
   const jobs=[["orders",api("staff-search",{query:"",status:"",showArchived:false})],
     ["archivedOrders",api("staff-search",{query:"",status:"",archivedOnly:true})],
     ["groups",api("staff-groups",{showArchived:true})],
     ["births",api("staff-birth-list",{mode:"live"})],
-    ["registries",api("staff-registries",{query:""})]];
+    ["registries",api("staff-registries",{query:""})],
+    ["priceMatch",api("staff-price-match-list",{})]];
   const res=await Promise.allSettled(jobs.map(j=>j[1]));
   const errs=[];
   res.forEach((r,i)=>{
@@ -378,7 +398,8 @@ async function loadAll(){
       if(k==="groups")DATA.groups=d.groups||[];
       if(k==="births")DATA.births=d.announcements||[];
       if(k==="registries"){DATA.registries=d.registries||[];DATA.regStats=d.stats||null;}
-    }else{const lbl={orders:"Gift orders",archivedOrders:"Archived gifts",groups:"Group gifts",births:"Birth approvals",registries:"Gift Registry"}[jobs[i][0]]||jobs[i][0];errs.push(lbl+": "+(r.reason&&r.reason.message||"load failed"));}
+      if(k==="priceMatch")DATA.priceMatch=d.requests||[];
+    }else{const lbl={orders:"Gift orders",archivedOrders:"Archived gifts",groups:"Group gifts",births:"Birth approvals",registries:"Gift Registry",priceMatch:"Price Match"}[jobs[i][0]]||jobs[i][0];errs.push(lbl+": "+(r.reason&&r.reason.message||"load failed"));}
   });
   if(errs.some(m=>/expired|Log in/i.test(m))){logout(true);return;}
   if(errs.length)show("err","Some boxes did not load: "+errs.join(" · "));
@@ -593,6 +614,39 @@ function tvCard(r){
     ' · born '+esc(fmtDate(r.birthDate))+' · parents said YES to TV</div>'+badge+
     '<div class="actions">'+a.join("")+"</div></div>";
 }
+function pmCard(r){
+  const badge=r.status==="approved"?'<span class="badge b-ok">APPROVED ✓ '+esc(r.approvalCode||"")+" · "+esc(r.matchedPrice||"")+"</span>"
+    :r.status==="declined"?'<span class="badge b-need">DECLINED</span>'
+    :'<span class="badge b-wait">WAITING — CHECK THEIR LINK</span>';
+  let h='<div class="card"><div class="row1"><span class="name">🏷️ '+esc(r.product)+
+    '</span><span class="amt">'+esc(r.ourPrice)+" → "+esc(r.theirPrice)+"</span></div>"+
+    '<div class="meta">'+esc(r.customerName)+" · "+esc(r.customerCell)+" · "+esc(r.customerEmail)+
+    "<br>"+esc(r.code)+" · "+esc(when(r.createdAt))+
+    (r.theirStore?"<br>Other store: "+esc(r.theirStore):"")+
+    (r.note?"<br>Customer note: "+esc(r.note):"")+
+    (r.decidedBy?"<br>Decided by "+esc(r.decidedBy):"")+
+    (r.declineReason?"<br>Reason: "+esc(r.declineReason):"")+
+    (r.archived?"<br>Archived":"")+"</div>"+badge;
+  const a=[];
+  if(r.theirLink)a.push('<a class="btn white" target="_blank" rel="noopener" href="'+esc(r.theirLink)+'">Open their price ↗</a>');
+  if(r.productUrl)a.push('<a class="btn white" target="_blank" rel="noopener" href="'+esc(r.productUrl)+'">Our product page ↗</a>');
+  if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
+  if(r.status==="waiting"){
+    h+='<label>Decline reason (pick 1 of 12)</label><select id="pmReason-'+esc(r.id)+
+      '" style="width:100%;font-size:16px;padding:13px;border:2px solid #f3d7e4;border-radius:12px;background:#fff">'+
+      '<option value="">— pick a reason to decline —</option>'+
+      PM_REASONS.map((t,i)=>'<option value="'+(i+1)+'">'+(i+1)+". "+esc(t)+"</option>").join("")+"</select>"+
+      '<input id="pmNote-'+esc(r.id)+'" placeholder="Extra note to customer (optional)" style="margin-top:10px">'+
+      '<div class="actions">'+
+      '<button class="btn green" data-pm-approve="'+esc(r.id)+'" data-confirm="Approve price match? Customer gets an email: '+esc(r.product)+" at "+esc(r.theirPrice)+' with a PM code good 7 days.">Approve '+esc(r.theirPrice)+" ✓</button>"+
+      '<button class="btn pinkb" data-pm-decline="'+esc(r.id)+'">Decline</button></div>';
+  }else{
+    h+='<div class="actions">'+(r.archived
+      ?'<button class="btn white" data-act="staff-price-match-unarchive" data-pmid="'+esc(r.id)+'">Unarchive</button>'
+      :'<button class="btn grey" data-act="staff-price-match-archive" data-pmid="'+esc(r.id)+'">Archive</button>')+"</div>";
+  }
+  return h+"</div>";
+}
 function payCard(t){
   if(t.kind==="order")return orderCard(t.o);
   const g=t.g,c=t.c;
@@ -623,6 +677,7 @@ function renderAll(){
     box("tv","blue","📺","Babies TV","Show birth babies on store TV",c.tv)+
     box("texts","yel","💬","Text waiting","Text customer by hand, then tap Done",c.texts)+
     box("pay","pink","💵","Payment seen","Check Zelle / Venmo arrived",c.pay)+
+    box("pricematch","yel","🏷️","Price Match","Found it cheaper? Approve or decline",c.pm)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
     box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
       DATA.regStats?DATA.regStats.registries:null)+
@@ -635,6 +690,7 @@ function renderAll(){
     ...DATA.births.filter(tvWaiting).map(tvCard),
     ...DATA.orders.filter(textWaiting).map(orderCard),
     ...DATA.orders.filter(stuck).map(orderCard),
+    ...DATA.priceMatch.filter(r=>r.status==="waiting"&&!r.archived).map(pmCard),
     ...openGroups().map(groupCard)];
   $("needsList").innerHTML=needsHtml.length?needsHtml.join(""):empty("All done ✓ Nothing waiting.");
   const ord=DATA.orders.filter(o=>o.paymentMethod!=="group"&&(showArchivedOrders||!o.archived));
@@ -650,6 +706,8 @@ function renderAll(){
     tvSec("📺 On TV",tvRows.filter(r=>tvStatusOf(r)==="on"))+
     tvSec("🙈 Hidden",tvRows.filter(r=>tvStatusOf(r)==="hidden")))||
     empty("No TV babies yet. When parents say YES to TV on the birth form, they wait here.");
+  const pmRows=DATA.priceMatch.filter(r=>showArchivedPm||!r.archived);
+  $("pmList").innerHTML=pmRows.length?pmRows.map(pmCard).join(""):empty("No price match requests.");
   const tx=DATA.orders.filter(textWaiting);
   $("textsList").innerHTML=tx.length?tx.map(orderCard).join(""):empty("No texts waiting ✓");
   const pay=payTasks();
@@ -717,6 +775,15 @@ document.addEventListener("click",async(e)=>{
     delete close.dataset.armed;
     runAction("staff-group-close",{groupId:close.dataset.close},close);return;
   }
+  const pmA=e.target.closest("[data-pm-approve]");
+  if(pmA){if(pmA.dataset.confirm&&!confirm(pmA.dataset.confirm))return;
+    runAction("staff-price-match-approve",{requestId:pmA.dataset.pmApprove},pmA);return;}
+  const pmD=e.target.closest("[data-pm-decline]");
+  if(pmD){const sel=$("pmReason-"+pmD.dataset.pmDecline);
+    if(!sel||!sel.value){show("err","Pick 1 of the 12 decline reasons first.");return;}
+    if(!confirm("Decline with reason: "+sel.options[sel.selectedIndex].text+"? Customer gets this reason by email."))return;
+    runAction("staff-price-match-decline",{requestId:pmD.dataset.pmDecline,
+      reasonIndex:Number(sel.value),declineNote:($("pmNote-"+pmD.dataset.pmDecline)||{}).value||""},pmD);return;}
   const b=e.target.closest("[data-act]");
   if(!b)return;
   if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;
@@ -728,6 +795,7 @@ document.addEventListener("click",async(e)=>{
   if(b.dataset.tvstatus)body.tvStatus=b.dataset.tvstatus;
   if(b.dataset.channel)body.channel=b.dataset.channel;
   if(b.dataset.target)body.target=b.dataset.target;
+  if(b.dataset.pmid)body.requestId=b.dataset.pmid;
   if(b.dataset.target==="parents"){
     body.staffConfirmedParents=true;
     if(!b.dataset.cell){

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Price Match — Baby Central</title>
+<meta name="description" content="Found it cheaper? Baby Central matches the price. Same item and color, brand new, in stock at an authorized U.S. store.">
+<style>
+*{box-sizing:border-box;margin:0;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+body{background:#fff8fb;color:#26324a}
+.stripes{height:12px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#7fc8e8 44px 88px,#f9d976 88px 132px,#9fe3c0 132px 176px)}
+.wrap{max-width:640px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:30px;text-align:center;line-height:1.2}
+.sub{text-align:center;color:#5b6b87;margin:8px 0 18px;line-height:1.5}
+.card{background:#fff;border:2px solid #f3d7e4;border-radius:18px;padding:18px}
+label{display:block;font-weight:800;margin:14px 0 6px}
+input,textarea{width:100%;font-size:17px;padding:14px;border:2px solid #f3d7e4;border-radius:12px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.btn{width:100%;border:0;border-radius:12px;padding:16px;font-size:18px;font-weight:800;cursor:pointer;background:#e85d92;color:#fff;margin-top:18px}
+.btn:disabled{opacity:.55}
+.msg{border-radius:12px;padding:13px;margin:14px 0;display:none;line-height:1.45;font-weight:700}
+.msg.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f}
+.msg.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
+.rules{color:#5b6b87;line-height:1.6;margin-top:16px;font-size:14.5px}
+.foot{text-align:center;color:#5b6b87;margin-top:22px;line-height:1.6}
+.hp{position:absolute;left:-9999px}
+</style></head><body><div class="stripes"></div><div class="wrap">
+<h1>🏷️ Found it cheaper?<br>We match the price.</h1>
+<p class="sub">Show us the price. We check it. We match it.<br>We email you the answer.</p>
+<div id="msg" class="msg"></div>
+<form class="card" id="form">
+  <label>Product</label><input id="product" required placeholder="Product name">
+  <div class="row">
+    <div><label>Our price ($)</label><input id="ourPrice" required inputmode="decimal" placeholder="249.99"></div>
+    <div><label>Their price ($)</label><input id="theirPrice" required inputmode="decimal" placeholder="199.99"></div>
+  </div>
+  <label>Link to their price</label><input id="theirLink" inputmode="url" placeholder="https://…">
+  <label>Other store name</label><input id="theirStore" placeholder="Store name (if no link)">
+  <label>Your name</label><input id="customerName" required autocomplete="name">
+  <label>Your cell</label><input id="customerCell" required inputmode="tel" autocomplete="tel" placeholder="718-555-1234">
+  <label>Your email (we send the answer here)</label><input id="customerEmail" required type="email" autocomplete="email">
+  <label>Note (optional)</label><textarea id="note" rows="2"></textarea>
+  <input class="hp" id="website" tabindex="-1" autocomplete="off">
+  <button class="btn" id="sendBtn" type="submit">Send price match request</button>
+  <p class="rules">Same item and color, brand new, in stock at an authorized U.S. store.
+  No clearance, open-box, coupons, or marketplace sellers. If approved, you get an
+  email with the matched price and a code good for 7 days.</p>
+</form>
+<p class="foot">Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223<br>
+<a href="tel:+17183722229">718-372-2229</a></p>
+</div>
+<script src="config.js"></script>
+<script>
+"use strict";
+const CFG=window.GIFT_CONFIG||{apiBase:"https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money"};
+const $=(id)=>document.getElementById(id);
+const q=new URLSearchParams(location.search);
+if(q.get("product"))$("product").value=q.get("product");
+if(q.get("price"))$("ourPrice").value=q.get("price").replace(/[^0-9.]/g,"");
+const productUrl=q.get("url")||"";
+function show(kind,text){const m=$("msg");m.className="msg "+kind;m.textContent=text;m.style.display="block";
+  m.scrollIntoView({behavior:"smooth",block:"center"});}
+$("form").addEventListener("submit",async(e)=>{
+  e.preventDefault();
+  const btn=$("sendBtn");btn.disabled=true;btn.textContent="Sending…";
+  try{
+    const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"price-match-submit",
+        product:$("product").value,ourPrice:$("ourPrice").value,theirPrice:$("theirPrice").value,
+        theirLink:$("theirLink").value,theirStore:$("theirStore").value,
+        customerName:$("customerName").value,customerCell:$("customerCell").value,
+        customerEmail:$("customerEmail").value,note:$("note").value,
+        website:$("website").value,productUrl})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||d.ok===false)throw new Error(d.error||"Something went wrong. Please call 718-372-2229.");
+    $("form").style.display="none";
+    show("ok","✓ "+(d.message||"Thank you! We got your request.")+
+      (d.code?" Your request number is "+d.code+".":"")+
+      " Check your email for confirmation.");
+  }catch(err){show("err",err.message);btn.disabled=false;btn.textContent="Send price match request";}
+});
+</script></body></html>
