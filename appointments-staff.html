@@ -16,9 +16,10 @@ h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
 .badge.confirmed{background:#2e9e5b;color:#fff;font-size:14px;padding:4px 12px}
 .queue{background:#fff8e6;border:2px solid #e8c96a;border-radius:14px;padding:14px 16px;margin:0 0 14px}
 .queue h3{margin:0 0 8px;font-size:17px}
-button{border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;cursor:pointer;margin:6px 6px 0 0;background:#1d7fb8;color:#fff}
+button{border:0;border-radius:10px;padding:12px 16px;min-height:46px;font-size:15px;font-weight:600;cursor:pointer;margin:6px 6px 0 0;background:#1d7fb8;color:#fff;position:relative;z-index:2;pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:rgba(0,0,0,.15)}
+button:active{transform:scale(.97);filter:brightness(.92)}
 button.pink{background:#e7548c}button.grey{background:#eee;color:#333}button.red{background:#fff;color:#c0392b;border:2px solid #c0392b}
-a.btn{display:inline-block;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;margin:6px 6px 0 0;background:#2e9e5b;color:#fff;text-decoration:none}
+a.btn{display:inline-block;border-radius:10px;padding:12px 16px;min-height:46px;font-size:15px;font-weight:600;margin:6px 6px 0 0;background:#2e9e5b;color:#fff;text-decoration:none;position:relative;z-index:2;pointer-events:auto;touch-action:manipulation}
 input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px;background:#fff}
 .slots{display:flex;flex-wrap:wrap;gap:8px}.slot{background:#f2f9fd;color:#14587e;border:2px solid #8ec9e8;border-radius:999px}
 .msg{border-radius:12px;padding:13px 15px;margin:12px 0;display:none}.ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
@@ -75,6 +76,26 @@ const $=id=>document.getElementById(id);
 function show(t,ok){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"err");m.style.display="block";}
 async function call(body,api){const r=await fetch(api||API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
 const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;");
+// Copy that always gives feedback. Clipboard API can be blocked/hang in
+// some browsers/panels with no error shown — that looked like the button
+// "can't be pressed". Synchronous textarea copy runs inside the tap.
+function copyText(value,label,btn){
+  const done=()=>{show(label,true);
+    if(btn){const old=btn.textContent;btn.textContent="Copied ✓";
+      setTimeout(()=>btn.textContent=old,1800);}};
+  try{
+    const t=document.createElement("textarea");t.value=value;
+    t.style.position="fixed";t.style.top="0";t.style.opacity="0";
+    document.body.appendChild(t);t.focus();t.select();
+    t.setSelectionRange(0,value.length);
+    const ok=document.execCommand("copy");t.remove();
+    if(ok)return done();
+  }catch(e){}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(value).then(done).catch(()=>{
+      prompt("Copy this:",value);});
+  }else prompt("Copy this:",value);
+}
 async function loadSlots(date,typeId,box,onPick){
   box.innerHTML=""; if(!date||!typeId)return;
   const r=await call({action:"availability",date,typeId});
@@ -114,7 +135,8 @@ async function loadList(){
       const inp=document.createElement("input");inp.readOnly=true;inp.value=a.manageUrl;
       inp.onclick=()=>inp.select();box.appendChild(inp);
       const copyLink=document.createElement("button");copyLink.className="grey";copyLink.textContent="Copy link";
-      copyLink.onclick=async()=>{await navigator.clipboard.writeText(a.manageUrl);show("Change link copied.",true);};
+      copyLink.type="button";
+      copyLink.onclick=()=>copyText(a.manageUrl,"Change link copied.",copyLink);
       box.appendChild(copyLink);c.appendChild(box);
     }
     if(a.status==="booked"){
@@ -122,20 +144,13 @@ async function loadList(){
         const callA=document.createElement("a");callA.className="btn";callA.textContent="Call";callA.href="tel:+1"+a.phone;c.appendChild(callA);
         const sms=document.createElement("a");sms.className="btn";sms.textContent="Text customer";
         sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.text||"");c.appendChild(sms);
-        const copyPhone=document.createElement("button");copyPhone.className="grey";copyPhone.textContent="Copy phone #";
-        copyPhone.onclick=async()=>{
-          try{await navigator.clipboard.writeText(a.phone);show("Phone number copied: "+a.phone,true);}
-          catch(e){
-            const t=document.createElement("textarea");t.value=a.phone;document.body.appendChild(t);
-            t.select();document.execCommand("copy");t.remove();
-            show("Phone number copied: "+a.phone,true);
-          }
-        };
+        const copyPhone=document.createElement("button");copyPhone.type="button";copyPhone.className="grey";copyPhone.textContent="Copy phone #";
+        copyPhone.onclick=()=>copyText(a.phone,"Phone number copied: "+a.phone,copyPhone);
         c.appendChild(copyPhone);
       }
       if(a.textStatus==="manual_pending"){
-        const copy=document.createElement("button");copy.className="grey";copy.textContent="Copy text";
-        copy.onclick=async()=>{await navigator.clipboard.writeText(a.text||"");show("Text copied. Paste it in Ikeono, then tap Mark text sent.",true);};
+        const copy=document.createElement("button");copy.type="button";copy.className="grey";copy.textContent="Copy text";
+        copy.onclick=()=>copyText(a.text||"","Text copied. Paste it in Ikeono, then tap Mark text sent.",copy);
         c.appendChild(copy);
         const sent=document.createElement("button");sent.textContent="Mark text sent";
         sent.onclick=async()=>{await call({action:"staff-mark-text-sent",staffToken:token,id:a.id});loadList();};
@@ -144,8 +159,8 @@ async function loadList(){
       if(a.reminderDue&&a.phone){
         const smsR=document.createElement("a");smsR.className="btn";smsR.textContent="Text reminder";
         smsR.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");c.appendChild(smsR);
-        const copyR=document.createElement("button");copyR.className="grey";copyR.textContent="Copy reminder text";
-        copyR.onclick=async()=>{await navigator.clipboard.writeText(a.reminderText||"");show("Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",true);};
+        const copyR=document.createElement("button");copyR.type="button";copyR.className="grey";copyR.textContent="Copy reminder text";
+        copyR.onclick=()=>copyText(a.reminderText||"","Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",copyR);
         c.appendChild(copyR);
         const sentR=document.createElement("button");sentR.textContent="Mark reminder sent";
         sentR.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
@@ -189,8 +204,8 @@ function renderReminderQueue(appts){
     box.appendChild(line);
     const sms=document.createElement("a");sms.className="btn";sms.textContent="Text reminder";
     sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");box.appendChild(sms);
-    const copy=document.createElement("button");copy.className="grey";copy.textContent="Copy reminder text";
-    copy.onclick=async()=>{await navigator.clipboard.writeText(a.reminderText||"");show("Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",true);};
+    const copy=document.createElement("button");copy.type="button";copy.className="grey";copy.textContent="Copy reminder text";
+    copy.onclick=()=>copyText(a.reminderText||"","Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",copy);
     box.appendChild(copy);
     const sent=document.createElement("button");sent.textContent="Mark reminder sent";
     sent.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
