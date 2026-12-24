@@ -31,6 +31,18 @@ input[type=date],input[type=text],input[type=tel],textarea{width:100%;padding:13
 .msg{border-radius:12px;padding:14px 16px;margin:14px 0;display:none;font-size:16px}
 .ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
 .muted{color:#666;font-size:14px}
+.successCard{display:none;background:linear-gradient(180deg,#f2fbf5,#e7f6ec);border:3px solid #2e9e5b;border-radius:22px;padding:30px 22px 24px;margin:18px 0;text-align:center;box-shadow:0 10px 30px rgba(46,158,91,.16)}
+.successCheck{width:92px;height:92px;margin:0 auto 14px;border-radius:50%;background:#2e9e5b;color:#fff;font-size:58px;line-height:92px;font-weight:800}
+.successCard h2{font-size:30px;margin:0 0 8px;color:#176b3c}
+.successCard .bookedWhat{font-size:20px;font-weight:800;margin:14px 0 4px}
+.successCard .bookedWhen{font-size:19px;margin:0 0 12px}
+.successCard .bookedWhere{color:#444;margin:0 0 6px;line-height:1.5}
+.successCard .bookedText{color:#176b3c;font-weight:700;margin:12px 0 4px}
+.successActions{display:grid;gap:10px;margin-top:20px}
+.successActions .big{margin-top:0;text-decoration:none}
+.successActions .changeBtn{background:#1d7fb8}
+.successActions .copyBtn{background:#fff;color:#176b3c;border:2px solid #2e9e5b}
+.successActions .copyBtn.copied{background:#2e9e5b;color:#fff}
 .logo{display:block;width:240px;max-width:72vw;height:auto;margin:6px auto 2px}
 h1,.sub{text-align:center}
 </style></head><body>
@@ -41,6 +53,19 @@ h1,.sub{text-align:center}
 <p class="sub">Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223<br>
 Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
 <div id="msg" class="msg"></div>
+<div id="successCard" class="successCard">
+<div class="successCheck">✓</div>
+<h2>You are booked!</h2>
+<p class="bookedWhat" id="bookedWhat"></p>
+<p class="bookedWhen" id="bookedWhen"></p>
+<p class="bookedWhere">Baby Central<br>2436 McDonald Ave, Brooklyn, NY 11223</p>
+<p class="bookedText">📱 We will text your cell to confirm.</p>
+<div class="successActions">
+<a class="big changeBtn" id="changeBtn" href="#">↔ Change or cancel appointment</a>
+<button type="button" class="big copyBtn" id="copyLinkBtn">Copy change / cancel link</button>
+</div>
+<p class="muted">Save the link above if you need to change or cancel later.</p>
+</div>
 
 <div id="bookUI">
 <h2>1. Pick your appointment</h2>
@@ -83,6 +108,33 @@ const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
 let typeId=null, slot=null, types=[];
 const $=id=>document.getElementById(id);
 function show(text,ok){const m=$("msg");m.textContent=text;m.className="msg "+(ok?"ok":"err");m.style.display="block";m.scrollIntoView({behavior:"smooth",block:"center"});}
+function copyText(text,btn){
+  const done=()=>{const old=btn.textContent;btn.textContent="Copied ✓";btn.classList.add("copied");
+    setTimeout(()=>{btn.textContent=old;btn.classList.remove("copied");},2200);};
+  const ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";
+  document.body.appendChild(ta);ta.focus();ta.select();
+  let ok=false;try{ok=document.execCommand("copy");}catch(e){}
+  ta.remove();
+  if(ok){done();return;}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(()=>prompt("Copy this link:",text));
+  }else prompt("Copy this link:",text);
+}
+function showBooked(r){
+  $("msg").style.display="none";
+  $("bookedWhat").textContent=r.label||"Appointment";
+  $("bookedWhen").textContent=r.when||"";
+  const change=$("changeBtn"),copy=$("copyLinkBtn");
+  if(r.manageUrl){
+    change.href=r.manageUrl;change.style.display="block";
+    copy.style.display="block";copy.onclick=()=>copyText(r.manageUrl,copy);
+  }else{
+    change.href="tel:+17183722229";change.textContent="Call/text 718-372-2229 to change or cancel";
+    copy.style.display="none";
+  }
+  const card=$("successCard");card.style.display="block";
+  card.scrollIntoView({behavior:"smooth",block:"center"});
+}
 async function call(body){try{const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return await r.json();}catch(e){return {ok:false,error:"Times could not load. Check your connection and try again."};}}
 function todayNY(){return new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 async function loadSlots(dateEl,boxEl,onPick){
@@ -117,7 +169,7 @@ async function initBook(){
     $("bookBtn").disabled=false;
     if(!r.ok){show(r.error,false);loadSlots(d,$("slots"),s=>slot=s);return;}
     $("bookUI").style.display="none";
-    show("You are booked! "+r.label+" — "+r.when+". We will text your cell to confirm."+(r.manageUrl?" Need to change or cancel? "+r.manageUrl:" To change or cancel, call/text 718-372-2229."),true);
+    showBooked(r);
   };
 }
 async function initManage(token){
