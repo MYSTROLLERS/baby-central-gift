@@ -15,7 +15,7 @@ h2{font-size:18px;margin:24px 0 10px}
 .type{display:block;width:100%;text-align:left;border:2px solid #ddd;border-radius:14px;padding:14px 16px;margin:0 0 10px;background:#fff;cursor:pointer;font-size:16px}
 .type b{display:block;font-size:17px}.type span{color:#555;font-size:14px}
 .type.sel{border-color:#e7548c;background:#fff5f9}
-input[type=date],input[type=text],input[type=tel],textarea{width:100%;padding:13px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px}
+input[type=date],input[type=text],input[type=tel],textarea,select{width:100%;padding:13px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px}
 .slots{display:flex;flex-wrap:wrap;gap:8px}
 .slot{border:2px solid #8ec9e8;background:#f2f9fd;border-radius:999px;padding:10px 16px;font-size:16px;cursor:pointer}
 .slot.sel{background:#1d7fb8;color:#fff;border-color:#1d7fb8}
@@ -32,6 +32,11 @@ input[type=date],input[type=text],input[type=tel],textarea{width:100%;padding:13
 .moveBox label{display:block;font-weight:700;margin:12px 0 6px}
 .movePick{border:2px dashed #8ec9e8;background:#fff;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:16px;text-align:center}
 .moveBtn{background:#1d7fb8}
+.changeTypeBox{border:3px solid #e7548c;background:#fff5f9;border-radius:16px;padding:18px;margin:22px 0;box-shadow:0 8px 24px rgba(231,84,140,.12)}
+.changeTypeBox h2{margin:0 0 6px;font-size:21px;color:#c2185b}
+.changeTypeBox .steps{margin:0 0 14px;color:#333;font-size:15px;line-height:1.5}
+.changeTypeBox label{display:block;font-weight:700;margin:12px 0 6px}
+.changeTypeBtn{background:#e7548c}
 .msg{border-radius:12px;padding:14px 16px;margin:14px 0;display:none;font-size:16px}
 .ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
 .muted{color:#666;font-size:14px}
@@ -115,6 +120,14 @@ Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
 <div class="cancelledBox" id="cancelledBox" style="display:none">✕ Cancelled<span>This appointment was cancelled. Questions? Call/text 718-372-2229.</span></div>
 <button class="big confirm" id="confirmBtn">✓ Confirm my appointment</button>
 <div class="confirmedBox" id="confirmedBox" style="display:none">✓ Confirmed — see you then!</div>
+<div class="changeTypeBox" id="changeTypeBox">
+<h2>⏱ Change appointment type / length</h2>
+<p class="steps">Need more time? For example, change Layette from <b>1 Hr 30 Min</b> to <b>3 Hr</b>.<br>
+Your <b>start time stays the same</b>. We check the calendar first — if the longer time overlaps another appointment, <b>nothing changes</b> and we will tell you.</p>
+<label for="changeTypeSelect">New appointment type / length</label>
+<select id="changeTypeSelect"></select>
+<button class="big changeTypeBtn" id="changeTypeBtn" disabled>Change type / length (keep same start)</button>
+</div>
 <div class="moveBox" id="moveBox">
 <h2>↔ Move my appointment</h2>
 <p class="steps">1. Pick a new day.<br>2. Pick a new time.<br>3. Press <b>Confirm move</b>. Your appointment does not move until you press it.</p>
@@ -163,11 +176,13 @@ function showBooked(r){
 }
 async function call(body){try{const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return await r.json();}catch(e){return {ok:false,error:"Times could not load. Check your connection and try again."};}}
 function todayNY(){return new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
-async function loadSlots(dateEl,boxEl,onPick){
+async function loadSlots(dateEl,boxEl,onPick,excludeToken){
   const date=dateEl.value; boxEl.innerHTML="";
   if(!typeId||!date){boxEl.innerHTML='<p class="muted">Pick an appointment and a day first.</p>';return;}
   boxEl.innerHTML='<p class="muted">Loading times…</p>';
-  const r=await call({action:"availability",date,typeId});
+  const body={action:"availability",date,typeId};
+  if(excludeToken)body.excludeToken=excludeToken;
+  const r=await call(body);
   boxEl.innerHTML="";
   if(!r.ok){boxEl.innerHTML='<p class="muted">'+r.error+"</p>";return;}
   if(r.closed){boxEl.innerHTML='<p class="muted">Closed that day. Pick another day.</p>';return;}
@@ -221,7 +236,24 @@ async function initManage(token){
     if(x.ok){show("Confirmed! See you "+x.when+".",true);initManage(token);}
     else show(x.error,false);};
   $("moveBox").style.display=booked?"block":"none";
+  $("changeTypeBox").style.display=booked?"block":"none";
   $("cancelBtn").style.display=booked?"block":"none";
+  // Change type/length (keep same start, conflict-checked on server).
+  const cfg=await call({action:"config"});types=cfg.types||[];
+  const sel=$("changeTypeSelect");sel.innerHTML="";
+  types.forEach(t=>{const o=document.createElement("option");o.value=t.id;
+    o.textContent=t.label+(t.id===r.typeId?" — current":"");
+    if(t.id===r.typeId)o.selected=true;sel.appendChild(o);});
+  const syncChangeBtn=()=>{$("changeTypeBtn").disabled=sel.value===r.typeId;};
+  sel.onchange=syncChangeBtn;syncChangeBtn();
+  $("changeTypeBtn").onclick=async()=>{
+    if(sel.value===r.typeId)return;
+    if(!confirm("Change to "+sel.options[sel.selectedIndex].textContent.replace(" — current","")+"? Your start time stays the same."))return;
+    $("changeTypeBtn").disabled=true;$("changeTypeBtn").textContent="Checking calendar…";
+    const x=await call({action:"manage-change-type",token,typeId:sel.value});
+    $("changeTypeBtn").textContent="Change type / length (keep same start)";
+    if(x.ok){show("Changed! Now: "+x.label+" — "+x.when+". We will text your cell to confirm.",true);initManage(token);}
+    else{show(x.error,false);syncChangeBtn();}};
   let moveSlot=null;
   const resetMove=()=>{moveSlot=null;$("moveBtn").disabled=true;
     $("movePick").textContent="No new time picked yet.";};
@@ -231,15 +263,15 @@ async function initManage(token){
   const d=$("mDate");d.min=todayNY();
   if(r.startsAt)d.value=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(r.startsAt));
   resetMove();
-  if(booked)loadSlots(d,$("mSlots"),pickMove);
-  d.onchange=()=>{resetMove();loadSlots(d,$("mSlots"),pickMove);};
+  if(booked)loadSlots(d,$("mSlots"),pickMove,token);
+  d.onchange=()=>{resetMove();loadSlots(d,$("mSlots"),pickMove,token);};
   $("moveBtn").onclick=async()=>{
     if(!moveSlot)return show("Pick a new day and time first.",false);
     $("moveBtn").disabled=true;$("moveBtn").textContent="Moving…";
     const x=await call({action:"manage-reschedule",token,startsAt:moveSlot});
     $("moveBtn").textContent="Confirm move";
     if(x.ok){show("Moved! New time: "+x.when+". We will text your cell to confirm.",true);initManage(token);}
-    else{show(x.error,false);resetMove();loadSlots(d,$("mSlots"),pickMove);}};
+    else{show(x.error,false);resetMove();loadSlots(d,$("mSlots"),pickMove,token);}};
   $("cancelBtn").onclick=async()=>{
     if(!confirm("Cancel this appointment?"))return;
     $("cancelBtn").disabled=true;$("cancelBtn").textContent="Cancelling…";
@@ -248,6 +280,7 @@ async function initManage(token){
       // Remove Cancel / Move / Confirm right away and show Cancelled.
       $("cancelBtn").style.display="none";
       $("moveBox").style.display="none";
+      $("changeTypeBox").style.display="none";
       $("confirmBtn").style.display="none";
       $("confirmedBox").style.display="none";
       $("cancelledBox").style.display="block";

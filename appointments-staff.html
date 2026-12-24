@@ -27,6 +27,9 @@ input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radiu
 .changebox{background:#f2f9fd;border:2px solid #8ec9e8;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
 .changebox label{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
 .changebox input{margin:0;font-size:14px;padding:10px;background:#fff}
+.typebox{background:#fff5f9;border:2px solid #f2b8d0;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
+.typebox label{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
+.typebox select{margin:0}
 .logo{display:block;width:190px;max-width:60vw;height:auto;margin:4px auto 0}
 h1{text-align:center}
 </style></head><body>
@@ -96,9 +99,11 @@ function copyText(value,label,btn){
       prompt("Copy this:",value);});
   }else prompt("Copy this:",value);
 }
-async function loadSlots(date,typeId,box,onPick){
+async function loadSlots(date,typeId,box,onPick,excludeId){
   box.innerHTML=""; if(!date||!typeId)return;
-  const r=await call({action:"availability",date,typeId});
+  const body={action:"availability",date,typeId};
+  if(excludeId)body.excludeId=excludeId;
+  const r=await call(body);
   if(!r.ok){box.innerHTML='<p class="muted">'+esc(r.error)+"</p>";return;}
   if(r.closed||!r.slots.length){box.innerHTML='<p class="muted">No times that day.</p>';return;}
   r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";b.textContent=s.label;
@@ -166,6 +171,30 @@ async function loadList(){
         sentR.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
         c.appendChild(sentR);
       }
+      // Change type/length keeping same start (e.g. Layette 1.5 -> 3 hr).
+      // Server conflict-checks; on overlap nothing changes.
+      const typeBox=document.createElement("div");typeBox.className="typebox";
+      const tLab=document.createElement("label");
+      tLab.textContent="Change appointment type / length (same start time)";
+      typeBox.appendChild(tLab);
+      const tSel=document.createElement("select");
+      (types.length?types:[{id:a.typeId,label:a.label}]).forEach(t=>{
+        const o=document.createElement("option");o.value=t.id;
+        o.textContent=t.label+(t.id===a.typeId?" — current":"");
+        if(t.id===a.typeId)o.selected=true;tSel.appendChild(o);});
+      typeBox.appendChild(tSel);
+      const tBtn=document.createElement("button");tBtn.type="button";
+      tBtn.className="pink";tBtn.textContent="Change type / length";
+      tBtn.disabled=tSel.value===a.typeId;
+      tSel.onchange=()=>{tBtn.disabled=tSel.value===a.typeId;};
+      tBtn.onclick=async()=>{
+        if(tSel.value===a.typeId)return;
+        if(!confirm("Change "+a.name+" to "+tSel.options[tSel.selectedIndex].textContent.replace(" — current","")+"? Start time stays "+a.when+"."))return;
+        tBtn.disabled=true;tBtn.textContent="Checking calendar…";
+        const x=await call({action:"staff-change-type",staffToken:token,id:a.id,typeId:tSel.value});
+        show(x.ok?"Changed: "+x.label+" — "+x.when+" — text waiting to send.":x.error,x.ok);
+        loadList();};
+      typeBox.appendChild(tBtn);c.appendChild(typeBox);
       const move=document.createElement("button");move.className="grey";move.textContent="Move";
       move.onclick=()=>{
         const d=document.createElement("input");d.type="date";c.appendChild(d);
@@ -173,7 +202,7 @@ async function loadList(){
         d.onchange=()=>loadSlots(d.value,a.typeId,box2,async s=>{
           if(!confirm("Move to that time?"))return;
           const x=await call({action:"staff-reschedule",staffToken:token,id:a.id,startsAt:s});
-          show(x.ok?"Moved: "+x.when:x.error,x.ok);loadList();});};
+          show(x.ok?"Moved: "+x.when:x.error,x.ok);loadList();},a.id);};
       c.appendChild(move);
     }
     if(a.status==="booked"||a.status==="blocked"){
