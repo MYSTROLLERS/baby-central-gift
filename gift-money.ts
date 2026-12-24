@@ -7182,9 +7182,13 @@ async function createPriceMatchItemDiscount(row: any): Promise<void> {
     : new Date(Date.now() + 7 * 86400_000);
   // eCom codes expire at 00:00 on endDate, so end one day later to
   // give the customer the full 7 days the email promises.
+  // eCom create wants products as a comma-list STRING ("4,5,6"
+  // per developers.lightspeedhq.com/ecom/endpoints/discount),
+  // not an array — [id] gave 400 "Invalid data input" on
+  // PM-FHEKVW retry (Dec 24 2026) after key/orders permission fixed.
   const payload = { discount: {
     code, isActive: true, type: "price", discount: cents / 100,
-    applyTo: "products", products: [Number(productId)],
+    applyTo: "products", products: productId,
     shipment: "default", usageLimit: 1, timesUsed: 0, minimumAmount: 0,
     allowCombination: false,
     startDate: pmDateNY(new Date()),
@@ -7474,6 +7478,7 @@ Deno.serve(async (req: Request) => {
         priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
         priceMatchItemDiscountConfigured: !!(ECOM_API_KEY && ECOM_API_SECRET),
         priceMatchEcomNullFixConfigured: true,
+        priceMatchEcom400FixConfigured: true,
         enteredIpConfigured: true, enteredGeoConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
         staffCancelOrderConfigured: true, staffCancelCodeConfigured: true,
         singleLeanTextConfigured: true,
