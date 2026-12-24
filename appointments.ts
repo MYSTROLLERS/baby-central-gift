@@ -233,7 +233,7 @@ async function staffAuth(b: any) {
 
 // ---------- email to staff + text queue for customer ----------
 const manageUrl = (row: any) => row?.manage_token
-  ? `${PAGE_URL}?t=${encodeURIComponent(row.manage_token)}` : null;
+  ? `${PAGE_URL}?v=20261224booked2&t=${encodeURIComponent(row.manage_token)}` : null;
 function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled"): string {
   const when = `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`;
   const what = TYPES[row.type_id]?.label ?? row.type_id;
