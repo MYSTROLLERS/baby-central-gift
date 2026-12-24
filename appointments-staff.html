@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Appointments — Baby Central Staff</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f7f7f7;color:#222}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 60px,#8ec9e8 60px 120px,#f9e08a 120px 180px,#a8dcc0 180px 240px)}
+.wrap{max-width:760px;margin:0 auto;padding:18px 14px 48px}
+h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
+.card{background:#fff;border:2px solid #e3e3e3;border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.card.cancelled{opacity:.55}.card.blocked{background:#fff8e6;border-color:#e8c96a}
+.when{font-weight:700;font-size:17px}.muted{color:#666;font-size:14px}
+.badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;background:#fdecec;color:#b03a2e}
+.badge.done{background:#e7f6ec;color:#1e7a45}
+button{border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;cursor:pointer;margin:6px 6px 0 0;background:#1d7fb8;color:#fff}
+button.pink{background:#e7548c}button.grey{background:#eee;color:#333}button.red{background:#fff;color:#c0392b;border:2px solid #c0392b}
+a.btn{display:inline-block;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;margin:6px 6px 0 0;background:#2e9e5b;color:#fff;text-decoration:none}
+input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px;background:#fff}
+.slots{display:flex;flex-wrap:wrap;gap:8px}.slot{background:#f2f9fd;color:#14587e;border:2px solid #8ec9e8;border-radius:999px}
+.msg{border-radius:12px;padding:13px 15px;margin:12px 0;display:none}.ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
+.row{display:flex;gap:10px}.row>*{flex:1}
+</style></head><body>
+<div class="stripes"></div>
+<div class="wrap">
+<h1>Appointments</h1>
+<div id="msg" class="msg"></div>
+
+<div id="loginUI">
+<p class="muted">Same username and password as the gift staff page.</p>
+<input id="username" placeholder="Username" autocomplete="username">
+<input id="password" type="password" placeholder="Password" autocomplete="current-password">
+<button class="pink" id="loginBtn" style="width:100%;padding:15px">Log in</button>
+</div>
+
+<div id="staffUI" style="display:none">
+<p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
+<h2>Coming up (next 14 days)</h2>
+<div id="list"><p class="muted">Loading…</p></div>
+
+<h2>Add appointment (phone / walk-in)</h2>
+<div class="card">
+<select id="aType"></select>
+<input type="date" id="aDate">
+<div id="aSlots" class="slots"></div>
+<input id="aName" placeholder="Customer name">
+<input id="aPhone" type="tel" placeholder="Cell number">
+<input id="aNote" placeholder="Note (optional)">
+<button class="pink" id="aBtn">Add appointment</button>
+</div>
+
+<h2>Block time off (holiday, closed early…)</h2>
+<div class="card">
+<div class="row"><input type="datetime-local" id="bStart"><input type="datetime-local" id="bEnd"></div>
+<input id="bNote" placeholder="Reason (e.g. Yom Tov, closed)">
+<button id="bBtn">Block this time</button>
+</div>
+</div>
+</div>
+<script>
+const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
+const GIFT_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
+let token=localStorage.getItem("bcStaffToken")||"", types=[], addSlot=null;
+const $=id=>document.getElementById(id);
+function show(t,ok){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"err");m.style.display="block";}
+async function call(body,api){const r=await fetch(api||API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
+const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;");
+async function loadSlots(date,typeId,box,onPick){
+  box.innerHTML=""; if(!date||!typeId)return;
+  const r=await call({action:"availability",date,typeId});
+  if(!r.ok){box.innerHTML='<p class="muted">'+esc(r.error)+"</p>";return;}
+  if(r.closed||!r.slots.length){box.innerHTML='<p class="muted">No times that day.</p>';return;}
+  r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";b.textContent=s.label;
+    b.onclick=()=>{box.querySelectorAll(".slot").forEach(x=>x.style.background="");b.style.background="#bfe3f5";onPick(s.startsAt);};
+    box.appendChild(b);});
+}
+async function loadList(){
+  const r=await call({action:"staff-list",staffToken:token});
+  if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
+  $("who").textContent="Hi "+r.staff;
+  const box=$("list");box.innerHTML="";
+  if(!r.appointments.length){box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
+  r.appointments.forEach(a=>{
+    const c=document.createElement("div");c.className="card "+a.status;
+    let h='<div class="when">'+esc(a.when)+"</div><div>"+esc(a.label)+"</div>";
+    if(a.status==="blocked")h+='<div class="muted">Blocked: '+esc(a.name)+"</div>";
+    else{
+      h+="<div>"+esc(a.name)+" · "+esc(a.phone)+" · "+esc(a.code)+" · "+esc(a.source)+"</div>";
+      if(a.note)h+='<div class="muted">'+esc(a.note)+"</div>";
+      if(a.status==="cancelled")h+='<div class="muted">CANCELLED</div>';
+      else if(a.textStatus==="manual_pending")h+='<div><span class="badge">Text waiting — send confirmation text</span></div>';
+      else if(a.textStatus==="sent")h+='<div><span class="badge done">Text sent</span></div>';
+    }
+    c.innerHTML=h;
+    if(a.status==="booked"){
+      if(a.phone){
+        const callA=document.createElement("a");callA.className="btn";callA.textContent="Call";callA.href="tel:+1"+a.phone;c.appendChild(callA);
+        const sms=document.createElement("a");sms.className="btn";sms.textContent="Text customer";
+        sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.text||"");c.appendChild(sms);
+      }
+      if(a.textStatus==="manual_pending"){
+        const copy=document.createElement("button");copy.className="grey";copy.textContent="Copy text";
+        copy.onclick=async()=>{await navigator.clipboard.writeText(a.text||"");show("Text copied. Paste it in Ikeono, then tap Mark text sent.",true);};
+        c.appendChild(copy);
+        const sent=document.createElement("button");sent.textContent="Mark text sent";
+        sent.onclick=async()=>{await call({action:"staff-mark-text-sent",staffToken:token,id:a.id});loadList();};
+        c.appendChild(sent);
+      }
+      const move=document.createElement("button");move.className="grey";move.textContent="Move";
+      move.onclick=()=>{
+        const d=document.createElement("input");d.type="date";c.appendChild(d);
+        const box2=document.createElement("div");box2.className="slots";c.appendChild(box2);
+        d.onchange=()=>loadSlots(d.value,a.typeId,box2,async s=>{
+          if(!confirm("Move to that time?"))return;
+          const x=await call({action:"staff-reschedule",staffToken:token,id:a.id,startsAt:s});
+          show(x.ok?"Moved: "+x.when:x.error,x.ok);loadList();});};
+      c.appendChild(move);
+    }
+    if(a.status==="booked"||a.status==="blocked"){
+      const cancel=document.createElement("button");cancel.className="red";
+      cancel.textContent=a.status==="blocked"?"Remove block":"Cancel";
+      cancel.onclick=async()=>{
+        const code=prompt("Type CANCEL to cancel "+a.code+" ("+a.when+")");
+        if(code!=="CANCEL"){if(code!==null)show("Wrong code. Nothing cancelled.",false);return;}
+        const x=await call({action:"staff-cancel",staffToken:token,id:a.id});
+        show(x.ok?"Cancelled.":x.error,x.ok);loadList();};
+      c.appendChild(cancel);
+    }
+    box.appendChild(c);
+  });
+}
+function logout(){token="";localStorage.removeItem("bcStaffToken");$("staffUI").style.display="none";$("loginUI").style.display="block";}
+$("logout").onclick=e=>{e.preventDefault();logout();};
+$("refresh").onclick=e=>{e.preventDefault();loadList();};
+$("loginBtn").onclick=async()=>{
+  const r=await call({action:"staff-login",username:$("username").value,password:$("password").value},GIFT_API);
+  if(!r.ok)return show(r.error||"Wrong username or password.",false);
+  token=r.staffToken;localStorage.setItem("bcStaffToken",token);enter();
+};
+async function enter(){
+  $("loginUI").style.display="none";$("staffUI").style.display="block";
+  const r=await call({action:"config"});types=r.types||[];
+  $("aType").innerHTML=types.map(t=>'<option value="'+t.id+'">'+esc(t.label)+"</option>").join("");
+  const upd=()=>{addSlot=null;loadSlots($("aDate").value,$("aType").value,$("aSlots"),s=>addSlot=s);};
+  $("aDate").onchange=upd;$("aType").onchange=upd;
+  loadList();
+}
+$("aBtn").onclick=async()=>{
+  if(!addSlot)return show("Pick a time first.",false);
+  const r=await call({action:"staff-add",staffToken:token,typeId:$("aType").value,startsAt:addSlot,
+    name:$("aName").value,phone:$("aPhone").value,note:$("aNote").value});
+  show(r.ok?"Added: "+r.when+" — staff emailed.":r.error,r.ok);
+  if(r.ok)loadList();
+};
+$("bBtn").onclick=async()=>{
+  const s=$("bStart").value,e=$("bEnd").value;
+  if(!s||!e)return show("Pick block start and end.",false);
+  const r=await call({action:"staff-block",staffToken:token,
+    startsAt:new Date(s).toISOString(),endsAt:new Date(e).toISOString(),note:$("bNote").value});
+  show(r.ok?"Blocked.":r.error,r.ok);if(r.ok)loadList();
+};
+if(token)enter();
+</script></body></html>

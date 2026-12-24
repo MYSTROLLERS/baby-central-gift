@@ -1,0 +1,494 @@
+// Baby Central appointment calendar — Supabase Edge Function (Deno/TS).
+// Mike Dec 24 2026: own calendar to replace Calendly (cancel Calendly
+// only AFTER this is live and tested). Customer books online, staff
+// backend sees it instantly, staff get an EMAIL when booked. Customer
+// gets NO email and there is NO email field (Mike Dec 24): phone is
+// required and the customer confirmation is a TEXT, queued for staff
+// to send manually (same pattern as gift recipient texts; Ikeono
+// automation is off, Telnyx still test mode).
+//
+// Reuses existing project patterns: gift_staff_sessions (same staff
+// username/password login as gift staff page), Resend env
+// (RESEND_API_KEY / GIFT_EMAIL_FROM), kiosk_audit for rate limits.
+// New table: sql/appointments-migration.sql (run FIRST).
+// No double-booking: Postgres exclusion constraint on the busy range
+// (appointment + 15-min buffer; staff blocks live in the same table),
+// so two people tapping the same slot cannot both win.
+//
+// Actions (POST JSON {action,...}):
+//   health | config | availability {date, typeId}
+//   book {typeId, startsAt, name, phone, note}
+//   manage {token} | manage-cancel {token}
+//   manage-reschedule {token, startsAt}
+//   staff-list {staffToken, from, to}        (staff login)
+//   staff-add {staffToken, typeId, startsAt, name, phone, note}
+//   staff-block {staffToken, startsAt, endsAt, note}
+//   staff-cancel {staffToken, id}            (also deletes a block)
+//   staff-reschedule {staffToken, id, startsAt}
+//   staff-mark-text-sent {staffToken, id}
+
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const env = (k: string) => Deno.env.get(k) ?? "";
+const SUPABASE_URL = env("SUPABASE_URL");
+function resolveServiceKey(): string {
+  const raw = env("SUPABASE_SECRET_KEYS");
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const named = parsed?.default ?? Object.values(parsed ?? {})[0];
+      if (typeof named === "string" && named) return named;
+    } catch { /* fall through */ }
+  }
+  return env("SUPABASE_SERVICE_ROLE_KEY");
+}
+const SERVICE_KEY = resolveServiceKey();
+const RESEND_API_KEY = env("RESEND_API_KEY");
+const NOTIFY_EMAILS = (env("APPT_NOTIFY_EMAILS") || env("GIFT_NOTIFY_EMAILS") ||
+  "orders1@mystrollers.com").split(",").map((x) => x.trim()).filter(Boolean);
+const EMAIL_FROM = env("GIFT_EMAIL_FROM") || "Baby Central <quotes@mystrollers.com>";
+const PAGE_URL = env("APPT_PAGE_URL") || "https://gift.mystrollers.com/appointments.html";
+const STAFF_PAGE_URL = env("APPT_STAFF_PAGE_URL") ||
+  "https://gift.mystrollers.com/appointments-staff.html";
+const ALLOWED_ORIGINS = (env("APPT_ALLOWED_ORIGINS") ||
+  "https://gift.mystrollers.com,https://www.mystrollers.com,https://mystrollers.com,https://mystrollers.github.io")
+  .split(",").map((s) => s.trim());
+
+// ---------- types & hours (Mike / Calendly setup Dec 24 2026) ----------
+// Layette: 1 hr 30 min for 1 gender, 3 hr for 2 genders (Mike Dec 24).
+const TYPES: Record<string, { label: string; minutes: number; blurb: string }> = {
+  "layette-90": { label: "Layette Clothing — 1 Hr 30 Min (1 gender)", minutes: 90,
+    blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
+  "layette-180": { label: "Layette Clothing — 3 Hr (2 genders)", minutes: 180,
+    blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
+  "gear": { label: "Gear Consult — 1 Hr", minutes: 60,
+    blurb: "Strollers, car seats and gear, in person at Baby Central." },
+  "registry": { label: "Registry Consult — 1 Hr", minutes: 60,
+    blurb: "Build your baby registry with us in person at Baby Central." },
+  "furniture": { label: "Furniture Consult — 1 Hr", minutes: 60,
+    blurb: "Nursery furniture, in person at Baby Central." },
+};
+// Appointment hours, America/New_York. [open, close] in minutes from
+// midnight; null = closed. Saturday closed (Shabbat). Jewish holidays:
+// staff add a block (staff page) — same as Calendly manual blocks.
+const HOURS: Record<number, [number, number] | null> = {
+  0: [11 * 60 + 30, 17 * 60], // Sun 11:30 AM–5 PM
+  1: [10 * 60, 18 * 60],      // Mon 10 AM–6 PM
+  2: [10 * 60, 18 * 60],
+  3: [10 * 60, 18 * 60],
+  4: [10 * 60, 18 * 60],      // Thu
+  5: [10 * 60, 14 * 60],      // Fri 10 AM–2 PM
+  6: null,                    // Sat closed
+};
+const TZ = "America/New_York";
+const SLOT_STEP_MIN = 30;
+const BUFFER_MIN = 15;          // breathing room after each appointment
+const MIN_NOTICE_MS = 4 * 3600_000;   // book at least 4 hours ahead
+const MAX_AHEAD_DAYS = 60;
+
+// ---------- small helpers (gift-money patterns) ----------
+const clean = (v: unknown, n = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const esc = (v: unknown) => clean(v, 300).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+async function sha256(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const fetchTimeout = (input: any, init: any = {}, ms = 15000) =>
+  fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(ms) });
+const dbFetch = (input: any, init: any = {}) => {
+  const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
+  const auth = headers.get("authorization") ?? "";
+  if (SERVICE_KEY.startsWith("sb_") && auth.includes(SERVICE_KEY)) headers.delete("authorization");
+  if (SERVICE_KEY && !headers.get("apikey")) headers.set("apikey", SERVICE_KEY);
+  return fetchTimeout(input, { ...init, headers }, 10000);
+};
+const db = createClient(SUPABASE_URL, SERVICE_KEY, {
+  auth: { persistSession: false }, global: { fetch: dbFetch },
+});
+function cors(req: Request) {
+  const origin = (req.headers.get("origin") ?? "").replace(/\/+$/, "");
+  return {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+    "Access-Control-Allow-Headers": "content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+  };
+}
+const json = (req: Request, body: any, status = 200) =>
+  new Response(JSON.stringify(body), { status,
+    headers: { ...cors(req), "Content-Type": "application/json" } });
+const fail = (req: Request, error: string, status = 400) => json(req, { ok: false, error }, status);
+function clientIp(req: Request): string {
+  for (const h of ["cf-connecting-ip", "true-client-ip", "x-real-ip", "x-client-ip"]) {
+    const v = req.headers.get(h); if (v) return v.trim();
+  }
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0].trim();
+  return "unknown";
+}
+async function audit(event: string, rateKey: string, detail: any = {}) {
+  const { error } = await db.from("kiosk_audit")
+    .insert({ event, rate_key: rateKey, detail });
+  if (error) console.error("appointments audit", event, error.code ?? "");
+}
+async function rateLimited(key: string, maxPerHour: number): Promise<boolean> {
+  const since = new Date(Date.now() - 3600_000).toISOString();
+  const { count } = await db.from("kiosk_audit")
+    .select("id", { count: "exact", head: true })
+    .eq("rate_key", key).gte("created_at", since);
+  return (count ?? 0) >= maxPerHour;
+}
+
+// ---------- New York time ----------
+function nyOffsetMs(utcMs: number): number {
+  // Offset of America/New_York at that instant (negative, e.g. -5h).
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date(utcMs));
+  const p: any = {};
+  for (const x of parts) p[x.type] = Number(x.value);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return asUtc - utcMs;
+}
+function nyWallToUtc(dateStr: string, minutes: number): number {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const guess = Date.UTC(y, m - 1, d, Math.floor(minutes / 60), minutes % 60);
+  return guess - nyOffsetMs(guess);
+}
+function nyDateStr(utcMs: number): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ,
+    year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(utcMs));
+  const p: any = {};
+  for (const x of parts) p[x.type] = x.value;
+  return `${p.year}-${p.month}-${p.day}`;
+}
+const fmtWhen = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ,
+  weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+  .format(new Date(iso));
+const fmtTime = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ,
+  hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+
+// ---------- availability ----------
+async function busyRanges(fromMs: number, toMs: number, excludeId?: string) {
+  let q = db.from("appointments").select("id,starts_at,busy_until")
+    .in("status", ["booked", "blocked"])
+    .lt("starts_at", new Date(toMs).toISOString())
+    .gt("busy_until", new Date(fromMs).toISOString());
+  if (excludeId) q = q.neq("id", excludeId);
+  const { data, error } = await q;
+  if (error) { console.error("appointments busy", error.code ?? ""); return null; }
+  return (data ?? []).map((r: any) =>
+    [new Date(r.starts_at).getTime(), new Date(r.busy_until).getTime()] as [number, number]);
+}
+async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
+  const type = TYPES[typeId];
+  if (!type || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay();
+  const hours = HOURS[dow];
+  if (!hours) return { closed: true, slots: [] as string[] };
+  const dayStart = nyWallToUtc(dateStr, 0), dayEnd = dayStart + 36 * 3600_000;
+  const busy = await busyRanges(dayStart, dayEnd, excludeId);
+  if (!busy) return null;
+  const now = Date.now();
+  const slots: string[] = [];
+  for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
+    const sMs = nyWallToUtc(dateStr, start);
+    const busyUntil = sMs + (type.minutes + BUFFER_MIN) * 60_000;
+    if (sMs < now + MIN_NOTICE_MS) continue;
+    if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
+    if (busy.some(([a, b]) => sMs < b && busyUntil > a)) continue;
+    slots.push(new Date(sMs).toISOString());
+  }
+  return { closed: false, slots };
+}
+async function slotIsFree(typeId: string, startsAtIso: string, excludeId?: string) {
+  const sMs = new Date(startsAtIso).getTime();
+  if (!TYPES[typeId] || isNaN(sMs)) return false;
+  const res = await slotsFor(nyDateStr(sMs), typeId, excludeId);
+  return !!res && res.slots.includes(new Date(sMs).toISOString());
+}
+
+// ---------- staff auth (same login as gift staff page) ----------
+async function staffAuth(b: any) {
+  const t = clean(b.staffToken, 80);
+  if (!t) return null;
+  const { data } = await db.from("gift_staff_sessions").select("*")
+    .eq("token_hash", await sha256(t)).maybeSingle();
+  if (!data) return null;
+  if (new Date(data.expires_at).getTime() < Date.now()) {
+    await db.from("gift_staff_sessions").delete().eq("id", data.id);
+    return null;
+  }
+  return { name: data.display_name, username: data.username, role: data.role };
+}
+
+// ---------- email to staff + text queue for customer ----------
+function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled"): string {
+  const when = `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`;
+  const what = TYPES[row.type_id]?.label ?? row.type_id;
+  if (kind === "cancelled")
+    return `Hi ${row.name}, this is Baby Central. Your appointment (${what}) on ${when} was cancelled. ` +
+      `Questions? Call/text 718-372-2229.`;
+  const head = kind === "rescheduled" ? "your appointment was moved to" : "you are booked for";
+  return `Hi ${row.name}, this is Baby Central — ${head} ${what} on ${when} at 2436 McDonald Ave, Brooklyn. ` +
+    `Need to change it? Call/text 718-372-2229. We can't wait to help you get ready for baby!`;
+}
+async function emailStaff(row: any, headline: string): Promise<boolean> {
+  if (!RESEND_API_KEY || !NOTIFY_EMAILS.length) return false;
+  const rows: [string, string][] = [
+    ["Appointment", row.public_code],
+    ["Type", TYPES[row.type_id]?.label ?? row.type_id],
+    ["When", `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`],
+    ["Customer", row.name], ["Phone", row.phone],
+    ["Note", row.note || "—"], ["Booked by", row.source],
+    ["Customer text", "Waiting — send from staff page"],
+  ];
+  try {
+    const r = await fetchTimeout("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: EMAIL_FROM, to: NOTIFY_EMAILS,
+        subject: `${headline}: ${TYPES[row.type_id]?.label ?? row.type_id} — ${fmtWhen(row.starts_at)} — ${clean(row.name, 60)}`,
+        html: `<h2>${esc(headline)}</h2><table>` +
+          rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
+          `</table><p>Staff page: ${STAFF_PAGE_URL}</p>`,
+        text: `${headline}\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n") +
+          `\nStaff page: ${STAFF_PAGE_URL}`,
+      }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}`);
+    await audit("appt-staff-email", `appt-email:${headline}:${row.public_code}:${row.starts_at}`, {});
+    return true;
+  } catch (e) {
+    console.error("appointments staff email failed", row.public_code, String(e).slice(0, 200));
+    return false;
+  }
+}
+
+// ---------- booking core ----------
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function publicCode(): string {
+  const raw = crypto.getRandomValues(new Uint8Array(6));
+  return "AP-" + [...raw].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
+}
+function newToken(): string {
+  const raw = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...raw)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+const validPhone = (p: string) => p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "").length === 10;
+const normPhone = (p: string) => p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+
+async function createBooking(req: Request, b: any, source: "online" | "staff") {
+  const typeId = clean(b.typeId, 40);
+  const type = TYPES[typeId];
+  const name = clean(b.name, 80);
+  const phone = normPhone(clean(b.phone, 30));
+  const note = clean(b.note, 300);
+  const startsAt = clean(b.startsAt, 40);
+  if (!type) return fail(req, "Pick an appointment type.");
+  if (!name) return fail(req, "Enter your name.");
+  if (!validPhone(phone)) return fail(req, "Enter a 10-digit cell number.");
+  if (source === "online" && !(await slotIsFree(typeId, startsAt)))
+    return fail(req, "That time was just taken. Pick another time.", 409);
+  const sMs = new Date(startsAt).getTime();
+  if (isNaN(sMs)) return fail(req, "Pick a time.");
+  const token = newToken();
+  const row = {
+    public_code: publicCode(), type_id: typeId, status: "booked",
+    starts_at: new Date(sMs).toISOString(),
+    ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
+    busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
+    name, phone, note: note || null, source,
+    manage_token_hash: await sha256(token),
+    text_status: "manual_pending",
+  };
+  const { data, error } = await db.from("appointments").insert(row).select("*").single();
+  if (error) {
+    // Exclusion constraint = somebody won the slot a second earlier.
+    if (String(error.code) === "23P01" || /exclusion|overlap/i.test(error.message ?? ""))
+      return fail(req, "That time was just taken. Pick another time.", 409);
+    console.error("appointments book", error.code ?? "", String(error.message ?? "").slice(0, 200));
+    return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
+  }
+  await audit("appt-booked", `appt-book:${clientIp(req)}`,
+    { code: data.public_code, typeId, source });
+  const emailed = await emailStaff(data, "New appointment booked");
+  return json(req, { ok: true, code: data.public_code, typeId,
+    label: type.label, startsAt: data.starts_at, endsAt: data.ends_at,
+    when: `${fmtWhen(data.starts_at)}–${fmtTime(data.ends_at)}`,
+    manageToken: token, staffEmailed: emailed,
+    text: customerText(data, "booked") });
+}
+
+async function rowByToken(token: string) {
+  const t = clean(token, 80);
+  if (!t) return null;
+  const { data } = await db.from("appointments").select("*")
+    .eq("manage_token_hash", await sha256(t)).maybeSingle();
+  return data ?? null;
+}
+const publicView = (r: any) => ({ code: r.public_code, typeId: r.type_id,
+  label: TYPES[r.type_id]?.label ?? r.type_id, status: r.status,
+  startsAt: r.starts_at, endsAt: r.ends_at, name: r.name,
+  when: `${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` });
+const staffView = (r: any) => ({ ...publicView(r), id: r.id, phone: r.phone,
+  note: r.note, source: r.source, textStatus: r.text_status,
+  text: r.status === "booked" ? customerText(r, "booked") : null,
+  createdAt: r.created_at });
+
+async function cancelRow(req: Request, row: any, by: string) {
+  if (row.status !== "booked" && row.status !== "blocked")
+    return fail(req, "Already cancelled.");
+  const { data, error } = await db.from("appointments")
+    .update({ status: "cancelled", cancelled_at: new Date().toISOString(),
+      cancelled_by: by, text_status: row.status === "booked" ? "manual_pending" : row.text_status })
+    .eq("id", row.id).in("status", ["booked", "blocked"]).select("*").single();
+  if (error || !data) return fail(req, "Already cancelled.", 409);
+  await audit("appt-cancelled", `appt-cancel:${clientIp(req)}`,
+    { code: data.public_code, by });
+  if (data.type_id !== "block") await emailStaff(data, "Appointment cancelled");
+  return json(req, { ok: true, ...publicView(data),
+    text: data.type_id !== "block" ? customerText(data, "cancelled") : null });
+}
+async function rescheduleRow(req: Request, row: any, startsAt: string, by: string) {
+  const type = TYPES[row.type_id];
+  if (!type || row.status !== "booked") return fail(req, "This appointment cannot be moved.");
+  if (!(await slotIsFree(row.type_id, startsAt, row.id)))
+    return fail(req, "That time was just taken. Pick another time.", 409);
+  const sMs = new Date(startsAt).getTime();
+  const { data, error } = await db.from("appointments")
+    .update({ starts_at: new Date(sMs).toISOString(),
+      ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
+      busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
+      text_status: "manual_pending" })
+    .eq("id", row.id).eq("status", "booked").select("*").single();
+  if (error || !data) {
+    if (String(error?.code) === "23P01")
+      return fail(req, "That time was just taken. Pick another time.", 409);
+    return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
+  }
+  await audit("appt-rescheduled", `appt-resched:${clientIp(req)}`,
+    { code: data.public_code, by, from: row.starts_at, to: data.starts_at });
+  await emailStaff(data, "Appointment moved");
+  return json(req, { ok: true, ...publicView(data),
+    text: customerText(data, "rescheduled") });
+}
+
+// ---------- dispatch ----------
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
+  if (req.method !== "POST") return fail(req, "POST only", 405);
+  let b: any = {};
+  try { b = await req.json(); } catch { return fail(req, "Bad request."); }
+  const action = clean(b.action, 40);
+  const ip = clientIp(req);
+  try {
+    switch (action) {
+      case "health":
+        return json(req, { ok: true, appointmentsConfigured: true,
+          staffEmailConfigured: !!RESEND_API_KEY, notifyCount: NOTIFY_EMAILS.length,
+          customerEmail: false, customerText: "manual_pending" });
+      case "config":
+        return json(req, { ok: true, types: Object.entries(TYPES)
+          .map(([id, t]) => ({ id, ...t })), maxAheadDays: MAX_AHEAD_DAYS });
+      case "availability": {
+        const res = await slotsFor(clean(b.date, 10), clean(b.typeId, 40),
+          clean(b.excludeId, 40) || undefined);
+        if (!res) return fail(req, "Pick a type and date.");
+        return json(req, { ok: true, ...res,
+          slots: res.slots.map((s) => ({ startsAt: s, label: fmtTime(s) })) });
+      }
+      case "book": {
+        if (await rateLimited(`appt-book:${ip}`, 10))
+          return fail(req, "Too many tries. Please wait or call/text 718-372-2229.", 429);
+        return await createBooking(req, b, "online");
+      }
+      case "manage": {
+        const row = await rowByToken(b.token);
+        if (!row) return fail(req, "Appointment not found.", 404);
+        return json(req, { ok: true, ...publicView(row) });
+      }
+      case "manage-cancel": {
+        const row = await rowByToken(b.token);
+        if (!row) return fail(req, "Appointment not found.", 404);
+        return await cancelRow(req, row, "customer");
+      }
+      case "manage-reschedule": {
+        const row = await rowByToken(b.token);
+        if (!row) return fail(req, "Appointment not found.", 404);
+        return await rescheduleRow(req, row, clean(b.startsAt, 40), "customer");
+      }
+      case "staff-list": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const from = clean(b.from, 40) || new Date().toISOString();
+        const to = clean(b.to, 40) ||
+          new Date(Date.now() + 14 * 86400_000).toISOString();
+        const { data, error } = await db.from("appointments").select("*")
+          .gte("starts_at", from).lt("starts_at", to)
+          .order("starts_at", { ascending: true }).limit(500);
+        if (error) return fail(req, "Could not load appointments.", 500);
+        return json(req, { ok: true, staff: staff.name,
+          appointments: (data ?? []).map(staffView) });
+      }
+      case "staff-add": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        return await createBooking(req, b, "staff");
+      }
+      case "staff-block": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const sMs = new Date(clean(b.startsAt, 40)).getTime();
+        const eMs = new Date(clean(b.endsAt, 40)).getTime();
+        if (isNaN(sMs) || isNaN(eMs) || eMs <= sMs)
+          return fail(req, "Pick block start and end.");
+        const { data, error } = await db.from("appointments").insert({
+          public_code: publicCode(), type_id: "block", status: "blocked",
+          starts_at: new Date(sMs).toISOString(), ends_at: new Date(eMs).toISOString(),
+          busy_until: new Date(eMs).toISOString(),
+          name: clean(b.note, 80) || "Blocked", phone: "", source: "staff",
+          note: clean(b.note, 300) || null, text_status: "none",
+        }).select("*").single();
+        if (error) {
+          if (String(error.code) === "23P01")
+            return fail(req, "That block overlaps an appointment. Cancel/move it first.", 409);
+          return fail(req, "Could not save block.", 500);
+        }
+        await audit("appt-blocked", `appt-block:${ip}`, { by: staff.name });
+        return json(req, { ok: true, ...staffView(data) });
+      }
+      case "staff-cancel": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const { data: row } = await db.from("appointments").select("*")
+          .eq("id", clean(b.id, 40)).maybeSingle();
+        if (!row) return fail(req, "Not found.", 404);
+        return await cancelRow(req, row, staff.name);
+      }
+      case "staff-reschedule": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const { data: row } = await db.from("appointments").select("*")
+          .eq("id", clean(b.id, 40)).maybeSingle();
+        if (!row) return fail(req, "Not found.", 404);
+        return await rescheduleRow(req, row, clean(b.startsAt, 40), staff.name);
+      }
+      case "staff-mark-text-sent": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const { error } = await db.from("appointments")
+          .update({ text_status: "sent" }).eq("id", clean(b.id, 40));
+        if (error) return fail(req, "Could not save.", 500);
+        return json(req, { ok: true });
+      }
+      default:
+        return fail(req, "Unknown action.", 404);
+    }
+  } catch (e) {
+    console.error("appointments", action, String(e).slice(0, 300));
+    return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
+  }
+});

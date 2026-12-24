@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Book an Appointment — Baby Central</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#fff;color:#222}
+.stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 60px,#8ec9e8 60px 120px,#f9e08a 120px 180px,#a8dcc0 180px 240px)}
+.wrap{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:28px;margin:14px 0 4px}.sub{color:#555;margin:0 0 18px}
+h2{font-size:18px;margin:24px 0 10px}
+.type{display:block;width:100%;text-align:left;border:2px solid #ddd;border-radius:14px;padding:14px 16px;margin:0 0 10px;background:#fff;cursor:pointer;font-size:16px}
+.type b{display:block;font-size:17px}.type span{color:#555;font-size:14px}
+.type.sel{border-color:#e7548c;background:#fff5f9}
+input[type=date],input[type=text],input[type=tel],textarea{width:100%;padding:13px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px}
+.slots{display:flex;flex-wrap:wrap;gap:8px}
+.slot{border:2px solid #8ec9e8;background:#f2f9fd;border-radius:999px;padding:10px 16px;font-size:16px;cursor:pointer}
+.slot.sel{background:#1d7fb8;color:#fff;border-color:#1d7fb8}
+.big{display:block;width:100%;background:#e7548c;color:#fff;border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:700;cursor:pointer;margin-top:18px}
+.big:disabled{background:#ccc}
+.ghost{background:#fff;color:#c0392b;border:2px solid #c0392b}
+.msg{border-radius:12px;padding:14px 16px;margin:14px 0;display:none;font-size:16px}
+.ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
+.muted{color:#666;font-size:14px}
+</style></head><body>
+<div class="stripes"></div>
+<div class="wrap">
+<h1>Book an Appointment</h1>
+<p class="sub">Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223<br>
+Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
+<div id="msg" class="msg"></div>
+
+<div id="bookUI">
+<h2>1. Pick your appointment</h2>
+<div id="types"></div>
+<h2>2. Pick a day</h2>
+<input type="date" id="date">
+<p class="muted">Open Sun 11:30–5, Mon–Thu 10–6, Fri 10–2. Closed Saturday.</p>
+<h2>3. Pick a time</h2>
+<div id="slots" class="slots"><p class="muted">Pick an appointment and a day first.</p></div>
+<h2>4. Your name and cell</h2>
+<input type="text" id="name" placeholder="Your name" autocomplete="name">
+<input type="tel" id="phone" placeholder="Cell number" autocomplete="tel">
+<textarea id="note" rows="2" placeholder="Anything we should know? (optional)"></textarea>
+<button class="big" id="bookBtn">Book appointment</button>
+<p class="muted">We will text your cell to confirm. No email needed.</p>
+</div>
+
+<div id="manageUI" style="display:none">
+<h2>Your appointment</h2>
+<p id="manageInfo" style="font-size:17px"></p>
+<h2>Move it</h2>
+<input type="date" id="mDate">
+<div id="mSlots" class="slots"><p class="muted">Pick a day to see times.</p></div>
+<button class="big ghost" id="cancelBtn">Cancel appointment</button>
+<p class="muted"><a href="appointments.html">Book a new appointment</a></p>
+</div>
+</div>
+<script>
+const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
+let typeId=null, slot=null, types=[];
+const $=id=>document.getElementById(id);
+function show(text,ok){const m=$("msg");m.textContent=text;m.className="msg "+(ok?"ok":"err");m.style.display="block";m.scrollIntoView({behavior:"smooth",block:"center"});}
+async function call(body){const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
+function todayNY(){return new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
+async function loadSlots(dateEl,boxEl,onPick){
+  const date=dateEl.value; boxEl.innerHTML="";
+  if(!typeId||!date){boxEl.innerHTML='<p class="muted">Pick an appointment and a day first.</p>';return;}
+  boxEl.innerHTML='<p class="muted">Loading times…</p>';
+  const r=await call({action:"availability",date,typeId});
+  boxEl.innerHTML="";
+  if(!r.ok){boxEl.innerHTML='<p class="muted">'+r.error+"</p>";return;}
+  if(r.closed){boxEl.innerHTML='<p class="muted">Closed that day. Pick another day.</p>';return;}
+  if(!r.slots.length){boxEl.innerHTML='<p class="muted">No times left that day. Pick another day.</p>';return;}
+  r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";b.textContent=s.label;
+    b.onclick=()=>{boxEl.querySelectorAll(".slot").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");onPick(s.startsAt);};
+    boxEl.appendChild(b);});
+}
+async function initBook(){
+  const r=await call({action:"config"}); types=r.types||[];
+  types.forEach(t=>{const b=document.createElement("button");b.className="type";
+    b.innerHTML="<b></b><span></span>";b.querySelector("b").textContent=t.label;b.querySelector("span").textContent=t.blurb;
+    b.onclick=()=>{document.querySelectorAll(".type").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");typeId=t.id;slot=null;loadSlots($("date"),$("slots"),s=>slot=s);};
+    $("types").appendChild(b);});
+  const d=$("date");d.min=todayNY();
+  const max=new Date(Date.now()+60*864e5);d.max=max.toISOString().slice(0,10);
+  d.onchange=()=>{slot=null;loadSlots(d,$("slots"),s=>slot=s);};
+  $("bookBtn").onclick=async()=>{
+    if(!typeId)return show("Pick your appointment first.",false);
+    if(!slot)return show("Pick a time first.",false);
+    if(!$("name").value.trim())return show("Enter your name.",false);
+    if($("phone").value.replace(/\D/g,"").length<10)return show("Enter your 10-digit cell number.",false);
+    $("bookBtn").disabled=true;
+    const r=await call({action:"book",typeId,startsAt:slot,name:$("name").value,phone:$("phone").value,note:$("note").value});
+    $("bookBtn").disabled=false;
+    if(!r.ok){show(r.error,false);loadSlots(d,$("slots"),s=>slot=s);return;}
+    $("bookUI").style.display="none";
+    show("You are booked! "+r.label+" — "+r.when+". We will text your cell to confirm. To change or cancel, call/text 718-372-2229.",true);
+  };
+}
+async function initManage(token){
+  const r=await call({action:"manage",token});
+  if(!r.ok){show(r.error,false);initBook();return;}
+  $("bookUI").style.display="none";$("manageUI").style.display="block";
+  typeId=r.typeId;
+  $("manageInfo").textContent=r.status==="cancelled"?"Cancelled: "+r.label+" — "+r.when:r.label+" — "+r.when+" ("+r.name+")";
+  const d=$("mDate");d.min=todayNY();
+  d.onchange=()=>loadSlots(d,$("mSlots"),async s=>{
+    const x=await call({action:"manage-reschedule",token,startsAt:s});
+    if(x.ok){show("Moved! New time: "+x.when+". We will text your cell to confirm.",true);initManage(token);}
+    else show(x.error,false);});
+  $("cancelBtn").onclick=async()=>{
+    if(!confirm("Cancel this appointment?"))return;
+    const x=await call({action:"manage-cancel",token});
+    if(x.ok){show("Cancelled. Questions? Call/text 718-372-2229.",true);initManage(token);}
+    else show(x.error,false);};
+}
+const token=new URLSearchParams(location.search).get("t");
+if(token)initManage(token);else initBook();
+</script></body></html>
