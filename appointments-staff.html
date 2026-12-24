@@ -21,6 +21,10 @@ h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
 @media(max-width:560px){.minchaList{grid-template-columns:1fr}}
 .setupBox{background:#fff8e6;border:2px solid #e8c96a;border-radius:14px;padding:12px 16px;margin:0 0 14px}
 .setupBox summary{font-weight:700;font-size:17px;cursor:pointer;padding:4px 0}
+.blockedBox{margin-top:26px}
+.blockedBox .minchaBox{margin:12px 0 0}
+.blockedSection{border-top:2px solid #ecd9a0;margin-top:14px;padding-top:6px}
+.blockedSection h3{margin:8px 0 4px;font-size:17px}
 .setupBox label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
 .setupBox input,.setupBox select{margin:0}
 .days{display:flex;flex-wrap:wrap;gap:6px}.days label{display:flex;align-items:center;gap:5px;font-weight:600;margin:0;background:#fff;border:2px solid #ddd;border-radius:999px;padding:7px 11px}
@@ -80,9 +84,26 @@ h1{text-align:center}
 <div id="staffUI" style="display:none">
 <p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
 <div id="reminderQueue"></div>
+<h2>Coming up (next 14 days)</h2>
+<div id="list"><p class="muted">Loading…</p></div>
+
+<h2>Add appointment (phone / walk-in)</h2>
+<div class="card">
+<select id="aType"></select>
+<input type="date" id="aDate">
+<div id="aSlots" class="slots"></div>
+<input id="aName" placeholder="Customer name">
+<input id="aPhone" type="tel" placeholder="Cell number">
+<input id="aNote" placeholder="Note (optional)">
+<button class="pink" id="aBtn">Add appointment</button>
+</div>
+
+<details class="setupBox blockedBox" id="blockedTimesBox">
+<summary id="blockedSummary">🚫 Blocked times</summary>
+<p class="muted">Mincha and every other blocked time are in here. Tap to open when you need to see or change them.</p>
 <div id="minchaBox"></div>
-<details class="setupBox" id="blockedSetup">
-<summary id="blockedSummary">🚫 Blocked times — add one-time or repeating</summary>
+<div class="blockedSection" id="blockedSetup">
+<h3>Add a blocked time — one-time or repeating</h3>
 <p class="muted">Block a time so customers cannot book it. Existing appointments will not move.</p>
 <label for="brLabel">Reason</label>
 <input id="brLabel" placeholder="e.g. Lunch, Yom Tov, closed early">
@@ -110,20 +131,8 @@ h1{text-align:center}
 <button class="grey wide" id="brCancelEdit" type="button" style="display:none">Cancel edit</button>
 <h3 style="margin:18px 0 4px">Your blocked times</h3>
 <div id="brList"><p class="muted">Loading…</p></div>
-</details>
-<h2>Coming up (next 14 days)</h2>
-<div id="list"><p class="muted">Loading…</p></div>
-
-<h2>Add appointment (phone / walk-in)</h2>
-<div class="card">
-<select id="aType"></select>
-<input type="date" id="aDate">
-<div id="aSlots" class="slots"></div>
-<input id="aName" placeholder="Customer name">
-<input id="aPhone" type="tel" placeholder="Cell number">
-<input id="aNote" placeholder="Note (optional)">
-<button class="pink" id="aBtn">Add appointment</button>
 </div>
+</details>
 
 </div>
 </div>
@@ -267,7 +276,7 @@ function resetBlockForm(){
 }
 function editBlockRule(r){
   editingBlockRuleId=r.id;
-  $("blockedSetup").open=true;
+  $("blockedTimesBox").open=true;
   $("brLabel").value=r.label;$("brRepeat").value=r.repeat;
   $("brDate").value=r.startDate;$("brUntil").value=r.endDate||"";
   $("brStart").value=minsToTime(r.startMinutes);
@@ -277,12 +286,12 @@ function editBlockRule(r){
   $("brSave").textContent="Save changes";
   $("brCancelEdit").style.display="block";
   updateBlockForm();
-  $("blockedSetup").scrollIntoView({behavior:"smooth"});
+  $("blockedTimesBox").scrollIntoView({behavior:"smooth"});
 }
 function renderBlockRules(rules,error){
   blockRules=rules||[];
-  $("blockedSummary").textContent="🚫 Blocked times ("+blockRules.length+
-    ") — add one-time or repeating";
+  $("blockedSummary").textContent="🚫 Blocked times"+
+    (blockRules.length?" ("+blockRules.length+")":"");
   const host=$("brList");host.innerHTML="";
   if(error){host.innerHTML='<p class="muted">⚠️ Blocked times could not load.</p>';return;}
   if(!blockRules.length){
@@ -318,9 +327,9 @@ async function loadList(){
   $("who").textContent="Hi "+r.staff;
   renderReminderQueue(r.appointments);
   const box=$("list");box.innerHTML="";
-  // Mincha blocked times: ONE compact box listing every day, so the
-  // daily blocks do not take up the page as separate cards (Mike
-  // Dec 24). No buttons — Mincha cannot be removed.
+  // All blocked times (Mincha list/settings + staff rules) live in
+  // ONE collapsed "Blocked times" box at the bottom of the staff
+  // page, so staff do not see them every day (Mike Dec 24).
   renderMinchaBox(r.minchaBlocks||[],r.minchaSettings);
   renderBlockRules(r.blockRules||[],r.blockRulesError);
   const items=r.appointments.map(a=>({at:a.startsAt,a}))
