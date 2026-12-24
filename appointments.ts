@@ -26,6 +26,8 @@
 //   staff-cancel {staffToken, id}            (also deletes a block)
 //   staff-reschedule {staffToken, id, startsAt}
 //   staff-mark-text-sent {staffToken, id}
+// Staff list includes a customer change/cancel link box (Mike Dec 24);
+// the same link is included in the staff-sent confirmation text.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -224,6 +226,8 @@ async function staffAuth(b: any) {
 }
 
 // ---------- email to staff + text queue for customer ----------
+const manageUrl = (row: any) => row?.manage_token
+  ? `${PAGE_URL}?t=${encodeURIComponent(row.manage_token)}` : null;
 function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled"): string {
   const when = `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`;
   const what = TYPES[row.type_id]?.label ?? row.type_id;
@@ -231,8 +235,10 @@ function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled"): s
     return `Hi ${row.name}, this is Baby Central. Your appointment (${what}) on ${when} was cancelled. ` +
       `Questions? Call/text 718-372-2229.`;
   const head = kind === "rescheduled" ? "your appointment was moved to" : "you are booked for";
+  const link = manageUrl(row);
   return `Hi ${row.name}, this is Baby Central — ${head} ${what} on ${when} at 2436 McDonald Ave, Brooklyn. ` +
-    `Need to change it? Call/text 718-372-2229. We can't wait to help you get ready for baby!`;
+    (link ? `Need to change or cancel? ${link} ` : `Need to change it? Call/text 718-372-2229. `) +
+    `We can't wait to help you get ready for baby!`;
 }
 async function emailStaff(row: any, headline: string): Promise<boolean> {
   if (!RESEND_API_KEY || !NOTIFY_EMAILS.length) return false;
@@ -301,6 +307,7 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
     busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
     name, phone, note: note || null, source,
+    manage_token: token,
     manage_token_hash: await sha256(token),
     text_status: "manual_pending",
   };
@@ -318,7 +325,7 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   return json(req, { ok: true, code: data.public_code, typeId,
     label: type.label, startsAt: data.starts_at, endsAt: data.ends_at,
     when: `${fmtWhen(data.starts_at)}–${fmtTime(data.ends_at)}`,
-    manageToken: token, staffEmailed: emailed,
+    manageToken: token, manageUrl: manageUrl(data), staffEmailed: emailed,
     text: customerText(data, "booked") });
 }
 
@@ -335,8 +342,24 @@ const publicView = (r: any) => ({ code: r.public_code, typeId: r.type_id,
   when: `${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` });
 const staffView = (r: any) => ({ ...publicView(r), id: r.id, phone: r.phone,
   note: r.note, source: r.source, textStatus: r.text_status,
+  manageUrl: r.status === "booked" ? manageUrl(r) : null,
   text: r.status === "booked" ? customerText(r, "booked") : null,
   createdAt: r.created_at });
+// Rows booked before the staff change-link box only stored a token hash,
+// so staff could not copy the link. On staff-list, mint + store a fresh
+// token for any booked row missing one (rotates the old unseen token).
+async function ensureManageLinks(rows: any[]) {
+  for (const r of rows) {
+    if (r.status !== "booked" || r.manage_token) continue;
+    const token = newToken();
+    const { error } = await db.from("appointments")
+      .update({ manage_token: token, manage_token_hash: await sha256(token) })
+      .eq("id", r.id).eq("status", "booked");
+    if (!error) r.manage_token = token;
+    else console.error("appointments manage link", error.code ?? "");
+  }
+  return rows;
+}
 
 async function cancelRow(req: Request, row: any, by: string) {
   if (row.status !== "booked" && row.status !== "blocked")
@@ -372,7 +395,8 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
   await audit("appt-rescheduled", `appt-resched:${clientIp(req)}`,
     { code: data.public_code, by, from: row.starts_at, to: data.starts_at });
   await emailStaff(data, "Appointment moved");
-  return json(req, { ok: true, ...publicView(data),
+  await ensureManageLinks([data]);
+  return json(req, { ok: true, ...publicView(data), manageUrl: manageUrl(data),
     text: customerText(data, "rescheduled") });
 }
 
@@ -389,7 +413,8 @@ Deno.serve(async (req: Request) => {
       case "health":
         return json(req, { ok: true, appointmentsConfigured: true,
           staffEmailConfigured: !!RESEND_API_KEY, notifyCount: NOTIFY_EMAILS.length,
-          customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants" });
+          customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants",
+          changeLinkConfigured: true });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
           .map(([id, t]) => ({ id, ...t })), maxAheadDays: MAX_AHEAD_DAYS });
@@ -432,7 +457,7 @@ Deno.serve(async (req: Request) => {
           .order("starts_at", { ascending: true }).limit(500);
         if (error) return fail(req, "Could not load appointments.", 500);
         return json(req, { ok: true, staff: staff.name,
-          appointments: (data ?? []).map(staffView) });
+          appointments: (await ensureManageLinks(data ?? [])).map(staffView) });
       }
       case "staff-add": {
         const staff = await staffAuth(b);

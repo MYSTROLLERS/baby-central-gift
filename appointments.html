@@ -97,7 +97,7 @@ async function initBook(){
     $("bookBtn").disabled=false;
     if(!r.ok){show(r.error,false);loadSlots(d,$("slots"),s=>slot=s);return;}
     $("bookUI").style.display="none";
-    show("You are booked! "+r.label+" — "+r.when+". We will text your cell to confirm. To change or cancel, call/text 718-372-2229.",true);
+    show("You are booked! "+r.label+" — "+r.when+". We will text your cell to confirm."+(r.manageUrl?" Need to change or cancel? "+r.manageUrl:" To change or cancel, call/text 718-372-2229."),true);
   };
 }
 async function initManage(token){

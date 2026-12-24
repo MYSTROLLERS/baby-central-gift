@@ -19,6 +19,9 @@ input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radiu
 .slots{display:flex;flex-wrap:wrap;gap:8px}.slot{background:#f2f9fd;color:#14587e;border:2px solid #8ec9e8;border-radius:999px}
 .msg{border-radius:12px;padding:13px 15px;margin:12px 0;display:none}.ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
 .row{display:flex;gap:10px}.row>*{flex:1}
+.changebox{background:#f2f9fd;border:2px solid #8ec9e8;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
+.changebox label{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
+.changebox input{margin:0;font-size:14px;padding:10px;background:#fff}
 .logo{display:block;width:190px;max-width:60vw;height:auto;margin:4px auto 0}
 h1{text-align:center}
 </style></head><body>
@@ -94,6 +97,15 @@ async function loadList(){
       else if(a.textStatus==="sent")h+='<div><span class="badge done">Text sent</span></div>';
     }
     c.innerHTML=h;
+    if(a.status==="booked"&&a.manageUrl){
+      const box=document.createElement("div");box.className="changebox";
+      const lab=document.createElement("label");lab.textContent="Customer change / cancel link";box.appendChild(lab);
+      const inp=document.createElement("input");inp.readOnly=true;inp.value=a.manageUrl;
+      inp.onclick=()=>inp.select();box.appendChild(inp);
+      const copyLink=document.createElement("button");copyLink.className="grey";copyLink.textContent="Copy link";
+      copyLink.onclick=async()=>{await navigator.clipboard.writeText(a.manageUrl);show("Change link copied.",true);};
+      box.appendChild(copyLink);c.appendChild(box);
+    }
     if(a.status==="booked"){
       if(a.phone){
         const callA=document.createElement("a");callA.className="btn";callA.textContent="Call";callA.href="tel:+1"+a.phone;c.appendChild(callA);
