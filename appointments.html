@@ -220,7 +220,9 @@ async function loadSlots(dateEl,boxEl,onPick,excludeToken){
   if(r.closed){boxEl.innerHTML='<p class="muted">Closed that day. Pick another day.</p>';return;}
   if(!r.slots.length){boxEl.innerHTML='<p class="muted">No times left that day. Pick another day.</p>';return;}
   r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";
-    b.textContent=s.label+(s.seatsTotal>1&&s.seatsLeft===1?" • 1 seat left":"");
+    // Customers do not see how many seats there are or are left
+    // (Mike Dec 24) — staff page keeps that info.
+    b.textContent=s.label;
     b.onclick=()=>{boxEl.querySelectorAll(".slot").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");onPick(s.startsAt,s.label);};
     boxEl.appendChild(b);});
 }
@@ -228,7 +230,7 @@ async function initBook(){
   const r=await call({action:"config"}); types=r.types||[];
   types.forEach(t=>{const b=document.createElement("button");b.className="type";
     b.innerHTML="<b></b><span></span>";b.querySelector("b").textContent=t.label;
-    b.querySelector("span").textContent=t.blurb+(t.seats?" "+t.seats+(t.seats===1?" seat":" seats")+" at a time.":"");
+    b.querySelector("span").textContent=t.blurb;
     b.onclick=()=>{document.querySelectorAll(".type").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");typeId=t.id;slot=null;loadSlots($("date"),$("slots"),s=>slot=s);};
     $("types").appendChild(b);});
   const d=$("date");d.min=todayNY();d.value=new Date(Date.now()+864e5).toISOString().slice(0,10);
