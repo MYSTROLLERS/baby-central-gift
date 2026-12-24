@@ -155,6 +155,21 @@ function clientIp(req: Request): string {
   if (xff) return (xff.split(",").pop() ?? "").trim().toLowerCase();
   return "unknown";
 }
+// Mike Dec 24 2026: staff page shows where a gift was entered.
+// Store POS public IP gets a plain label; every other entry shows
+// its IP. Staff-only views expose this; public gift/group views do not.
+const BABY_CENTRAL_POS_IP = "71.183.120.29";
+const enteredIp = (ip: string) => ip && ip !== "unknown" ? ip : null;
+const enteredIpView = (value: unknown) => {
+  const ip = clean(value, 80).toLowerCase();
+  return {
+    enteredIp: ip || null,
+    enteredInStore: ip === BABY_CENTRAL_POS_IP,
+    enteredLabel: !ip ? "IP: not recorded"
+      : ip === BABY_CENTRAL_POS_IP ? "Entered in Baby Central POS"
+      : `IP: ${ip}`,
+  };
+};
 function cors(req: Request) {
   const origin = req.headers.get("origin") ?? "";
   const allow = ALLOWED_ORIGINS.includes("*") || ALLOWED_ORIGINS.includes(origin)
@@ -879,6 +894,7 @@ async function createOrder(req: Request, b: any, ip: string, method: string) {
     from_name: fromName, message, amount_cents: amountCents,
     payment_method: method, payment_amount_cents: paymentAmountCents,
     fee_cents: paymentAmountCents - amountCents,
+    entered_ip: enteredIp(ip),
   }).select("*").single();
   if (insErr || !order) { logDbError("order-insert", insErr); return fail(req, GENERIC, 500); }
   if (replaceOrder) {
@@ -1171,6 +1187,7 @@ async function createMultiCheckout(req: Request, b: any, ip: string) {
     buyer_email: buyerEmail || null, total_cents: totalCents,
     payment_amount_cents: paymentAmountCents,
     fee_cents: paymentAmountCents - totalCents, payment_method: payMethod,
+    entered_ip: enteredIp(ip),
   }).select("*").single();
   if (coErr || !checkout) { logDbError("checkout-insert", coErr); return fail(req, GENERIC, 500); }
 
@@ -1184,6 +1201,7 @@ async function createMultiCheckout(req: Request, b: any, ip: string) {
       from_name: r.fromName, message: r.message, amount_cents: r.amountCents,
       payment_method: payMethod, payment_amount_cents: r.amountCents, fee_cents: 0,
       checkout_id: checkout.id, checkout_code: code,
+      entered_ip: enteredIp(ip),
     }).select("*").single();
     if (insErr || !order) { logDbError("multi-order-insert", insErr); return fail(req, GENERIC, 500); }
     if (!replaceCheckout)
@@ -2421,6 +2439,7 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
     buyer_email: group.organizer_email, from_name: fromName, message,
     amount_cents: collected, payment_method: "group",
     payment_amount_cents: collected, fee_cents: 0,
+    entered_ip: group.entered_ip ?? null,
   }).select("*").single();
   if (insErr || !order) {
     logDbError("group-final-order", insErr);
@@ -2577,6 +2596,7 @@ async function groupCreate(req: Request, b: any, ip: string) {
     organizer_phone: organizerPhone, organizer_email: organizerEmail || null,
     title, organizer_message: organizerMessage,
     goal_cents: goalCents, deadline_at: deadline.toISOString(),
+    entered_ip: enteredIp(ip),
   }).select("*").single();
   if (insErr || !group) { logDbError("group-insert", insErr); return fail(req, GENERIC, 500); }
   await db.from("gift_search_tokens").update({ used_at: new Date().toISOString() }).eq("token", token);
@@ -2697,6 +2717,7 @@ async function groupChip(req: Request, b: any, ip: string) {
     amount_cents: amountCents, payment_method: method,
     payment_amount_cents: paymentAmountCents,
     fee_cents: paymentAmountCents - amountCents,
+    entered_ip: enteredIp(ip),
   }).select("*").single();
   if (insErr || !contrib) { logDbError("group-chip-insert", insErr); return fail(req, GENERIC, 500); }
   await audit("gift-group-chip-created", `gift:${group.public_code}`,
@@ -2793,6 +2814,7 @@ async function staffGroups(req: Request, b: any, ip: string) {
       organizerName: g.organizer_name, organizerPhone: g.organizer_phone,
       goal: money(g.goal_cents), collected: money(groupCollected(rows)),
       deadlineAt: g.deadline_at, error: g.error, createdAt: g.created_at,
+      ...enteredIpView(g.entered_ip),
       finalOrderId: g.final_order_id,
       archived: !!g.archived_at, archivedAt: g.archived_at ?? null,
       archivedBy: g.archived_by ?? null,
@@ -2803,6 +2825,7 @@ async function staffGroups(req: Request, b: any, ip: string) {
         amount: money(r.amount_cents), paymentMethod: r.payment_method,
         paymentAmount: money(r.payment_amount_cents ?? r.amount_cents),
         fee: money(r.fee_cents ?? 0), confirmedBy: r.manual_confirmed_by,
+        ...enteredIpView(r.entered_ip),
         lastCheckedBy: r.manual_last_checked_by, error: r.error,
       })),
     });
@@ -3366,6 +3389,7 @@ const staffOrderView = (o: any) => ({
     ? stripTextWaitingError(o.error) : o.error,
   createdAt: o.created_at,
   checkoutCode: o.checkout_code ?? null,
+  ...enteredIpView(o.entered_ip),
   paidAt: o.paid_at, fulfilledAt: o.fulfilled_at,
   archived: !!o.archived_at, archivedAt: o.archived_at ?? null,
   archivedBy: o.archived_by ?? null,
@@ -7075,6 +7099,7 @@ Deno.serve(async (req: Request) => {
         groupChipAmountsConfigured: true,
         groupWhoPendingConfigured: true,
         priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
+        enteredIpConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
         singleLeanTextConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });

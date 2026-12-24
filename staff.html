@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261223e";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261223e. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261224ip";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261224ip. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -427,12 +427,16 @@ const payLine=(method,amount,fee)=>method==="venmo"
 function copyBtn(label,text,okMsg){
   return '<button class="btn white" data-copy="'+esc(text)+'" data-ok="'+esc(okMsg||"Copied.")+'">'+esc(label)+"</button>";
 }
+function enteredLine(x){
+  return x&&x.enteredLabel?esc(x.enteredLabel):"IP: not recorded";
+}
 function orderCard(o){
   let h='<div class="card"><div class="row1"><span class="name">🎁 '+esc(o.recipientName)+
     '</span><span class="amt">'+esc(o.amount)+'</span></div>'+
     '<div class="meta">From: '+esc(o.fromName||o.buyerName)+' · '+esc(o.code)+' · '+esc(when(o.createdAt))+
     '<br>'+esc(payLine(o.paymentMethod,o.paymentAmount,o.fee))+
     '<br>Recipient cell '+esc(o.recipientPhone)+' · note: '+esc(o.noteStatus)+' · text: '+esc(o.textStatus)+
+    '<br>'+enteredLine(o)+
     (o.message?'<br>Message: '+esc(o.message):"")+
     (o.archived?'<br>Archived'+(o.archivedBy?" by "+esc(o.archivedBy):"")+
       (o.archivedAt?" · "+esc(when(o.archivedAt)):""):"")+"</div>"+badgeFor(o)+
@@ -474,6 +478,7 @@ function groupCard(g){
     '<div class="progress"><i style="width:'+pct+'%"></i></div>'+
     '<div class="meta">'+esc(g.title)+' · '+esc(g.code)+
     '<br>Organizer '+esc(g.organizerName)+" "+esc(g.organizerPhone)+
+    '<br>'+enteredLine(g)+
     (g.deadlineAt?'<br>Finish by '+esc(fmtDate(g.deadlineAt)):"")+"</div>"+
     (g.status==="completed"?'<span class="badge b-ok">DONE — DEPOSITED ✓</span>'
       :g.status==="open"?'<span class="badge b-wait">OPEN — NOT DEPOSITED YET</span>'
@@ -483,6 +488,7 @@ function groupCard(g){
     h+='<div class="meta" style="border-left:6px solid #f3d7e4;padding-left:10px;margin-top:10px"><b>'+
       esc(c.amount)+"</b> from <b>"+esc(c.name)+"</b> · "+esc(c.code)+" · "+esc(c.phone)+
       "<br>"+esc(payLine(c.paymentMethod,c.paymentAmount,c.fee))+
+      "<br>"+enteredLine(c)+
       (c.confirmedBy?" · confirmed by "+esc(c.confirmedBy):"")+"</div>"+badgeFor(c);
     if(c.status==="manual_pending"&&!g.archived){
       h+='<div class="actions">'+
