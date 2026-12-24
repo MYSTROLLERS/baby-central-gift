@@ -233,6 +233,34 @@ async function minchaRange(dateStr: string): Promise<[number, number] | null> {
 }
 const overlapsMincha = (sMs: number, busyUntilMs: number,
   mincha: [number, number]) => sMs < mincha[1] && busyUntilMs > mincha[0];
+// Staff backend view (Mike Dec 24): show each day's Mincha blocked
+// time in the staff list. One entry per NY date in [fromMs, toMs)
+// whose block is still ahead; unknown:true when Hebcal cannot be
+// checked that day (booking fails closed then, staff should see why).
+async function minchaBlocksForRange(fromMs: number, toMs: number) {
+  const dates: string[] = [];
+  let d = nyDateStr(fromMs);
+  for (let i = 0; i < 31 && nyWallToUtc(d, 0) < toMs; i++) {
+    dates.push(d);
+    const [y, m, day] = d.split("-").map(Number);
+    d = new Date(Date.UTC(y, m - 1, day + 1)).toISOString().slice(0, 10);
+  }
+  const ranges = await Promise.all(dates.map((date) => minchaRange(date)));
+  const blocks: any[] = [];
+  dates.forEach((date, i) => {
+    const range = ranges[i];
+    if (!range) { blocks.push({ date, unknown: true }); return; }
+    if (range[1] <= fromMs || range[0] >= toMs) return;
+    const startsAt = new Date(range[0]).toISOString();
+    const endsAt = new Date(range[1]).toISOString();
+    blocks.push({ date, startsAt, endsAt,
+      sunsetAt: new Date(range[0] + MINCHA_BEFORE_MIN * 60_000).toISOString(),
+      sunset: fmtTime(new Date(range[0] + MINCHA_BEFORE_MIN * 60_000).toISOString()),
+      when: `${fmtWhen(startsAt)}–${fmtTime(endsAt)}`,
+      label: "Mincha — blocked (no appointments)" });
+  });
+  return blocks;
+}
 
 // ---------- availability ----------
 async function busyRanges(fromMs: number, toMs: number, excludeId?: string) {
@@ -722,7 +750,7 @@ Deno.serve(async (req: Request) => {
           customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants",
           changeLinkConfigured: true, reminderConfigured: true,
           customerConfirmConfigured: true, changeTypeConfigured: true,
-          minchaBlockConfigured: true,
+          minchaBlockConfigured: true, minchaStaffViewConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
@@ -783,7 +811,9 @@ Deno.serve(async (req: Request) => {
           .order("starts_at", { ascending: true }).limit(500);
         if (error) return fail(req, "Could not load appointments.", 500);
         return json(req, { ok: true, staff: staff.name,
-          appointments: (await ensureManageLinks(data ?? [])).map(staffView) });
+          appointments: (await ensureManageLinks(data ?? [])).map(staffView),
+          minchaBlocks: await minchaBlocksForRange(
+            new Date(from).getTime(), new Date(to).getTime()) });
       }
       case "staff-add": {
         const staff = await staffAuth(b);

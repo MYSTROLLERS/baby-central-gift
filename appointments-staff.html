@@ -9,6 +9,7 @@
 h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
 .card{background:#fff;border:2px solid #e3e3e3;border-radius:14px;padding:14px 16px;margin:0 0 10px}
 .card.cancelled{opacity:.55}.card.blocked{background:#fff8e6;border-color:#e8c96a}
+.card.mincha{background:#f3efff;border-color:#b39ddb}
 .when{font-weight:700;font-size:17px}.muted{color:#666;font-size:14px}
 .badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;background:#fdecec;color:#b03a2e}
 .badge.done{background:#e7f6ec;color:#1e7a45}
@@ -131,8 +132,26 @@ async function loadList(){
   $("who").textContent="Hi "+r.staff;
   renderReminderQueue(r.appointments);
   const box=$("list");box.innerHTML="";
-  if(!r.appointments.length){box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
-  r.appointments.forEach(a=>{
+  // Mincha blocked time shows every day, in time order with the
+  // appointments (Mike Dec 24). No buttons — it cannot be removed.
+  const mincha=(r.minchaBlocks||[]);
+  mincha.filter(m=>m.unknown).forEach(m=>{
+    const c=document.createElement("div");c.className="card mincha";
+    c.innerHTML='<div class="when">🕐 Mincha — '+esc(m.date)+'</div>'+
+      '<div class="muted">Sunset could not be checked, so no times can be booked that day until it can.</div>';
+    box.appendChild(c);});
+  const items=[...r.appointments.map(a=>({at:a.startsAt,a})),
+    ...mincha.filter(m=>!m.unknown).map(m=>({at:m.startsAt,mincha:m}))]
+    .sort((x,y)=>String(x.at).localeCompare(String(y.at)));
+  if(!items.length){if(!box.firstChild)box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
+  items.forEach(item=>{
+    if(item.mincha){const m=item.mincha;
+      const c=document.createElement("div");c.className="card mincha";
+      c.innerHTML='<div class="when">'+esc(m.when)+'</div>'+
+        '<div>🕐 '+esc(m.label)+'</div>'+
+        '<div class="muted">20 minutes before sunset, for 40 minutes. Sunset '+esc(m.sunset)+'.</div>';
+      box.appendChild(c);return;}
+    const a=item.a;
     const c=document.createElement("div");c.className="card "+a.status;
     let h='<div class="when">'+esc(a.when)+"</div><div>"+esc(a.label)+"</div>";
     if(a.status==="blocked")h+='<div class="muted">Blocked: '+esc(a.name)+"</div>";
