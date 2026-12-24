@@ -72,6 +72,8 @@ button:disabled{background:#ddd!important;color:#888;cursor:not-allowed}
 .danger{background:#fdecec;border-color:#d9534f}
 .danger h3{color:#b03a2e}
 .name{font-weight:700;font-size:16px;margin-top:4px}
+.showCancelled{display:flex;align-items:center;gap:9px;font-weight:700;margin:-2px 0 14px;cursor:pointer}
+.showCancelled input{width:22px;height:22px;margin:0;accent-color:#1d7fb8}
 .logo{display:block;width:190px;max-width:60vw;height:auto;margin:4px auto 0}
 h1{text-align:center}
 </style></head><body>
@@ -92,6 +94,7 @@ h1{text-align:center}
 <p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
 <div id="reminderQueue"></div>
 <h2>Coming up (next 14 days)</h2>
+<label class="showCancelled" for="showCancelled"><input type="checkbox" id="showCancelled"> <span id="showCancelledLabel">Show cancelled appointments</span></label>
 <div id="list"><p class="muted">Loading…</p></div>
 
 <h2>Add appointment (phone / walk-in)</h2>
@@ -155,7 +158,7 @@ existing appointments will not move.</p>
 <script>
 const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
 const GIFT_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
-let token=localStorage.getItem("bcStaffToken")||"", types=[], addSlot=null, editingBlockRuleId=null, blockRules=[];
+let token=localStorage.getItem("bcStaffToken")||"", types=[], addSlot=null, editingBlockRuleId=null, blockRules=[], lastAppointments=[];
 const $=id=>document.getElementById(id);
 function show(t,ok){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"err");m.style.display="block";}
 async function call(body,api){const r=await fetch(api||API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
@@ -379,16 +382,33 @@ async function loadList(){
   if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
   $("who").textContent="Hi "+r.staff;
   renderReminderQueue(r.appointments);
-  const box=$("list");box.innerHTML="";
   // All blocked times (Mincha list/settings + staff rules) live in
   // ONE collapsed "Blocked times" box at the bottom of the staff
   // page, so staff do not see them every day (Mike Dec 24).
   renderMinchaBox(r.minchaBlocks||[],r.minchaSettings);
   renderBlockRules(r.blockRules||[],r.blockRulesError);
   renderSeats(r.seatSettings,r.seatSettingsError);
-  const items=r.appointments.map(a=>({at:a.startsAt,a}))
+  lastAppointments=r.appointments||[];
+  renderAppointments();
+}
+function renderAppointments(){
+  const box=$("list");box.innerHTML="";
+  // Cancelled appointments are hidden unless staff check the box
+  // (Mike Dec 24). The checkbox starts unchecked on every page load.
+  const cancelledCount=lastAppointments.filter(a=>a.status==="cancelled").length;
+  $("showCancelledLabel").textContent="Show cancelled appointments"+
+    (cancelledCount?" ("+cancelledCount+")":"");
+  const visible=lastAppointments.filter(a=>
+    $("showCancelled").checked||a.status!=="cancelled");
+  const items=visible.map(a=>({at:a.startsAt,a}))
     .sort((x,y)=>String(x.at).localeCompare(String(y.at)));
-  if(!items.length){box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
+  if(!items.length){
+    box.innerHTML='<p class="muted">'+
+      (cancelledCount&&!$("showCancelled").checked
+        ?"No upcoming appointments. Check “Show cancelled appointments” to see cancelled ones."
+        :"No appointments in the next 14 days.")+"</p>";
+    return;
+  }
   items.forEach(item=>{
     const a=item.a;
     const c=document.createElement("div");c.className="card "+a.status;
@@ -536,6 +556,7 @@ function renderReminderQueue(appts){
 function logout(){token="";localStorage.removeItem("bcStaffToken");$("staffUI").style.display="none";$("loginUI").style.display="block";}
 $("logout").onclick=e=>{e.preventDefault();logout();};
 $("refresh").onclick=e=>{e.preventDefault();loadList();};
+$("showCancelled").onchange=renderAppointments;
 $("loginBtn").onclick=async()=>{
   const r=await call({action:"staff-login",username:$("username").value,password:$("password").value},GIFT_API);
   if(!r.ok)return show(r.error||"Wrong username or password.",false);
