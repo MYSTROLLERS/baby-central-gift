@@ -12,6 +12,10 @@ h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
 .when{font-weight:700;font-size:17px}.muted{color:#666;font-size:14px}
 .badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;background:#fdecec;color:#b03a2e}
 .badge.done{background:#e7f6ec;color:#1e7a45}
+.badge.remind{background:#fff3d6;color:#9a6a00}
+.badge.confirmed{background:#2e9e5b;color:#fff;font-size:14px;padding:4px 12px}
+.queue{background:#fff8e6;border:2px solid #e8c96a;border-radius:14px;padding:14px 16px;margin:0 0 14px}
+.queue h3{margin:0 0 8px;font-size:17px}
 button{border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;cursor:pointer;margin:6px 6px 0 0;background:#1d7fb8;color:#fff}
 button.pink{background:#e7548c}button.grey{background:#eee;color:#333}button.red{background:#fff;color:#c0392b;border:2px solid #c0392b}
 a.btn{display:inline-block;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;margin:6px 6px 0 0;background:#2e9e5b;color:#fff;text-decoration:none}
@@ -40,6 +44,7 @@ h1{text-align:center}
 
 <div id="staffUI" style="display:none">
 <p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
+<div id="reminderQueue"></div>
 <h2>Coming up (next 14 days)</h2>
 <div id="list"><p class="muted">Loading…</p></div>
 
@@ -83,6 +88,7 @@ async function loadList(){
   const r=await call({action:"staff-list",staffToken:token});
   if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
   $("who").textContent="Hi "+r.staff;
+  renderReminderQueue(r.appointments);
   const box=$("list");box.innerHTML="";
   if(!r.appointments.length){box.innerHTML='<p class="muted">No appointments in the next 14 days.</p>';return;}
   r.appointments.forEach(a=>{
@@ -93,8 +99,13 @@ async function loadList(){
       h+="<div>"+esc(a.name)+" · "+esc(a.phone)+" · "+esc(a.code)+" · "+esc(a.source)+"</div>";
       if(a.note)h+='<div class="muted">'+esc(a.note)+"</div>";
       if(a.status==="cancelled")h+='<div class="muted">CANCELLED</div>';
-      else if(a.textStatus==="manual_pending")h+='<div><span class="badge">Text waiting — send confirmation text</span></div>';
-      else if(a.textStatus==="sent")h+='<div><span class="badge done">Text sent</span></div>';
+      else{
+        if(a.confirmed)h+='<div><span class="badge confirmed">✓ Customer confirmed</span></div>';
+        else if(a.reminderDue)h+='<div><span class="badge remind">⏰ Reminder due — send day-before text</span></div>';
+        else if(a.reminderStatus==="sent")h+='<div><span class="badge done">Reminder sent — not confirmed yet</span></div>';
+        if(a.textStatus==="manual_pending")h+='<div><span class="badge">Text waiting — send confirmation text</span></div>';
+        else if(a.textStatus==="sent")h+='<div><span class="badge done">Text sent</span></div>';
+      }
     }
     c.innerHTML=h;
     if(a.status==="booked"&&a.manageUrl){
@@ -130,6 +141,16 @@ async function loadList(){
         sent.onclick=async()=>{await call({action:"staff-mark-text-sent",staffToken:token,id:a.id});loadList();};
         c.appendChild(sent);
       }
+      if(a.reminderDue&&a.phone){
+        const smsR=document.createElement("a");smsR.className="btn";smsR.textContent="Text reminder";
+        smsR.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");c.appendChild(smsR);
+        const copyR=document.createElement("button");copyR.className="grey";copyR.textContent="Copy reminder text";
+        copyR.onclick=async()=>{await navigator.clipboard.writeText(a.reminderText||"");show("Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",true);};
+        c.appendChild(copyR);
+        const sentR=document.createElement("button");sentR.textContent="Mark reminder sent";
+        sentR.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
+        c.appendChild(sentR);
+      }
       const move=document.createElement("button");move.className="grey";move.textContent="Move";
       move.onclick=()=>{
         const d=document.createElement("input");d.type="date";c.appendChild(d);
@@ -152,6 +173,33 @@ async function loadList(){
     }
     box.appendChild(c);
   });
+}
+function renderReminderQueue(appts){
+  const q=$("reminderQueue");q.innerHTML="";
+  const due=appts.filter(a=>a.reminderDue);
+  if(!due.length)return;
+  const box=document.createElement("div");box.className="queue";
+  const h=document.createElement("h3");
+  h.textContent="⏰ Send day-before reminders ("+due.length+")";
+  box.appendChild(h);
+  due.forEach(a=>{
+    const line=document.createElement("div");
+    line.innerHTML="<b></b> · "+esc(a.when)+" · "+esc(a.phone);
+    line.querySelector("b").textContent=a.name;
+    box.appendChild(line);
+    const sms=document.createElement("a");sms.className="btn";sms.textContent="Text reminder";
+    sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");box.appendChild(sms);
+    const copy=document.createElement("button");copy.className="grey";copy.textContent="Copy reminder text";
+    copy.onclick=async()=>{await navigator.clipboard.writeText(a.reminderText||"");show("Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",true);};
+    box.appendChild(copy);
+    const sent=document.createElement("button");sent.textContent="Mark reminder sent";
+    sent.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
+    box.appendChild(sent);
+  });
+  const note=document.createElement("p");note.className="muted";
+  note.textContent="Customer taps Confirm in the link — card then shows ✓ Customer confirmed.";
+  box.appendChild(note);
+  q.appendChild(box);
 }
 function logout(){token="";localStorage.removeItem("bcStaffToken");$("staffUI").style.display="none";$("loginUI").style.display="block";}
 $("logout").onclick=e=>{e.preventDefault();logout();};

@@ -18,6 +18,8 @@ input[type=date],input[type=text],input[type=tel],textarea{width:100%;padding:13
 .big{display:block;width:100%;background:#e7548c;color:#fff;border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:700;cursor:pointer;margin-top:18px}
 .big:disabled{background:#ccc}
 .ghost{background:#fff;color:#c0392b;border:2px solid #c0392b}
+.confirm{background:#2e9e5b}
+.confirmedBox{background:#e7f6ec;border:2px solid #2e9e5b;border-radius:12px;padding:14px 16px;margin:14px 0;font-size:17px;font-weight:700;color:#1e7a45;text-align:center}
 .msg{border-radius:12px;padding:14px 16px;margin:14px 0;display:none;font-size:16px}
 .ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
 .muted{color:#666;font-size:14px}
@@ -51,6 +53,8 @@ Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
 <div id="manageUI" style="display:none">
 <h2>Your appointment</h2>
 <p id="manageInfo" style="font-size:17px"></p>
+<button class="big confirm" id="confirmBtn">✓ Confirm my appointment</button>
+<div class="confirmedBox" id="confirmedBox" style="display:none">✓ Confirmed — see you then!</div>
 <h2>Move it</h2>
 <input type="date" id="mDate">
 <div id="mSlots" class="slots"><p class="muted">Pick a day to see times.</p></div>
@@ -106,6 +110,15 @@ async function initManage(token){
   $("bookUI").style.display="none";$("manageUI").style.display="block";
   typeId=r.typeId;
   $("manageInfo").textContent=r.status==="cancelled"?"Cancelled: "+r.label+" — "+r.when:r.label+" — "+r.when+" ("+r.name+")";
+  const booked=r.status==="booked";
+  $("confirmBtn").style.display=booked&&!r.confirmed?"block":"none";
+  $("confirmedBox").style.display=booked&&r.confirmed?"block":"none";
+  $("confirmBtn").onclick=async()=>{
+    $("confirmBtn").disabled=true;
+    const x=await call({action:"manage-confirm",token});
+    $("confirmBtn").disabled=false;
+    if(x.ok){show("Confirmed! See you "+x.when+".",true);initManage(token);}
+    else show(x.error,false);};
   const d=$("mDate");d.min=todayNY();
   d.onchange=()=>loadSlots(d,$("mSlots"),async s=>{
     const x=await call({action:"manage-reschedule",token,startsAt:s});

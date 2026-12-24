@@ -18,7 +18,7 @@
 // Actions (POST JSON {action,...}):
 //   health | config | availability {date, typeId}
 //   book {typeId, startsAt, name, phone, note}
-//   manage {token} | manage-cancel {token}
+//   manage {token} | manage-confirm {token} | manage-cancel {token}
 //   manage-reschedule {token, startsAt}
 //   staff-list {staffToken, from, to}        (staff login)
 //   staff-add {staffToken, typeId, startsAt, name, phone, note}
@@ -26,6 +26,12 @@
 //   staff-cancel {staffToken, id}            (also deletes a block)
 //   staff-reschedule {staffToken, id, startsAt}
 //   staff-mark-text-sent {staffToken, id}
+//   staff-mark-reminder-sent {staffToken, id}
+// Day-before reminder (Mike Dec 24): staff page queues tomorrow's
+// appointments for a reminder text (manual send, same as booking text);
+// the text links to the customer page, where a big Confirm button sets
+// confirmed_at and the staff card then shows green "Customer confirmed".
+// Moving an appointment resets confirmed + reminder for the new date.
 // Staff list includes a customer change/cancel link box (Mike Dec 24);
 // the same link is included in the staff-sent confirmation text.
 
@@ -240,6 +246,30 @@ function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled"): s
     (link ? `Need to change or cancel? ${link} ` : `Need to change it? Call/text 718-372-2229. `) +
     `We can't wait to help you get ready for baby!`;
 }
+function addDaysStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+// Due the day before (NY date), and still due on the day itself if staff
+// missed it. Not due once sent, once the customer confirmed, or past.
+function reminderDue(row: any): boolean {
+  if (row.status !== "booked" || !row.phone || row.confirmed_at) return false;
+  if ((row.reminder_status ?? "pending") !== "pending") return false;
+  const startMs = new Date(row.starts_at).getTime();
+  if (isNaN(startMs) || startMs <= Date.now()) return false;
+  return nyDateStr(startMs) <= addDaysStr(nyDateStr(Date.now()), 1);
+}
+function reminderText(row: any): string {
+  const when = `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`;
+  const what = TYPES[row.type_id]?.label ?? row.type_id;
+  const day = nyDateStr(new Date(row.starts_at).getTime()) === nyDateStr(Date.now())
+    ? "today" : "tomorrow";
+  const link = manageUrl(row);
+  return `Hi ${row.name}, this is Baby Central — reminder: your appointment (${what}) is ${day}, ${when}, ` +
+    `at 2436 McDonald Ave, Brooklyn. ` +
+    (link ? `Please tap to confirm: ${link} Need to change or cancel? Same link.`
+          : `Please reply to confirm. Need to change it? Call/text 718-372-2229.`);
+}
 async function emailStaff(row: any, headline: string): Promise<boolean> {
   if (!RESEND_API_KEY || !NOTIFY_EMAILS.length) return false;
   const rows: [string, string][] = [
@@ -248,7 +278,8 @@ async function emailStaff(row: any, headline: string): Promise<boolean> {
     ["When", `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`],
     ["Customer", row.name], ["Phone", row.phone],
     ["Note", row.note || "—"], ["Booked by", row.source],
-    ["Customer text", "Waiting — send from staff page"],
+    ["Customer confirmed", row.confirmed_at ? `YES — ${fmtWhen(row.confirmed_at)}` : "Not yet"],
+    ["Customer text", headline.includes("confirmed") ? "—" : "Waiting — send from staff page"],
   ];
   try {
     const r = await fetchTimeout("https://api.resend.com/emails", {
@@ -309,7 +340,7 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     name, phone, note: note || null, source,
     manage_token: token,
     manage_token_hash: await sha256(token),
-    text_status: "manual_pending",
+    text_status: "manual_pending", reminder_status: "pending",
   };
   const { data, error } = await db.from("appointments").insert(row).select("*").single();
   if (error) {
@@ -339,9 +370,14 @@ async function rowByToken(token: string) {
 const publicView = (r: any) => ({ code: r.public_code, typeId: r.type_id,
   label: TYPES[r.type_id]?.label ?? r.type_id, status: r.status,
   startsAt: r.starts_at, endsAt: r.ends_at, name: r.name,
+  confirmed: !!r.confirmed_at, confirmedAt: r.confirmed_at ?? null,
   when: `${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` });
 const staffView = (r: any) => ({ ...publicView(r), id: r.id, phone: r.phone,
   note: r.note, source: r.source, textStatus: r.text_status,
+  reminderStatus: r.reminder_status ?? "pending",
+  reminderSentAt: r.reminder_sent_at ?? null,
+  reminderDue: reminderDue(r),
+  reminderText: r.status === "booked" ? reminderText(r) : null,
   manageUrl: r.status === "booked" ? manageUrl(r) : null,
   text: r.status === "booked" ? customerText(r, "booked") : null,
   createdAt: r.created_at });
@@ -366,7 +402,8 @@ async function cancelRow(req: Request, row: any, by: string) {
     return fail(req, "Already cancelled.");
   const { data, error } = await db.from("appointments")
     .update({ status: "cancelled", cancelled_at: new Date().toISOString(),
-      cancelled_by: by, text_status: row.status === "booked" ? "manual_pending" : row.text_status })
+      cancelled_by: by, reminder_status: "none",
+      text_status: row.status === "booked" ? "manual_pending" : row.text_status })
     .eq("id", row.id).in("status", ["booked", "blocked"]).select("*").single();
   if (error || !data) return fail(req, "Already cancelled.", 409);
   await audit("appt-cancelled", `appt-cancel:${clientIp(req)}`,
@@ -385,7 +422,8 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
     .update({ starts_at: new Date(sMs).toISOString(),
       ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
       busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
-      text_status: "manual_pending" })
+      text_status: "manual_pending",
+      confirmed_at: null, reminder_status: "pending", reminder_sent_at: null })
     .eq("id", row.id).eq("status", "booked").select("*").single();
   if (error || !data) {
     if (String(error?.code) === "23P01")
@@ -398,6 +436,24 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
   await ensureManageLinks([data]);
   return json(req, { ok: true, ...publicView(data), manageUrl: manageUrl(data),
     text: customerText(data, "rescheduled") });
+}
+
+async function confirmRow(req: Request, row: any) {
+  if (row.status !== "booked") return fail(req, "This appointment is not booked.");
+  if (row.confirmed_at) return json(req, { ok: true, ...publicView(row) });
+  const { data, error } = await db.from("appointments")
+    .update({ confirmed_at: new Date().toISOString() })
+    .eq("id", row.id).eq("status", "booked").is("confirmed_at", null)
+    .select("*").single();
+  if (error || !data) {
+    // Lost a race with a second tap: re-read, already confirmed is fine.
+    const again = await rowByToken(row.manage_token ?? "");
+    if (again?.confirmed_at) return json(req, { ok: true, ...publicView(again) });
+    return fail(req, "Could not confirm. Please call/text 718-372-2229.", 500);
+  }
+  await audit("appt-confirmed", `appt-confirm:${clientIp(req)}`, { code: data.public_code });
+  await emailStaff(data, "Appointment confirmed by customer");
+  return json(req, { ok: true, ...publicView(data) });
 }
 
 // ---------- dispatch ----------
@@ -414,7 +470,8 @@ Deno.serve(async (req: Request) => {
         return json(req, { ok: true, appointmentsConfigured: true,
           staffEmailConfigured: !!RESEND_API_KEY, notifyCount: NOTIFY_EMAILS.length,
           customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants",
-          changeLinkConfigured: true });
+          changeLinkConfigured: true, reminderConfigured: true,
+          customerConfirmConfigured: true });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
           .map(([id, t]) => ({ id, ...t })), maxAheadDays: MAX_AHEAD_DAYS });
@@ -435,6 +492,11 @@ Deno.serve(async (req: Request) => {
         const row = await rowByToken(b.token);
         if (!row) return fail(req, "Appointment not found.", 404);
         return json(req, { ok: true, ...publicView(row) });
+      }
+      case "manage-confirm": {
+        const row = await rowByToken(b.token);
+        if (!row) return fail(req, "Appointment not found.", 404);
+        return await confirmRow(req, row);
       }
       case "manage-cancel": {
         const row = await rowByToken(b.token);
@@ -476,7 +538,7 @@ Deno.serve(async (req: Request) => {
           starts_at: new Date(sMs).toISOString(), ends_at: new Date(eMs).toISOString(),
           busy_until: new Date(eMs).toISOString(),
           name: clean(b.note, 80) || "Blocked", phone: "", source: "staff",
-          note: clean(b.note, 300) || null, text_status: "none",
+          note: clean(b.note, 300) || null, text_status: "none", reminder_status: "none",
         }).select("*").single();
         if (error) {
           if (String(error.code) === "23P01")
@@ -507,6 +569,15 @@ Deno.serve(async (req: Request) => {
         if (!staff) return fail(req, "Log in first.", 403);
         const { error } = await db.from("appointments")
           .update({ text_status: "sent" }).eq("id", clean(b.id, 40));
+        if (error) return fail(req, "Could not save.", 500);
+        return json(req, { ok: true });
+      }
+      case "staff-mark-reminder-sent": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const { error } = await db.from("appointments")
+          .update({ reminder_status: "sent", reminder_sent_at: new Date().toISOString() })
+          .eq("id", clean(b.id, 40)).eq("status", "booked");
         if (error) return fail(req, "Could not save.", 500);
         return json(req, { ok: true });
       }
