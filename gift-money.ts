@@ -146,13 +146,26 @@ const db = createClient(SUPABASE_URL, SERVICE_KEY, {
 function logDbError(stage: string, error: any) {
   if (error) console.error("gift-money db", stage, error.code ?? "", String(error.message ?? error).slice(0, 300));
 }
+function normalizeIp(value: string): string {
+  let ip = value.trim().toLowerCase().replace(/^"|"$/g, "");
+  if (ip.startsWith("::ffff:")) ip = ip.slice(7);
+  const v4 = ip.match(/^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/);
+  if (v4) return v4[1];
+  return ip.replace(/^\[|\](?::\d+)?$/g, "");
+}
 function clientIp(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip");
-  if (cf) return cf.trim().toLowerCase();
-  const real = req.headers.get("x-real-ip");
-  if (real) return real.trim().toLowerCase();
+  // Supabase Edge: x-forwarded-for is "client, proxy, ..." — the
+  // FIRST entry is the visitor; the last is a proxy (bug Dec 24:
+  // store entry GM-GA7P showed no POS label). cf/x-real-ip win.
+  for (const h of ["cf-connecting-ip", "true-client-ip", "x-real-ip", "x-client-ip"]) {
+    const v = req.headers.get(h);
+    if (v) return normalizeIp(v.split(",")[0]);
+  }
   const xff = req.headers.get("x-forwarded-for");
-  if (xff) return (xff.split(",").pop() ?? "").trim().toLowerCase();
+  if (xff) return normalizeIp(xff.split(",")[0]);
+  const fwd = req.headers.get("forwarded");
+  const m = fwd?.match(/for="?([^;,"]+)/i);
+  if (m) return normalizeIp(m[1]);
   return "unknown";
 }
 // Mike Dec 24 2026: staff page shows where a gift was entered.
@@ -161,7 +174,7 @@ function clientIp(req: Request): string {
 const BABY_CENTRAL_POS_IP = "71.183.120.29";
 const enteredIp = (ip: string) => ip && ip !== "unknown" ? ip : null;
 const enteredIpView = (value: unknown) => {
-  const ip = clean(value, 80).toLowerCase();
+  const ip = normalizeIp(clean(value, 80));
   return {
     enteredIp: ip || null,
     enteredInStore: ip === BABY_CENTRAL_POS_IP,
