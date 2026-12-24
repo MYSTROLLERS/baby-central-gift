@@ -52,6 +52,9 @@ input[type=date],input[type=text],input[type=tel],textarea,select{width:100%;pad
 .successActions .changeBtn{background:#1d7fb8}
 .successActions .copyBtn{background:#fff;color:#176b3c;border:2px solid #2e9e5b}
 .successActions .copyBtn.copied{background:#2e9e5b;color:#fff}
+.movedCard{margin-top:16px}
+.movedCard .movedLead{font-size:18px;font-weight:700;color:#176b3c;margin:0}
+.movedCard .changeAgainBtn{background:#fff;color:#155f89;border:2px solid #1d7fb8}
 .manageCard{background:linear-gradient(180deg,#fff5f9,#f2f9fd);border:3px solid #f2b8d0;border-radius:22px;padding:26px 22px 22px;margin:18px 0 16px;text-align:center;box-shadow:0 10px 30px rgba(231,84,140,.14)}
 .manageIcon{width:76px;height:76px;margin:0 auto 12px;border-radius:50%;background:#fff;border:3px solid #f2b8d0;font-size:38px;line-height:72px}
 .manageEyebrow{font-size:13px;font-weight:800;letter-spacing:2px;color:#c2185b;margin:0 0 6px}
@@ -117,6 +120,18 @@ Questions? Call/text <a href="tel:+17183722229">718-372-2229</a></p>
 <p class="manageWhere">Baby Central<br>2436 McDonald Ave, Brooklyn, NY 11223</p>
 <span class="manageStatus" id="manageStatus">Booked</span>
 </div>
+<div class="successCard movedCard" id="movedCard">
+<div class="successCheck">✓</div>
+<h2>Appointment moved!</h2>
+<p class="movedLead">✓ Confirmed for your new date</p>
+<p class="bookedWhat" id="movedWhat"></p>
+<p class="bookedWhen" id="movedWhen"></p>
+<p class="bookedWhere">Baby Central<br>2436 McDonald Ave, Brooklyn, NY 11223</p>
+<p class="bookedText">📱 We will text your cell to confirm.</p>
+<div class="successActions">
+<button type="button" class="big changeAgainBtn" id="changeAgainBtn">Need to make another change?</button>
+</div>
+</div>
 <div class="cancelledBox" id="cancelledBox" style="display:none">✕ Cancelled<span>This appointment was cancelled. Questions? Call/text 718-372-2229.</span></div>
 <button class="big confirm" id="confirmBtn">✓ Confirm my appointment</button>
 <div class="confirmedBox" id="confirmedBox" style="display:none">✓ Confirmed — see you then!</div>
@@ -174,6 +189,23 @@ function showBooked(r){
   const card=$("successCard");card.style.display="block";
   card.scrollIntoView({behavior:"smooth",block:"center"});
 }
+function showMoved(x,r,token){
+  // Nice check + new date only — hide the calendar/move controls (Mike Dec 24).
+  $("msg").style.display="none";
+  $("moveBox").style.display="none";
+  $("changeTypeBox").style.display="none";
+  $("confirmBtn").style.display="none";
+  $("confirmedBox").style.display="none";
+  $("cancelBtn").style.display="none";
+  $("manageWhen").textContent=x.when||"";
+  $("manageStatus").textContent="✓ Moved";
+  $("manageStatus").className="manageStatus";
+  $("movedWhat").textContent=r.label||"Appointment";
+  $("movedWhen").textContent=x.when||"";
+  $("changeAgainBtn").onclick=()=>{$("movedCard").style.display="none";initManage(token);};
+  const card=$("movedCard");card.style.display="block";
+  card.scrollIntoView({behavior:"smooth",block:"center"});
+}
 async function call(body){try{const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return await r.json();}catch(e){return {ok:false,error:"Times could not load. Check your connection and try again."};}}
 function todayNY(){return new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 async function loadSlots(dateEl,boxEl,onPick,excludeToken){
@@ -217,6 +249,7 @@ async function initManage(token){
   const r=await call({action:"manage",token});
   if(!r.ok){show(r.error,false);initBook();return;}
   $("bookUI").style.display="none";$("manageUI").style.display="block";
+  $("movedCard").style.display="none";
   $("pageTitle").textContent="Your Appointment";
   typeId=r.typeId;
   $("manageWhat").textContent=r.label||"Appointment";
@@ -270,7 +303,7 @@ async function initManage(token){
     $("moveBtn").disabled=true;$("moveBtn").textContent="Moving…";
     const x=await call({action:"manage-reschedule",token,startsAt:moveSlot});
     $("moveBtn").textContent="Confirm move";
-    if(x.ok){show("Moved! New time: "+x.when+". We will text your cell to confirm.",true);initManage(token);}
+    if(x.ok){showMoved(x,r,token);}
     else{show(x.error,false);resetMove();loadSlots(d,$("mSlots"),pickMove,token);}};
   $("cancelBtn").onclick=async()=>{
     if(!confirm("Cancel this appointment?"))return;
