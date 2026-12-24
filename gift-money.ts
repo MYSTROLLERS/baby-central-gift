@@ -6673,7 +6673,7 @@ const pmCents = (v: unknown) => {
 const pmView = (r: any) => ({
   id: r.id, code: r.public_code, status: r.status,
   customerName: r.customer_name, customerCell: r.customer_cell,
-  customerEmail: r.customer_email, product: r.product_name,
+  customerEmail: r.customer_email, product: r.product_name, variant: r.product_variant,
   productUrl: r.product_url, ourPrice: money(r.our_price_cents),
   theirPrice: money(r.their_price_cents), theirStore: r.their_store,
   theirLink: r.their_link, note: r.customer_note,
@@ -6700,6 +6700,7 @@ async function priceMatchSubmit(req: Request, b: any, ip: string) {
   const cell = digits(b.customerCell);
   const email = clean(b.customerEmail, 200).toLowerCase();
   const product = clean(b.product, 200);
+  const variant = clean(b.variant, 160);
   const productUrl = clean(b.productUrl, 500);
   const ourCents = pmCents(b.ourPrice), theirCents = pmCents(b.theirPrice);
   const theirStore = clean(b.theirStore, 120);
@@ -6722,7 +6723,7 @@ async function priceMatchSubmit(req: Request, b: any, ip: string) {
     const { data, error } = await db.from("price_match_requests").insert({
       public_code: pmCode("PMR-"), status: "waiting",
       customer_name: name, customer_cell: cell, customer_email: email,
-      product_name: product, product_url: productUrl || null,
+      product_name: product, product_variant: variant || null, product_url: productUrl || null,
       our_price_cents: ourCents, their_price_cents: theirCents,
       their_store: theirStore || null, their_link: theirLink || null,
       customer_note: note || null,
@@ -6739,6 +6740,7 @@ async function priceMatchSubmit(req: Request, b: any, ip: string) {
     `Price Match Request — ${product} — ${money(ourCents)} → ${money(theirCents)} (${row.public_code})`,
     ["A customer asked us to match a price. It is waiting in the staff Price Match box.",
      "", `Product: ${product}`,
+     ...(variant ? [`Variant: ${variant}`] : []),
      `Our price: ${money(ourCents)}  Their price: ${money(theirCents)}`,
      `Customer: ${name} · ${cell} · ${email}`,
      ...(theirStore ? [`Other store: ${theirStore}`] : []),
@@ -6751,6 +6753,7 @@ async function priceMatchSubmit(req: Request, b: any, ip: string) {
     [`Hi ${name.split(" ")[0]},`, "",
      "Thank you. We got your price match request and we are checking it.",
      `Product: ${product}`,
+     ...(variant ? [`Variant: ${variant}`] : []),
      `Our price: ${money(ourCents)}  Price you found: ${money(theirCents)}`,
      "", "We will email you the answer. Same item and color, brand new, " +
      "in stock at an authorized U.S. store. No clearance, open-box, coupons, " +
@@ -6787,7 +6790,7 @@ async function createPriceMatchGiftCard(row: any): Promise<void> {
     throw new LsError("pm-setup", 0, "missing PM code or discount amount");
   const amount = cents / 100;
   const expiry = receiptDate(row.code_expires_at);
-  const rule = clean(`Price Match ${money(cents)} off - ${row.product_name} - expires ${expiry}`, 180);
+  const rule = clean(`Price Match ${money(cents)} off - ${row.product_name}${row.product_variant ? " - " + row.product_variant : ""} - expires ${expiry}`, 180);
   let cardId = clean(row.ls_credit_account_id, 20);
   if (!cardId) {
     const created = await ls("CreditAccount.json", { method: "POST",
@@ -6875,6 +6878,7 @@ function pmApprovedEmail(row: any): { subject: string; lines: string[] } {
     lines: [`Hi ${clean(row.customer_name, 80).split(" ")[0]},`, "",
       "Good news! We matched the price.",
       `Product: ${row.product_name}`,
+      ...(row.product_variant ? [`Variant: ${row.product_variant}`] : []),
       `Your price: ${money(matched)} (was ${money(row.our_price_cents)})`,
       "",
       `Your discount code: ${row.approval_code}`,
@@ -6961,6 +6965,7 @@ async function staffPriceMatchDecide(req: Request, b: any, ip: string, approve: 
     lines = [`Hi ${clean(row.customer_name, 80).split(" ")[0]},`, "",
       "Thank you for asking. We checked your price match request.",
       `Product: ${row.product_name}`,
+      ...(row.product_variant ? [`Variant: ${row.product_variant}`] : []),
       `Our price: ${money(row.our_price_cents)}  Price you found: ${money(row.their_price_cents)}`,
       "", `We cannot match this one: ${reason}`,
       ...(note ? [note] : []),

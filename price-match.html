@@ -28,6 +28,7 @@ input,textarea{width:100%;font-size:17px;padding:14px;border:2px solid #f3d7e4;b
 <div id="msg" class="msg"></div>
 <form class="card" id="form">
   <label>Product</label><input id="product" required placeholder="Product name">
+  <label>Variant (color / size)</label><input id="variant" required placeholder="Example: Color: Camila">
   <div class="row">
     <div><label>Our price ($)</label><input id="ourPrice" required inputmode="decimal" placeholder="249.99"></div>
     <div><label>Their price ($)</label><input id="theirPrice" required inputmode="decimal" placeholder="199.99"></div>
@@ -55,6 +56,8 @@ const $=(id)=>document.getElementById(id);
 const q=new URLSearchParams(location.search);
 if(q.get("product"))$("product").value=q.get("product");
 if(q.get("price"))$("ourPrice").value=q.get("price").replace(/[^0-9.]/g,"");
+const variant=q.get("variant")||[q.get("color")?("Color: "+q.get("color")):"",q.get("size")?("Size: "+q.get("size")):""].filter(Boolean).join(" · ");
+if(variant)$("variant").value=variant;
 const productUrl=q.get("url")||"";
 function show(kind,text){const m=$("msg");m.className="msg "+kind;m.textContent=text;m.style.display="block";
   m.scrollIntoView({behavior:"smooth",block:"center"});}
@@ -64,7 +67,7 @@ $("form").addEventListener("submit",async(e)=>{
   try{
     const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({action:"price-match-submit",
-        product:$("product").value,ourPrice:$("ourPrice").value,theirPrice:$("theirPrice").value,
+        product:$("product").value,variant:$("variant").value,ourPrice:$("ourPrice").value,theirPrice:$("theirPrice").value,
         theirLink:$("theirLink").value,theirStore:$("theirStore").value,
         customerName:$("customerName").value,customerCell:$("customerCell").value,
         customerEmail:$("customerEmail").value,note:$("note").value,

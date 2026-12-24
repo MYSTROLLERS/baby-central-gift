@@ -234,7 +234,7 @@ function demoData(){
      whatsappPermission:false,welcomeText:true,duplicateWarning:"",error:"",archived:true,
      archivedBy:"Mike",archivedAt:now,
      couponCode:"BABY-022027-1010",coupon:"$10",couponStatus:"active",couponExpiresAt:"2027-02-20",createdAt:now}],
-   priceMatch:[{id:"pm1",code:"PMR-DEMO01",status:"waiting",customerName:"Sarah Cohen",customerCell:"9175554821",customerEmail:"sarah@example.com",product:"Chicco Close to You SE Bassinet - Charcoal",productUrl:"",ourPrice:"$249.99",theirPrice:"$199.99",theirStore:"Other Store",theirLink:"https://example.com/item",note:"",matchedPrice:null,approvalCode:null,declineReason:null,archived:false,createdAt:now}],
+   priceMatch:[{id:"pm1",code:"PMR-DEMO01",status:"waiting",customerName:"Sarah Cohen",customerCell:"9175554821",customerEmail:"sarah@example.com",product:"Chicco Close to You SE Bassinet",variant:"Color: Charcoal",productUrl:"",ourPrice:"$249.99",theirPrice:"$199.99",theirStore:"Other Store",theirLink:"https://example.com/item",note:"",matchedPrice:null,approvalCode:null,declineReason:null,archived:false,createdAt:now}],
    registries:[{code:"DEMO01",parents:"Allison Y.",dueDate:"2026-12-25",archived:false,
      wantedQty:21,purchasedQty:8,neededQty:13,totalCents:172000,purchasedCents:64000}],
    regStats:{registries:1}};
@@ -621,7 +621,7 @@ function pmCard(r){
   let h='<div class="card"><div class="row1"><span class="name">🏷️ '+esc(r.product)+
     '</span><span class="amt">'+esc(r.ourPrice)+" → "+esc(r.theirPrice)+"</span></div>"+
     '<div class="meta">'+esc(r.customerName)+" · "+esc(r.customerCell)+" · "+esc(r.customerEmail)+
-    "<br>"+esc(r.code)+" · "+esc(when(r.createdAt))+
+    (r.variant?"<br><b>Variant: "+esc(r.variant)+"</b>":"")+"<br>"+esc(r.code)+" · "+esc(when(r.createdAt))+
     (r.theirStore?"<br>Other store: "+esc(r.theirStore):"")+
     (r.note?"<br>Customer note: "+esc(r.note):"")+
     (r.decidedBy?"<br>Decided by "+esc(r.decidedBy):"")+
