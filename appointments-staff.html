@@ -97,12 +97,14 @@ h1{text-align:center}
 <h1>Appointments</h1>
 <div id="msg" class="msg"></div>
 
-<div id="loginUI">
+<!-- A real form so pressing Enter in either field logs in
+     (Mike Dec 24) instead of doing nothing. -->
+<form id="loginUI">
 <p class="muted">Same username and password as the gift staff page.</p>
 <input id="username" placeholder="Username" autocomplete="username">
 <input id="password" type="password" placeholder="Password" autocomplete="current-password">
-<button class="pink" id="loginBtn" style="width:100%;padding:15px">Log in</button>
-</div>
+<button class="pink" id="loginBtn" type="submit" style="width:100%;padding:15px">Log in</button>
+</form>
 
 <div id="staffUI" style="display:none">
 <p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
@@ -581,10 +583,17 @@ function logout(){token="";localStorage.removeItem("bcStaffToken");$("staffUI").
 $("logout").onclick=e=>{e.preventDefault();logout();};
 $("refresh").onclick=e=>{e.preventDefault();loadList();};
 $("showCancelled").onchange=renderAppointments;
-$("loginBtn").onclick=async()=>{
-  const r=await call({action:"staff-login",username:$("username").value,password:$("password").value},GIFT_API);
-  if(!r.ok)return show(r.error||"Wrong username or password.",false);
-  token=r.staffToken;localStorage.setItem("bcStaffToken",token);enter();
+// Enter in the username/password field submits this form, same as
+// tapping Log in. preventDefault stops the page reloading.
+$("loginUI").onsubmit=async e=>{
+  e.preventDefault();
+  const btn=$("loginBtn");if(btn.disabled)return;
+  btn.disabled=true;btn.textContent="Logging in…";
+  try{
+    const r=await call({action:"staff-login",username:$("username").value,password:$("password").value},GIFT_API);
+    if(!r.ok){show(r.error||"Wrong username or password.",false);return;}
+    token=r.staffToken;localStorage.setItem("bcStaffToken",token);enter();
+  }finally{btn.disabled=false;btn.textContent="Log in";}
 };
 async function enter(){
   $("loginUI").style.display="none";$("staffUI").style.display="block";
