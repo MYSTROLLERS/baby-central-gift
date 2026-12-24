@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261223d";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261223d. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261223e";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261223e. Mike approved Dec 22 2026 ("much easier").
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
@@ -323,6 +323,8 @@ function enter(d){
       String(Math.floor(ms/60e3)%60).padStart(2,"0")+"m";};
   tick();clearInterval(lockTimer);lockTimer=setInterval(tick,30000);
   loadAll();
+  try{const v=sessionStorage.getItem("bc_view");
+    if(v&&$("v-"+v))go(v);}catch(e){}
 }
 function logout(expired){
   const t=staffToken;staffToken="";clearInterval(lockTimer);clearSession();
@@ -343,7 +345,12 @@ $("loginBtn").onclick=async()=>{
 ["username","password"].forEach(id=>$(id).addEventListener("keydown",
   e=>{if(e.key==="Enter"){e.preventDefault();$("loginBtn").click();}}));
 $("logoutBtn").onclick=()=>logout(false);
-$("refreshBtn").onclick=()=>loadAll();
+$("refreshBtn").onclick=()=>{/* full reload: new code + new data, login kept */
+  const b=$("refreshBtn");b.disabled=true;b.textContent="↻ Refreshing…";
+  try{const on=document.querySelector(".view.on");
+    if(on)sessionStorage.setItem("bc_view",on.id.replace("v-",""));}catch(e){}
+  const u=new URL(location.href);u.searchParams.set("v",Date.now());
+  location.replace(u.toString());};
 $("showArchivedOrders").onchange=(e)=>{showArchivedOrders=e.target.checked;renderAll();};
 $("showArchivedBirths").onchange=(e)=>{showArchivedBirths=e.target.checked;renderAll();};
 $("showArchivedGroups").onchange=(e)=>{showArchivedGroups=e.target.checked;renderAll();};
