@@ -111,6 +111,16 @@ async function loadList(){
         const callA=document.createElement("a");callA.className="btn";callA.textContent="Call";callA.href="tel:+1"+a.phone;c.appendChild(callA);
         const sms=document.createElement("a");sms.className="btn";sms.textContent="Text customer";
         sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.text||"");c.appendChild(sms);
+        const copyPhone=document.createElement("button");copyPhone.className="grey";copyPhone.textContent="Copy phone #";
+        copyPhone.onclick=async()=>{
+          try{await navigator.clipboard.writeText(a.phone);show("Phone number copied: "+a.phone,true);}
+          catch(e){
+            const t=document.createElement("textarea");t.value=a.phone;document.body.appendChild(t);
+            t.select();document.execCommand("copy");t.remove();
+            show("Phone number copied: "+a.phone,true);
+          }
+        };
+        c.appendChild(copyPhone);
       }
       if(a.textStatus==="manual_pending"){
         const copy=document.createElement("button");copy.className="grey";copy.textContent="Copy text";
