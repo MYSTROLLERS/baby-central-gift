@@ -29,6 +29,10 @@
 //   staff-change-type {staffToken, id, typeId} (keep same start)
 //   staff-mark-text-sent {staffToken, id}
 //   staff-mark-reminder-sent {staffToken, id}
+//   staff-mincha-settings {staffToken, beforeMinutes, durationMinutes}
+//   staff-block-rule-save {staffToken, id?, label, repeat, startDate,
+//     endDate, weekdays, startMinutes, endMinutes}  (once|daily|weekly)
+//   staff-block-rule-delete {staffToken, id}
 //   reminder-email-check (cron secret header x-appt-cron-secret)
 // Day-before reminder (Mike Dec 24): staff page queues tomorrow's
 // appointments for a reminder text (manual send, same as booking text);
@@ -48,12 +52,18 @@
 // Staff list includes a customer change/cancel link box (Mike Dec 24);
 // the same link is included in the staff-sent confirmation text.
 // Mincha block (Mike Dec 24): EVERY day, no appointment may overlap
-// 20 minutes before Brooklyn sunset for 40 minutes (sunset-20 to
-// sunset+20). Sunset from Hebcal zmanim for the store coordinates,
-// cached per date. Applies to availability slots, online + staff
-// booking, moves, and change type/length. Existing bookings are not
-// touched. If Hebcal cannot be checked, fail closed (no slots / no
-// booking) rather than book into Mincha.
+// the Mincha window around Brooklyn sunset. Default 20 minutes before
+// sunset for 40 minutes (sunset-20 to sunset+20); staff can edit both
+// numbers in the staff backend and they persist in appointment_settings
+// for FUTURE bookings (existing bookings are never moved). Sunset from
+// Hebcal zmanim for the store coordinates, cached per date. Applies to
+// availability slots, online + staff booking, moves, and change
+// type/length. If Hebcal or the settings cannot be checked, fail closed
+// (no slots / no booking) rather than book into Mincha.
+// Blocked times setup (Mike Dec 24): staff add one-time, every-day, or
+// every-week blocked times (appointment_block_rules), editable and
+// deletable in the staff backend. They block future availability /
+// booking / moves / length changes; existing appointments do not move.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -114,9 +124,11 @@ const SLOT_STEP_MIN = 30;
 const BUFFER_MIN = 15;          // breathing room after each appointment
 const MIN_NOTICE_MS = 4 * 3600_000;   // book at least 4 hours ahead
 const MAX_AHEAD_DAYS = 60;
-// Mincha: block sunset-20min for 40 minutes, every day (Mike Dec 24).
-const MINCHA_BEFORE_MIN = 20;
-const MINCHA_MINUTES = 40;
+// Mincha defaults: block sunset-20min for 40 minutes, every day
+// (Mike Dec 24). Staff-editable in appointment_settings; these are the
+// seed/fallback values only.
+const MINCHA_DEFAULT_BEFORE_MIN = 20;
+const MINCHA_DEFAULT_MINUTES = 40;
 const BROOKLYN_LAT = "40.59";   // 2436 McDonald Ave area, same as blackout
 const BROOKLYN_LON = "-73.97";
 
@@ -202,42 +214,81 @@ const fmtWhen = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ
 const fmtTime = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ,
   hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 
-// ---------- Mincha block: sunset-20min for 40min, daily ----------
+// ---------- Mincha block + staff blocked times ----------
+// Mincha settings persist in appointment_settings (singleton id=1).
+// Cached briefly per isolate; staff-list and saves force a refresh.
+type MinchaSettings = { beforeMinutes: number; durationMinutes: number };
+let minchaSettingsCache: { at: number; value: MinchaSettings } | null = null;
+const validMinchaSettings = (before: unknown, duration: unknown) =>
+  Number.isInteger(before) && Number.isInteger(duration) &&
+  (before as number) >= 0 && (before as number) <= 240 &&
+  (duration as number) >= 0 && (duration as number) <= 240;
+async function getMinchaSettings(force = false): Promise<MinchaSettings | null> {
+  if (!force && minchaSettingsCache &&
+      Date.now() - minchaSettingsCache.at < 10_000)
+    return minchaSettingsCache.value;
+  const { data, error } = await db.from("appointment_settings")
+    .select("mincha_before_min,mincha_minutes").eq("id", 1).maybeSingle();
+  if (error) {
+    console.error("appointments mincha settings", error.code ?? "");
+    return null; // fail closed until the SQL has run / DB is back
+  }
+  const value = data
+    ? { beforeMinutes: data.mincha_before_min,
+        durationMinutes: data.mincha_minutes }
+    : { beforeMinutes: MINCHA_DEFAULT_BEFORE_MIN,
+        durationMinutes: MINCHA_DEFAULT_MINUTES };
+  if (!validMinchaSettings(value.beforeMinutes, value.durationMinutes))
+    return null;
+  minchaSettingsCache = { at: Date.now(), value };
+  return value;
+}
 // Sunset from Hebcal zmanim (Brooklyn store coordinates), cached per
 // NY date in this isolate. Returns [startMs, endMs], or null when
-// Hebcal cannot be checked (callers fail closed).
+// Hebcal/settings cannot be checked (callers fail closed).
 const sunsetCache = new Map<string, number>();
-async function minchaRange(dateStr: string): Promise<[number, number] | null> {
+async function sunsetMsFor(dateStr: string): Promise<number | null> {
   let sunsetMs = sunsetCache.get(dateStr);
-  if (sunsetMs === undefined) {
-    try {
-      const r = await fetchTimeout(
-        `https://www.hebcal.com/zmanim?cfg=json&latitude=${BROOKLYN_LAT}` +
-        `&longitude=${BROOKLYN_LON}&tzid=America/New_York&date=${dateStr}`,
-        {}, 8000);
-      if (!r.ok) throw new Error(`hebcal zmanim ${r.status}`);
-      const data = await r.json();
-      const sunset = data?.times?.sunset ?? data?.sunset;
-      sunsetMs = new Date(sunset ?? "").getTime();
-      if (!Number.isFinite(sunsetMs) || nyDateStr(sunsetMs) !== dateStr)
-        throw new Error("hebcal zmanim bad sunset");
-      sunsetCache.set(dateStr, sunsetMs);
-    } catch (e) {
-      console.error("appointments mincha sunset check failed", dateStr,
-        String(e).slice(0, 160));
-      return null;
-    }
+  if (sunsetMs !== undefined) return sunsetMs;
+  try {
+    const r = await fetchTimeout(
+      `https://www.hebcal.com/zmanim?cfg=json&latitude=${BROOKLYN_LAT}` +
+      `&longitude=${BROOKLYN_LON}&tzid=America/New_York&date=${dateStr}`,
+      {}, 8000);
+    if (!r.ok) throw new Error(`hebcal zmanim ${r.status}`);
+    const data = await r.json();
+    const sunset = data?.times?.sunset ?? data?.sunset;
+    sunsetMs = new Date(sunset ?? "").getTime();
+    if (!Number.isFinite(sunsetMs) || nyDateStr(sunsetMs) !== dateStr)
+      throw new Error("hebcal zmanim bad sunset");
+    sunsetCache.set(dateStr, sunsetMs);
+    return sunsetMs;
+  } catch (e) {
+    console.error("appointments mincha sunset check failed", dateStr,
+      String(e).slice(0, 160));
+    return null;
   }
-  const startMs = sunsetMs - MINCHA_BEFORE_MIN * 60_000;
-  return [startMs, startMs + MINCHA_MINUTES * 60_000];
 }
-const overlapsMincha = (sMs: number, busyUntilMs: number,
-  mincha: [number, number]) => sMs < mincha[1] && busyUntilMs > mincha[0];
-// Staff backend view (Mike Dec 24): show each day's Mincha blocked
-// time in the staff list. One entry per NY date in [fromMs, toMs)
-// whose block is still ahead; unknown:true when Hebcal cannot be
-// checked that day (booking fails closed then, staff should see why).
-async function minchaBlocksForRange(fromMs: number, toMs: number) {
+async function minchaRange(dateStr: string,
+    settings?: MinchaSettings | null): Promise<[number, number] | null> {
+  const cfg = settings === undefined ? await getMinchaSettings() : settings;
+  if (!cfg) return null;
+  const sunsetMs = await sunsetMsFor(dateStr);
+  if (sunsetMs === null) return null;
+  const startMs = sunsetMs - cfg.beforeMinutes * 60_000;
+  return [startMs, startMs + cfg.durationMinutes * 60_000];
+}
+const overlapsRange = (sMs: number, busyUntilMs: number,
+  range: [number, number]) => sMs < range[1] && busyUntilMs > range[0];
+const overlapsMincha = overlapsRange;
+// Staff backend view (Mike Dec 24): each day's Mincha blocked time for
+// the ONE compact staff box. One entry per NY date in [fromMs, toMs)
+// whose block is still ahead; unknown:true when Hebcal/settings cannot
+// be checked that day (booking fails closed then, staff should see why).
+// Duration 0 = Mincha blocking off: no rows (settings still returned).
+async function minchaBlocksForRange(fromMs: number, toMs: number,
+    settings?: MinchaSettings | null) {
+  const cfg = settings === undefined ? await getMinchaSettings(true) : settings;
   const dates: string[] = [];
   let d = nyDateStr(fromMs);
   for (let i = 0; i < 31 && nyWallToUtc(d, 0) < toMs; i++) {
@@ -245,21 +296,67 @@ async function minchaBlocksForRange(fromMs: number, toMs: number) {
     const [y, m, day] = d.split("-").map(Number);
     d = new Date(Date.UTC(y, m - 1, day + 1)).toISOString().slice(0, 10);
   }
-  const ranges = await Promise.all(dates.map((date) => minchaRange(date)));
+  if (cfg && cfg.durationMinutes === 0) return [];
+  const ranges = await Promise.all(dates.map((date) => minchaRange(date, cfg)));
   const blocks: any[] = [];
   dates.forEach((date, i) => {
     const range = ranges[i];
-    if (!range) { blocks.push({ date, unknown: true }); return; }
+    if (!range || !cfg) { blocks.push({ date, unknown: true }); return; }
     if (range[1] <= fromMs || range[0] >= toMs) return;
     const startsAt = new Date(range[0]).toISOString();
     const endsAt = new Date(range[1]).toISOString();
     blocks.push({ date, startsAt, endsAt,
-      sunsetAt: new Date(range[0] + MINCHA_BEFORE_MIN * 60_000).toISOString(),
-      sunset: fmtTime(new Date(range[0] + MINCHA_BEFORE_MIN * 60_000).toISOString()),
+      sunsetAt: new Date(range[0] + cfg.beforeMinutes * 60_000).toISOString(),
+      sunset: fmtTime(new Date(range[0] + cfg.beforeMinutes * 60_000).toISOString()),
       when: `${fmtWhen(startsAt)}–${fmtTime(endsAt)}`,
       label: "Mincha — blocked (no appointments)" });
   });
   return blocks;
+}
+// Staff blocked times: one-time / every-day / every-week rules in
+// appointment_block_rules (NY wall-clock minutes, so DST is handled by
+// nyWallToUtc). Editable + deletable by staff; existing appointments
+// are never moved by a rule.
+const BLOCK_REPEATS = ["once", "daily", "weekly"];
+const blockRuleView = (r: any) => ({ id: r.id, label: r.label,
+  repeat: r.repeat, startDate: r.start_date, endDate: r.end_date ?? null,
+  weekdays: r.weekdays ?? [], startMinutes: r.start_minutes,
+  endMinutes: r.start_minutes + r.duration_minutes,
+  durationMinutes: r.duration_minutes, active: r.active !== false });
+async function listBlockRules() {
+  const { data, error } = await db.from("appointment_block_rules")
+    .select("*").eq("active", true)
+    .order("start_date", { ascending: true })
+    .order("start_minutes", { ascending: true }).limit(200);
+  if (error) {
+    console.error("appointments block rules", error.code ?? "");
+    return null;
+  }
+  return data ?? [];
+}
+function blockRuleApplies(r: any, dateStr: string): boolean {
+  if (r.active === false) return false;
+  if (dateStr < r.start_date) return false;
+  if (r.end_date && dateStr > r.end_date) return false;
+  if (r.repeat === "once") return dateStr === r.start_date;
+  if (r.repeat === "daily") return true;
+  if (r.repeat === "weekly") {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const dow = new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay();
+    return Array.isArray(r.weekdays) && r.weekdays.includes(dow);
+  }
+  return false;
+}
+// Blocked ranges for one NY date, or null on DB error (fail closed).
+async function customBlockRanges(dateStr: string):
+    Promise<[number, number][] | null> {
+  const rules = await listBlockRules();
+  if (!rules) return null;
+  return rules.filter((r: any) => blockRuleApplies(r, dateStr))
+    .map((r: any) => {
+      const startMs = nyWallToUtc(dateStr, r.start_minutes);
+      return [startMs, startMs + r.duration_minutes * 60_000] as [number, number];
+    });
 }
 
 // ---------- availability ----------
@@ -282,12 +379,13 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
   const hours = HOURS[dow];
   if (!hours) return { closed: true, slots: [] as string[] };
   const dayStart = nyWallToUtc(dateStr, 0), dayEnd = dayStart + 36 * 3600_000;
-  const [busy, mincha] = await Promise.all([
-    busyRanges(dayStart, dayEnd, excludeId), minchaRange(dateStr)]);
-  // Fail closed: no slots if the calendar OR the Mincha sunset check
-  // cannot be verified (never offer a slot that may hit Mincha).
-  if (!busy || !mincha) return { closed: false, slots: [] as string[], dbError: true };
-  const blocked: [number, number][] = [...busy, mincha];
+  const [busy, mincha, custom] = await Promise.all([
+    busyRanges(dayStart, dayEnd, excludeId), minchaRange(dateStr),
+    customBlockRanges(dateStr)]);
+  // Fail closed: no slots if the calendar, Mincha settings/sunset, or
+  // staff blocked times cannot be verified.
+  if (!busy || !mincha || !custom) return { closed: false, slots: [] as string[], dbError: true };
+  const blocked: [number, number][] = [...busy, mincha, ...custom];
   const now = Date.now();
   const slots: string[] = [];
   for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
@@ -424,11 +522,15 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   if (isNaN(sMs)) return fail(req, "Pick a time.");
   // Mincha block applies to staff-add too (online already passed the
   // slot check, which includes Mincha; this is the direct guard).
-  const mincha = await minchaRange(nyDateStr(sMs));
-  if (!mincha)
+  const [mincha, custom] = await Promise.all([
+    minchaRange(nyDateStr(sMs)), customBlockRanges(nyDateStr(sMs))]);
+  if (!mincha || !custom)
     return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
   if (overlapsMincha(sMs, sMs + (type.minutes + BUFFER_MIN) * 60_000, mincha))
     return fail(req, "That time is during Mincha. Pick another time.", 409);
+  if (custom.some((range) =>
+      overlapsRange(sMs, sMs + (type.minutes + BUFFER_MIN) * 60_000, range)))
+    return fail(req, "That time is blocked. Pick another time.", 409);
   const token = newToken();
   const row = {
     public_code: publicCode(), type_id: typeId, status: "booked",
@@ -565,11 +667,14 @@ async function changeTypeRow(req: Request, row: any, newTypeId: string, by: stri
     return fail(req, "That length does not fit that day. Move the appointment first, then change the length.", 409);
   const endsMs = sMs + type.minutes * 60_000;
   const busyUntilMs = endsMs + BUFFER_MIN * 60_000;
-  const [busy, mincha] = await Promise.all([
-    busyRanges(sMs, busyUntilMs, row.id), minchaRange(dateStr)]);
-  if (!busy || !mincha) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  const [busy, mincha, custom] = await Promise.all([
+    busyRanges(sMs, busyUntilMs, row.id), minchaRange(dateStr),
+    customBlockRanges(dateStr)]);
+  if (!busy || !mincha || !custom) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
   if (overlapsMincha(sMs, busyUntilMs, mincha))
-    return fail(req, "That length runs into Mincha (blocked 20 minutes before sunset for 40 minutes), so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
+    return fail(req, "That length runs into the Mincha blocked time, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
+  if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
+    return fail(req, "That length runs into a blocked time, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
   if (busy.some(([a, b]) => sMs < b && busyUntilMs > a))
     return fail(req, "That longer appointment overlaps another appointment, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
   const { data, error } = await db.from("appointments")
@@ -751,6 +856,7 @@ Deno.serve(async (req: Request) => {
           changeLinkConfigured: true, reminderConfigured: true,
           customerConfirmConfigured: true, changeTypeConfigured: true,
           minchaBlockConfigured: true, minchaStaffViewConfigured: true,
+          minchaSettingsConfigured: true, blockedTimesConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
@@ -810,10 +916,103 @@ Deno.serve(async (req: Request) => {
           .gte("starts_at", from).lt("starts_at", to)
           .order("starts_at", { ascending: true }).limit(500);
         if (error) return fail(req, "Could not load appointments.", 500);
+        const [minchaSettings, blockRules] = await Promise.all([
+          getMinchaSettings(true), listBlockRules()]);
         return json(req, { ok: true, staff: staff.name,
           appointments: (await ensureManageLinks(data ?? [])).map(staffView),
+          minchaSettings: minchaSettings ?? {
+            beforeMinutes: MINCHA_DEFAULT_BEFORE_MIN,
+            durationMinutes: MINCHA_DEFAULT_MINUTES },
+          minchaSettingsError: !minchaSettings,
           minchaBlocks: await minchaBlocksForRange(
-            new Date(from).getTime(), new Date(to).getTime()) });
+            new Date(from).getTime(), new Date(to).getTime(), minchaSettings),
+          blockRules: (blockRules ?? []).map(blockRuleView),
+          blockRulesError: !blockRules });
+      }
+      case "staff-mincha-settings": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const beforeMinutes = Number(b.beforeMinutes);
+        const durationMinutes = Number(b.durationMinutes);
+        if (!validMinchaSettings(beforeMinutes, durationMinutes))
+          return fail(req, "Enter whole minutes: before sunset 0–240, blocked for 0–240.");
+        const { error } = await db.from("appointment_settings").upsert({
+          id: 1, mincha_before_min: beforeMinutes,
+          mincha_minutes: durationMinutes,
+          updated_at: new Date().toISOString(), updated_by: staff.name,
+        }, { onConflict: "id" });
+        if (error) {
+          console.error("appointments mincha settings save", error.code ?? "");
+          return fail(req, "Could not save Mincha settings.", 500);
+        }
+        minchaSettingsCache = { at: Date.now(),
+          value: { beforeMinutes, durationMinutes } };
+        await audit("appt-mincha-settings", `appt-mincha:${ip}`,
+          { by: staff.name, beforeMinutes, durationMinutes });
+        return json(req, { ok: true,
+          minchaSettings: { beforeMinutes, durationMinutes } });
+      }
+      case "staff-block-rule-save": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const label = clean(b.label, 80) || "Blocked";
+        const repeat = clean(b.repeat, 20);
+        const startDate = clean(b.startDate, 10);
+        let endDate = clean(b.endDate, 10) || null;
+        const startMinutes = Number(b.startMinutes);
+        const endMinutes = Number(b.endMinutes);
+        const weekdays = Array.isArray(b.weekdays)
+          ? [...new Set(b.weekdays.map((x: any) => Number(x)))]
+              .filter((x: number) => Number.isInteger(x) && x >= 0 && x <= 6)
+              .sort((a: number, c: number) => a - c)
+          : [];
+        const dateOk = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+          !isNaN(Date.parse(d + "T12:00:00Z"));
+        if (!BLOCK_REPEATS.includes(repeat) || !dateOk(startDate) ||
+            (endDate !== null && !dateOk(endDate)))
+          return fail(req, "Pick one-time, every day, or every week, and a date.");
+        if (!clean(b.id, 40) && startDate < nyDateStr(Date.now()))
+          return fail(req, "Pick a future date. Blocked times only apply going forward.");
+        if (!Number.isInteger(startMinutes) || !Number.isInteger(endMinutes) ||
+            startMinutes < 0 || endMinutes > 24 * 60 || endMinutes <= startMinutes ||
+            endMinutes - startMinutes > 12 * 60)
+          return fail(req, "Pick a start and end time on the same day (up to 12 hours).");
+        if (repeat === "once") endDate = startDate;
+        if (repeat === "weekly" && !weekdays.length)
+          return fail(req, "Pick at least one day of the week.");
+        if (endDate && (endDate < startDate ||
+            Date.parse(endDate) - Date.parse(startDate) > 730 * 86400_000))
+          return fail(req, "Repeat-until date must be after the first date (up to 2 years).");
+        const row = { label, repeat, start_date: startDate, end_date: endDate,
+          weekdays: repeat === "weekly" ? weekdays : [],
+          start_minutes: startMinutes,
+          duration_minutes: endMinutes - startMinutes,
+          active: true, updated_at: new Date().toISOString(),
+          updated_by: staff.name };
+        const id = clean(b.id, 40);
+        const query = id
+          ? db.from("appointment_block_rules").update(row).eq("id", id)
+          : db.from("appointment_block_rules")
+              .insert({ ...row, created_by: staff.name });
+        const { data, error } = await query.select("*").single();
+        if (error || !data) {
+          console.error("appointments block rule save", error?.code ?? "");
+          return fail(req, id ? "Blocked time not found." : "Could not save blocked time.",
+            id ? 404 : 500);
+        }
+        await audit(id ? "appt-block-rule-edited" : "appt-block-rule-added",
+          `appt-block-rule:${ip}`, { by: staff.name, id: data.id, repeat });
+        return json(req, { ok: true, blockRule: blockRuleView(data) });
+      }
+      case "staff-block-rule-delete": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const { data, error } = await db.from("appointment_block_rules")
+          .delete().eq("id", clean(b.id, 40)).select("id").single();
+        if (error || !data) return fail(req, "Blocked time not found.", 404);
+        await audit("appt-block-rule-deleted", `appt-block-rule:${ip}`,
+          { by: staff.name, id: data.id });
+        return json(req, { ok: true });
       }
       case "staff-add": {
         const staff = await staffAuth(b);
