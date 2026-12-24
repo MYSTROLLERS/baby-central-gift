@@ -30,6 +30,15 @@ input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radiu
 .typebox{background:#fff5f9;border:2px solid #f2b8d0;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
 .typebox label{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
 .typebox select{margin:0}
+.section{border-top:2px solid #eee;margin:14px 0 0;padding:12px 0 2px}
+.section h3{margin:0 0 2px;font-size:16px}
+.section .hint{color:#666;font-size:13px;margin:0 0 4px}
+.subhead{font-weight:700;font-size:14px;margin:12px 0 0}
+.wide{display:block;width:100%;text-align:center;margin:8px 0 0}
+button.wide,a.btn.wide{width:100%}
+button:disabled{background:#ddd!important;color:#888;cursor:not-allowed}
+.danger{border-top:2px solid #f3d2d2}
+.name{font-weight:700;font-size:16px;margin-top:4px}
 .logo{display:block;width:190px;max-width:60vw;height:auto;margin:4px auto 0}
 h1{text-align:center}
 </style></head><body>
@@ -110,6 +119,12 @@ async function loadSlots(date,typeId,box,onPick,excludeId){
     b.onclick=()=>{box.querySelectorAll(".slot").forEach(x=>x.style.background="");b.style.background="#bfe3f5";onPick(s.startsAt);};
     box.appendChild(b);});
 }
+function section(parent,title,hint,cls){
+  const d=document.createElement("div");d.className="section"+(cls?" "+cls:"");
+  const h=document.createElement("h3");h.textContent=title;d.appendChild(h);
+  if(hint){const p=document.createElement("p");p.className="hint";p.textContent=hint;d.appendChild(p);}
+  parent.appendChild(d);return d;
+}
 async function loadList(){
   const r=await call({action:"staff-list",staffToken:token});
   if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
@@ -122,7 +137,8 @@ async function loadList(){
     let h='<div class="when">'+esc(a.when)+"</div><div>"+esc(a.label)+"</div>";
     if(a.status==="blocked")h+='<div class="muted">Blocked: '+esc(a.name)+"</div>";
     else{
-      h+="<div>"+esc(a.name)+" · "+esc(a.phone)+" · "+esc(a.code)+" · "+esc(a.source)+"</div>";
+      h+='<div class="name">'+esc(a.name)+(a.phone?" · "+esc(a.phone):"")+"</div>";
+      h+='<div class="muted">'+esc(a.code)+" · "+esc(a.source)+"</div>";
       if(a.note)h+='<div class="muted">'+esc(a.note)+"</div>";
       if(a.status==="cancelled")h+='<div class="muted">CANCELLED</div>';
       else{
@@ -134,57 +150,66 @@ async function loadList(){
       }
     }
     c.innerHTML=h;
-    if(a.status==="booked"&&a.manageUrl){
-      const box=document.createElement("div");box.className="changebox";
-      const lab=document.createElement("label");lab.textContent="Customer change / cancel link";box.appendChild(lab);
-      const inp=document.createElement("input");inp.readOnly=true;inp.value=a.manageUrl;
-      inp.onclick=()=>inp.select();box.appendChild(inp);
-      const copyLink=document.createElement("button");copyLink.className="grey";copyLink.textContent="Copy link";
-      copyLink.type="button";
-      copyLink.onclick=()=>copyText(a.manageUrl,"Change link copied.",copyLink);
-      box.appendChild(copyLink);c.appendChild(box);
-    }
     if(a.status==="booked"){
+      // 1) Contact the customer — the main job, first.
+      const contact=section(c,"1. Text / call customer","Text first. Copy buttons are for Ikeono.");
       if(a.phone){
-        const callA=document.createElement("a");callA.className="btn";callA.textContent="Call";callA.href="tel:+1"+a.phone;c.appendChild(callA);
-        const sms=document.createElement("a");sms.className="btn";sms.textContent="Text customer";
-        sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.text||"");c.appendChild(sms);
+        const sms=document.createElement("a");sms.className="btn wide";sms.textContent="📱 Text customer";
+        sms.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.text||"");contact.appendChild(sms);
+        const callA=document.createElement("a");callA.className="btn";callA.textContent="Call";callA.href="tel:+1"+a.phone;contact.appendChild(callA);
         const copyPhone=document.createElement("button");copyPhone.type="button";copyPhone.className="grey";copyPhone.textContent="Copy phone #";
         copyPhone.onclick=()=>copyText(a.phone,"Phone number copied: "+a.phone,copyPhone);
-        c.appendChild(copyPhone);
+        contact.appendChild(copyPhone);
       }
       if(a.textStatus==="manual_pending"){
+        const sh=document.createElement("div");sh.className="subhead";
+        sh.textContent="Confirmation text waiting — copy, paste in Ikeono, then mark sent:";
+        contact.appendChild(sh);
         const copy=document.createElement("button");copy.type="button";copy.className="grey";copy.textContent="Copy text";
         copy.onclick=()=>copyText(a.text||"","Text copied. Paste it in Ikeono, then tap Mark text sent.",copy);
-        c.appendChild(copy);
+        contact.appendChild(copy);
         const sent=document.createElement("button");sent.textContent="Mark text sent";
         sent.onclick=async()=>{await call({action:"staff-mark-text-sent",staffToken:token,id:a.id});loadList();};
-        c.appendChild(sent);
+        contact.appendChild(sent);
       }
       if(a.reminderDue&&a.phone){
+        const sh=document.createElement("div");sh.className="subhead";
+        sh.textContent="Day-before reminder due:";
+        contact.appendChild(sh);
         const smsR=document.createElement("a");smsR.className="btn";smsR.textContent="Text reminder";
-        smsR.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");c.appendChild(smsR);
+        smsR.href="sms:+1"+a.phone+"&body="+encodeURIComponent(a.reminderText||"");contact.appendChild(smsR);
         const copyR=document.createElement("button");copyR.type="button";copyR.className="grey";copyR.textContent="Copy reminder text";
         copyR.onclick=()=>copyText(a.reminderText||"","Reminder copied. Paste it in Ikeono, then tap Mark reminder sent.",copyR);
-        c.appendChild(copyR);
+        contact.appendChild(copyR);
         const sentR=document.createElement("button");sentR.textContent="Mark reminder sent";
         sentR.onclick=async()=>{await call({action:"staff-mark-reminder-sent",staffToken:token,id:a.id});loadList();};
-        c.appendChild(sentR);
+        contact.appendChild(sentR);
       }
-      // Change type/length keeping same start (e.g. Layette 1.5 -> 3 hr).
-      // Server conflict-checks; on overlap nothing changes.
-      const typeBox=document.createElement("div");typeBox.className="typebox";
+      // 2) Customer's own link — copy it into the text.
+      if(a.manageUrl){
+        const linkSec=section(c,"2. Customer link","Customer taps this link to confirm, move, cancel, or change type.");
+        const copyLink=document.createElement("button");copyLink.className="wide";copyLink.textContent="🔗 Copy customer link";
+        copyLink.type="button";
+        copyLink.onclick=()=>copyText(a.manageUrl,"Change link copied.",copyLink);
+        linkSec.appendChild(copyLink);
+        const inp=document.createElement("input");inp.readOnly=true;inp.value=a.manageUrl;
+        inp.style.margin="8px 0 0";inp.style.fontSize="12px";inp.style.color="#666";
+        inp.onclick=()=>inp.select();linkSec.appendChild(inp);
+      }
+      // 3) Staff changes the appointment.
+      const change=section(c,"3. Change appointment","Only if the customer asks you to change it.");
       const tLab=document.createElement("label");
+      tLab.style.cssText="display:block;font-weight:700;font-size:14px;margin:4px 0 6px";
       tLab.textContent="Change appointment type / length (same start time)";
-      typeBox.appendChild(tLab);
+      change.appendChild(tLab);
       const tSel=document.createElement("select");
       (types.length?types:[{id:a.typeId,label:a.label}]).forEach(t=>{
         const o=document.createElement("option");o.value=t.id;
         o.textContent=t.label+(t.id===a.typeId?" — current":"");
         if(t.id===a.typeId)o.selected=true;tSel.appendChild(o);});
-      typeBox.appendChild(tSel);
+      change.appendChild(tSel);
       const tBtn=document.createElement("button");tBtn.type="button";
-      tBtn.className="pink";tBtn.textContent="Change type / length";
+      tBtn.className="pink wide";tBtn.textContent="Change type / length";
       tBtn.disabled=tSel.value===a.typeId;
       tSel.onchange=()=>{tBtn.disabled=tSel.value===a.typeId;};
       tBtn.onclick=async()=>{
@@ -194,26 +219,31 @@ async function loadList(){
         const x=await call({action:"staff-change-type",staffToken:token,id:a.id,typeId:tSel.value});
         show(x.ok?"Changed: "+x.label+" — "+x.when+" — text waiting to send.":x.error,x.ok);
         loadList();};
-      typeBox.appendChild(tBtn);c.appendChild(typeBox);
-      const move=document.createElement("button");move.className="grey";move.textContent="Move";
+      change.appendChild(tBtn);
+      const move=document.createElement("button");move.type="button";move.className="grey wide";
+      move.textContent="↔ Move to another day / time";
+      const moveBox=document.createElement("div");
       move.onclick=()=>{
-        const d=document.createElement("input");d.type="date";c.appendChild(d);
-        const box2=document.createElement("div");box2.className="slots";c.appendChild(box2);
+        if(moveBox.firstChild){moveBox.innerHTML="";return;}
+        const d=document.createElement("input");d.type="date";d.style.margin="8px 0";moveBox.appendChild(d);
+        const box2=document.createElement("div");box2.className="slots";moveBox.appendChild(box2);
         d.onchange=()=>loadSlots(d.value,a.typeId,box2,async s=>{
           if(!confirm("Move to that time?"))return;
           const x=await call({action:"staff-reschedule",staffToken:token,id:a.id,startsAt:s});
           show(x.ok?"Moved: "+x.when:x.error,x.ok);loadList();},a.id);};
-      c.appendChild(move);
+      change.appendChild(move);change.appendChild(moveBox);
     }
     if(a.status==="booked"||a.status==="blocked"){
-      const cancel=document.createElement("button");cancel.className="red";
-      cancel.textContent=a.status==="blocked"?"Remove block":"Cancel";
+      const danger=section(c,a.status==="blocked"?"Remove block":"Cancel appointment",
+        a.status==="blocked"?"":"You will be asked to type CANCEL.","danger");
+      const cancel=document.createElement("button");cancel.type="button";cancel.className="red wide";
+      cancel.textContent=a.status==="blocked"?"Remove block":"Cancel appointment";
       cancel.onclick=async()=>{
         const code=prompt("Type CANCEL to cancel "+a.code+" ("+a.when+")");
         if(code!=="CANCEL"){if(code!==null)show("Wrong code. Nothing cancelled.",false);return;}
         const x=await call({action:"staff-cancel",staffToken:token,id:a.id});
         show(x.ok?"Cancelled.":x.error,x.ok);loadList();};
-      c.appendChild(cancel);
+      danger.appendChild(cancel);
     }
     box.appendChild(c);
   });
