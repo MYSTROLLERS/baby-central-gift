@@ -116,7 +116,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="payList"></div></section>
 
 <section class="view" id="v-pricematch"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🏷️ Price Match</div><p class="vsub">Customer found it cheaper. Tap their link to check. Approve = customer gets an email with the matched price and a PM code good 7 days. Decline = pick 1 of 12 reasons, customer gets that reason by email.</p>
+<div class="vtitle">🏷️ Price Match</div><p class="vsub">Customer found it cheaper. Tap their link to check. Approve = customer gets an email with the matched price and a PM discount code locked to this product only, 1 use, good 7 days. Decline = pick 1 of 12 reasons, customer gets that reason by email.</p>
 <label class="check"><input type="checkbox" id="showArchivedPm"> Show archived</label>
 <div id="pmList"></div></section>
 
@@ -693,7 +693,7 @@ function pmCard(r){
     (r.note?"<br>Customer note: "+esc(r.note):"")+
     (r.decidedBy?"<br>Decided by "+esc(r.decidedBy):"")+
     (r.declineReason?"<br>Reason: "+esc(r.declineReason):"")+
-    (r.approvalCode?"<br>Discount code: "+esc(r.approvalCode)+(r.discount?" ("+esc(r.discount)+" off at checkout)":"")+(r.discountReady?" ✓ ready":" — NOT finished, tap Retry"):"")+
+    (r.approvalCode?"<br>Discount code: "+esc(r.approvalCode)+(r.discount?" ("+esc(r.discount)+" off at checkout)":"")+(r.discountReady?(r.itemLocked?" ✓ ready, this product only":" ✓ ready"):" — NOT finished, tap Retry"):"")+
     (r.archived?"<br>Archived":"")+"</div>"+badge;
   const a=[];
   if(r.theirLink)a.push('<a class="btn white" target="_blank" rel="noopener" href="'+esc(r.theirLink)+'">Open their price ↗</a>');
@@ -706,7 +706,7 @@ function pmCard(r){
       PM_REASONS.map((t,i)=>'<option value="'+(i+1)+'">'+(i+1)+". "+esc(t)+"</option>").join("")+"</select>"+
       '<input id="pmNote-'+esc(r.id)+'" placeholder="Extra note to customer (optional)" style="margin-top:10px">'+
       '<div class="actions">'+
-      '<button class="btn green" data-pm-approve="'+esc(r.id)+'" data-confirm="Approve price match? A discount code for the difference is created automatically. Customer emails: enter it in the gift card box at checkout, pays '+esc(r.theirPrice)+'. Good 7 days.">Approve '+esc(r.theirPrice)+" ✓</button>"+
+      '<button class="btn green" data-pm-approve="'+esc(r.id)+'" data-confirm="Approve price match? An item-only discount code for the difference is created automatically (only works on this product). Customer emails: enter it in the discount code box at checkout, pays '+esc(r.theirPrice)+'. Good 7 days.">Approve '+esc(r.theirPrice)+" ✓</button>"+
       '<button class="btn pinkb" data-pm-decline="'+esc(r.id)+'">Decline</button></div>';
   }else{
     h+='<div class="actions">'+((r.status==="approved"&&!r.discountReady)

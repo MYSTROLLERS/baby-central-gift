@@ -129,6 +129,14 @@ const TWILIO_ACCOUNT_SID = env("TWILIO_ACCOUNT_SID");
 const TWILIO_AUTH_TOKEN = env("TWILIO_AUTH_TOKEN");
 const TWILIO_FROM = env("TWILIO_FROM_NUMBER"); // E.164, A2P-registered
 const LS_API = "https://api.lightspeedapp.com/API/V3";
+// Lightspeed eCom (C-Series) API for item-only Price Match codes
+// (Mike Dec 24 2026): key/secret from eCom back office
+// Settings > Developers > API keys, write permission for discounts.
+// Never in code/chat; Supabase Edge Function secrets only.
+const ECOM_API_KEY = env("LIGHTSPEED_ECOM_API_KEY");
+const ECOM_API_SECRET = env("LIGHTSPEED_ECOM_API_SECRET");
+const ECOM_API_BASE = (env("LIGHTSPEED_ECOM_API_BASE") ||
+  "https://api.shoplightspeed.com/us").replace(/\/+$/, "");
 const LS_AUTH = "https://cloud.lightspeedapp.com/auth/oauth";
 
 const fetchTimeout = (input: any, init: any = {}, ms = 15000) =>
@@ -6802,9 +6810,10 @@ async function txWebhook(req: Request, url: URL) {
 // GIFT_NOTIFY_EMAILS (orders1@mystrollers.com) and the customer gets a
 // confirmation email. Staff approve/decline in the staff boxes Price
 // Match box; decline needs 1 of 12 reasons. Customer is emailed the
-// result: approve = AUTOMATED discount: a real Lightspeed gift card
-// code PM-XXXXXX funded for the difference (our - matched), entered
-// in the gift-card box at online checkout or in store, good 7 days,
+// result: approve = AUTOMATED item-only discount: a Lightspeed eCom
+// discount code PM-XXXXXX for the difference (our - matched), locked
+// to this product only, 1 use, good 7 days (Dec 24 2026; replaced
+// the gift-card PM code that worked on anything),
 // decline = the plain-words reason. Table: sql/price-match-migration.sql
 const PM_DECLINE_REASONS = [
   "It is a different model.",
@@ -6838,7 +6847,8 @@ const pmView = (r: any) => ({
   theirLink: r.their_link, note: r.customer_note,
   matchedPrice: r.matched_price_cents ? money(r.matched_price_cents) : null,
   discount: r.discount_cents ? money(r.discount_cents) : null,
-  discountReady: !!(r.ls_credit_account_id && r.discount_cents),
+  discountReady: !!((r.ecom_discount_id || r.ls_credit_account_id) && r.discount_cents),
+  itemLocked: !!r.ecom_discount_id,
   approvalCode: r.approval_code, codeExpiresAt: r.code_expires_at,
   declineReason: r.decline_reason, declineNote: r.decline_note,
   decidedBy: r.decided_by, decidedAt: r.decided_at,
@@ -7028,6 +7038,131 @@ async function createPriceMatchGiftCard(row: any): Promise<void> {
     throw new LsError("pm-giftcard-verify", 0,
       `gift card balance is ${balanceAfter}, expected ${-amount} - needs staff/Muse`);
 }
+
+// Item-only Price Match discount (Mike Dec 24 2026, replacing the
+// gift-card PM code that worked on anything): on approve, create a
+// Lightspeed eCom discount code (POST /discounts.json, Basic
+// key:secret) type=price, amount=difference, applyTo=products with
+// ONLY this product id, usageLimit=1, shipment=default (no free
+// shipping), allowCombination=false, 7-day window. eCom locks to
+// the PRODUCT, not the variant/color (no variant field in the API).
+// Product id comes from the product page ?format=json (product.id).
+// Retry-safe: ecom_discount_id saved on the row and re-verified;
+// a lost create response is recovered by searching the code list
+// for our exact code before creating another. Legacy rows that
+// already have a gift card finish the old gift-card path instead.
+async function ecomApi(path: string, init: any = {}, stage = "ecom"): Promise<any> {
+  if (!ECOM_API_KEY || !ECOM_API_SECRET)
+    throw new LsError("pm-ecom-setup", 0,
+      "eCom discount not set up yet: add LIGHTSPEED_ECOM_API_KEY and LIGHTSPEED_ECOM_API_SECRET in Supabase secrets (eCom Settings > Developers > API keys, discounts write), then tap Retry");
+  const r = await fetchTimeout(`${ECOM_API_BASE}/${path}`, {
+    ...init,
+    headers: { Accept: "application/json", "Content-Type": "application/json",
+      Authorization: "Basic " + btoa(`${ECOM_API_KEY}:${ECOM_API_SECRET}`),
+      ...(init.headers ?? {}) },
+  }).catch(() => null);
+  const data = r ? await r.json().catch(() => null) : null;
+  if (!r || !r.ok) {
+    const msg = clean(data?.error?.message ?? data?.message ?? "", 200);
+    console.error("gift-money ecom stage=" + stage, "status=" + (r?.status ?? 0), msg);
+    throw new LsError(stage, r?.status ?? 0,
+      `Lightspeed eCom discount failed${r ? " (" + r.status + ")" : ""}${msg ? ": " + msg : ""} - tap Retry discount code`);
+  }
+  return data;
+}
+const pmDateNY = (d: Date) => new Intl.DateTimeFormat("en-CA",
+  { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+async function pmProductId(row: any): Promise<string> {
+  const saved = clean(row.ecom_product_id, 20);
+  if (/^\d+$/.test(saved)) return saved;
+  let u: URL;
+  try { u = new URL(clean(row.product_url, 500)); } catch {
+    throw new LsError("pm-product", 0,
+      "no product page link on this request, so the code cannot be locked to the item - needs Muse/Mike"); }
+  if (!/(^|\.)mystrollers\.com$/.test(u.hostname) || !u.pathname.endsWith(".html"))
+    throw new LsError("pm-product", 0,
+      "product link is not a mystrollers.com product page, so the code cannot be locked to the item - needs Muse/Mike");
+  const r = await fetchTimeout(`https://www.mystrollers.com${u.pathname}?format=json`,
+    { headers: { Accept: "application/json" } }).catch(() => null);
+  const prod = r?.ok ? (await r.json().catch(() => ({})))?.product : null;
+  const id = clean(prod?.id, 20);
+  if (!/^\d+$/.test(id))
+    throw new LsError("pm-product", 0,
+      "could not read the product id from the product page - tap Retry discount code");
+  return id;
+}
+function pmDiscountMatches(d: any, row: any, productId: string, cents: number): boolean {
+  const products = asArray(d?.products).map((x: any) => String(x?.id ?? x));
+  return clean(d?.code, 40).toUpperCase() ===
+      clean(row.approval_code, 24).toUpperCase() &&
+    d?.isActive !== false && clean(d?.type, 20) === "price" &&
+    Math.abs(Number(d?.discount) - cents / 100) < 0.005 &&
+    clean(d?.applyTo, 30) === "products" &&
+    products.length === 1 && products[0] === productId &&
+    Number(d?.usageLimit) === 1;
+}
+async function createPriceMatchItemDiscount(row: any): Promise<void> {
+  if (!("ecom_discount_id" in row) || !("ecom_product_id" in row))
+    throw new LsError("pm-setup", 0,
+      "run sql/price-match-item-discount-migration.sql in Supabase first");
+  const code = clean(row.approval_code, 24).toUpperCase();
+  const cents = Number(row.discount_cents) ||
+    (Number(row.our_price_cents) - Number(row.matched_price_cents));
+  if (!code || !(cents > 0))
+    throw new LsError("pm-setup", 0, "missing PM code or discount amount");
+  const productId = await pmProductId(row);
+  const saveIds = async (discountId: string) => {
+    const { error } = await db.from("price_match_requests")
+      .update({ ecom_discount_id: discountId, ecom_product_id: productId,
+        discount_cents: cents, updated_at: new Date().toISOString() })
+      .eq("public_code", row.public_code);
+    if (error) throw new LsError("pm-save-discount", 0,
+      `discount code ${code} created in eCom (id ${discountId}) but saving it failed - do not approve again, tell Muse`);
+    row.ecom_discount_id = discountId; row.ecom_product_id = productId;
+    row.discount_cents = cents;
+  };
+  const existingId = clean(row.ecom_discount_id, 20);
+  if (existingId) {
+    const got = await ecomApi(`discounts/${existingId}.json`, {}, "pm-ecom-read");
+    if (pmDiscountMatches(got?.discount, row, productId, cents)) return;
+    throw new LsError("pm-ecom-verify", 0,
+      `saved eCom discount ${existingId} does not match this item/amount - needs Muse, not creating another`);
+  }
+  // Recover a create whose response was lost: same exact code may
+  // already exist. Adopt only an exact item/amount match.
+  const listed = await ecomApi(
+    `discounts.json?code=${encodeURIComponent(code)}`, {}, "pm-ecom-list")
+    .catch(() => null);
+  const found = asArray(listed?.discounts)
+    .find((d: any) => pmDiscountMatches(d, row, productId, cents));
+  if (found?.id) { await saveIds(String(found.id)); return; }
+  const expires = row.code_expires_at ? new Date(row.code_expires_at)
+    : new Date(Date.now() + 7 * 86400_000);
+  // eCom codes expire at 00:00 on endDate, so end one day later to
+  // give the customer the full 7 days the email promises.
+  const endDate = pmDateNY(new Date(expires.getTime() + 86400_000));
+  const created = await ecomApi("discounts.json", { method: "POST",
+    body: JSON.stringify({ discount: {
+      code, isActive: true, type: "price", discount: cents / 100,
+      applyTo: "products", products: productId, shipment: "default",
+      usageLimit: 1, timesUsed: 0, minimumAmount: 0,
+      allowCombination: false,
+      startDate: pmDateNY(new Date()), endDate,
+    } }),
+  }, "pm-ecom-create");
+  const d = created?.discount;
+  if (!d?.id || !pmDiscountMatches(d, row, productId, cents))
+    throw new LsError("pm-ecom-verify", 0,
+      "eCom did not return an item-only discount matching this product/amount - needs Muse, customer not emailed");
+  await saveIds(String(d.id));
+}
+async function createPriceMatchDiscount(row: any): Promise<void> {
+  // Already-approved legacy rows with a gift card finish that path;
+  // every new approval gets the item-only eCom code.
+  if (clean(row.ls_credit_account_id, 20) && !clean(row.ecom_discount_id, 20))
+    return await createPriceMatchGiftCard(row);
+  return await createPriceMatchItemDiscount(row);
+}
 function pmApprovedEmail(row: any): { subject: string; lines: string[] } {
   const matched = Number(row.matched_price_cents);
   const diff = Number(row.discount_cents) ||
@@ -7042,9 +7177,10 @@ function pmApprovedEmail(row: any): { subject: string; lines: string[] } {
       "",
       `Your discount code: ${row.approval_code}`,
       `It takes ${money(diff)} off automatically.`,
-      "How to use it: add the product to your cart on mystrollers.com, " +
-      "then enter this code in the gift card box at checkout. " +
-      "You can also give the code in the store.",
+      "How to use it: add this product to your cart on mystrollers.com, " +
+      "then enter this code in the discount code box at checkout. " +
+      "It only works on this product. In the store, show this email " +
+      "and we will honor the matched price.",
       ...(row.product_url ? [`Product page: ${row.product_url}`] : []),
       `Good for 7 days, until ${receiptDate(row.code_expires_at)}. ` +
       "For this product only, one use.",
@@ -7061,7 +7197,7 @@ async function staffPriceMatchRetry(req: Request, b: any, ip: string) {
   if (!row) return fail(req, "Request not found.", 404);
   if (row.status !== "approved")
     return fail(req, "Only an approved request can retry the discount code.");
-  try { await createPriceMatchGiftCard(row); }
+  try { await createPriceMatchDiscount(row); }
   catch (e) {
     const msg = e instanceof LsError ? e.lsMessage : "Lightspeed error";
     return fail(req, `Discount code not finished: ${msg}. Tap Retry discount code.`, 502);
@@ -7139,7 +7275,7 @@ async function staffPriceMatchDecide(req: Request, b: any, ip: string, approve: 
   await audit(approve ? "price-match-approved" : "price-match-declined",
     `price-match-audit:${ip}`, { code: row.public_code, by: staff.name });
   if (approve) {
-    try { await createPriceMatchGiftCard(claimed); }
+    try { await createPriceMatchDiscount(claimed); }
     catch (e) {
       const msg = e instanceof LsError ? e.lsMessage : "Lightspeed error";
       await emailFailureAlert(`price-match-discount:${row.public_code}`,
@@ -7234,6 +7370,7 @@ Deno.serve(async (req: Request) => {
         groupChipAmountsConfigured: true,
         groupWhoPendingConfigured: true,
         priceMatchConfigured: true, priceMatchAutoDiscountConfigured: true,
+        priceMatchItemDiscountConfigured: !!(ECOM_API_KEY && ECOM_API_SECRET),
         enteredIpConfigured: true, enteredGeoConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
         staffCancelOrderConfigured: true, staffCancelCodeConfigured: true,
         singleLeanTextConfigured: true,
