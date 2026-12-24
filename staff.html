@@ -781,11 +781,13 @@ document.addEventListener("click",async(e)=>{
   if(pmA){if(pmA.dataset.confirm&&!confirm(pmA.dataset.confirm))return;
     runAction("staff-price-match-approve",{requestId:pmA.dataset.pmApprove},pmA);return;}
   const pmD=e.target.closest("[data-pm-decline]");
-  if(pmD){const sel=$("pmReason-"+pmD.dataset.pmDecline);
+  if(pmD){const card=pmD.closest(".card");
+    const sel=card?card.querySelector("select[id^='pmReason-']"):null;
     if(!sel||!sel.value){show("err","Pick 1 of the 12 decline reasons first.");return;}
     if(!confirm("Decline with reason: "+sel.options[sel.selectedIndex].text+"? Customer gets this reason by email."))return;
+    const note=card?card.querySelector("input[id^='pmNote-']"):null;
     runAction("staff-price-match-decline",{requestId:pmD.dataset.pmDecline,
-      reasonIndex:Number(sel.value),declineNote:($("pmNote-"+pmD.dataset.pmDecline)||{}).value||""},pmD);return;}
+      reasonIndex:Number(sel.value),declineNote:(note||{}).value||""},pmD);return;}
   const b=e.target.closest("[data-act]");
   if(!b)return;
   if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;
