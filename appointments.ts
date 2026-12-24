@@ -20,11 +20,13 @@
 //   book {typeId, startsAt, name, phone, note}
 //   manage {token} | manage-confirm {token} | manage-cancel {token}
 //   manage-reschedule {token, startsAt}
+//   manage-change-type {token, typeId}       (keep same start)
 //   staff-list {staffToken, from, to}        (staff login)
 //   staff-add {staffToken, typeId, startsAt, name, phone, note}
 //   staff-block {staffToken, startsAt, endsAt, note}
 //   staff-cancel {staffToken, id}            (also deletes a block)
 //   staff-reschedule {staffToken, id, startsAt}
+//   staff-change-type {staffToken, id, typeId} (keep same start)
 //   staff-mark-text-sent {staffToken, id}
 //   staff-mark-reminder-sent {staffToken, id}
 //   reminder-email-check (cron secret header x-appt-cron-secret)
@@ -33,6 +35,11 @@
 // the text links to the customer page, where a big Confirm button sets
 // confirmed_at and the staff card then shows green "Customer confirmed".
 // Moving an appointment resets confirmed + reminder for the new date.
+// Change type/length (Mike Dec 24): staff AND customer can switch e.g.
+// Layette 1.5 hr -> 3 hr keeping the same start time. The new busy range
+// (length + 15-min buffer) is conflict-checked against every other
+// booked/blocked row first; on overlap NOTHING changes and the caller is
+// told to move first. The DB exclusion constraint is the final guard.
 // Staff reminder email (Mike Dec 24): pg_cron polls every 15 min; when an
 // appointment is within 24 hours and the reminder text is still pending,
 // staff get ONE email listing who to text (exact text included). Never
@@ -241,13 +248,14 @@ async function staffAuth(b: any) {
 // ---------- email to staff + text queue for customer ----------
 const manageUrl = (row: any) => row?.manage_token
   ? `${PAGE_URL}?v=20261224booked2&t=${encodeURIComponent(row.manage_token)}` : null;
-function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled"): string {
+function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled" | "changed"): string {
   const when = `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`;
   const what = TYPES[row.type_id]?.label ?? row.type_id;
   if (kind === "cancelled")
     return `Hi ${row.name}, this is Baby Central. Your appointment (${what}) on ${when} was cancelled. ` +
       `Questions? Call/text 718-372-2229.`;
-  const head = kind === "rescheduled" ? "your appointment was moved to" : "you are booked for";
+  const head = kind === "rescheduled" ? "your appointment was moved to"
+    : kind === "changed" ? "your appointment was changed to" : "you are booked for";
   const link = manageUrl(row);
   return `Hi ${row.name}, this is Baby Central — ${head} ${what} on ${when} at 2436 McDonald Ave, Brooklyn. ` +
     (link ? `Need to change or cancel? ${link} ` : `Need to change it? Call/text 718-372-2229. `) +
@@ -375,7 +383,8 @@ async function rowByToken(token: string) {
   return data ?? null;
 }
 const publicView = (r: any) => ({ code: r.public_code, typeId: r.type_id,
-  label: TYPES[r.type_id]?.label ?? r.type_id, status: r.status,
+  label: TYPES[r.type_id]?.label ?? r.type_id,
+  minutes: TYPES[r.type_id]?.minutes ?? null, status: r.status,
   startsAt: r.starts_at, endsAt: r.ends_at, name: r.name,
   confirmed: !!r.confirmed_at, confirmedAt: r.confirmed_at ?? null,
   when: `${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` });
@@ -444,6 +453,59 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
   await ensureManageLinks([data]);
   return json(req, { ok: true, ...publicView(data), manageUrl: manageUrl(data),
     text: customerText(data, "rescheduled") });
+}
+
+// Change appointment type/length keeping the same start (Mike Dec 24:
+// e.g. Layette 1.5 hr -> 3 hr). Conflict-checked BEFORE writing: the new
+// busy range (new length + buffer) must not overlap any other booked or
+// blocked row, and must still fit inside opening hours. On conflict
+// nothing is updated. Resets confirm/reminder/text like a move, because
+// the customer must re-confirm the new length/end time.
+async function changeTypeRow(req: Request, row: any, newTypeId: string, by: string) {
+  const type = TYPES[newTypeId];
+  if (!type) return fail(req, "Pick an appointment type.");
+  if (row.status !== "booked" || !TYPES[row.type_id])
+    return fail(req, "This appointment cannot be changed.");
+  if (newTypeId === row.type_id)
+    return json(req, { ok: true, unchanged: true, ...publicView(row),
+      manageUrl: manageUrl(row) });
+  const sMs = new Date(row.starts_at).getTime();
+  if (isNaN(sMs)) return fail(req, "This appointment cannot be changed.");
+  if (sMs <= Date.now())
+    return fail(req, "This appointment already started. Please call/text 718-372-2229.");
+  // Must still fit inside opening hours on that NY day.
+  const dateStr = nyDateStr(sMs);
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const hours = HOURS[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()];
+  const startMin = Math.round((sMs - nyWallToUtc(dateStr, 0)) / 60_000);
+  if (!hours || startMin < hours[0] || startMin + type.minutes > hours[1])
+    return fail(req, "That length does not fit that day. Move the appointment first, then change the length.", 409);
+  const endsMs = sMs + type.minutes * 60_000;
+  const busyUntilMs = endsMs + BUFFER_MIN * 60_000;
+  const busy = await busyRanges(sMs, busyUntilMs, row.id);
+  if (!busy) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  if (busy.some(([a, b]) => sMs < b && busyUntilMs > a))
+    return fail(req, "That longer appointment overlaps another appointment, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
+  const { data, error } = await db.from("appointments")
+    .update({ type_id: newTypeId,
+      ends_at: new Date(endsMs).toISOString(),
+      busy_until: new Date(busyUntilMs).toISOString(),
+      text_status: "manual_pending",
+      confirmed_at: null, reminder_status: "pending", reminder_sent_at: null,
+      staff_reminder_email_sent_at: null })
+    .eq("id", row.id).eq("status", "booked").eq("type_id", row.type_id)
+    .select("*").single();
+  if (error || !data) {
+    if (String(error?.code) === "23P01")
+      return fail(req, "That longer appointment overlaps another appointment, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
+    return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
+  }
+  await audit("appt-type-changed", `appt-type:${clientIp(req)}`,
+    { code: data.public_code, by, from: row.type_id, to: newTypeId });
+  await emailStaff(data, "Appointment type / length changed");
+  await ensureManageLinks([data]);
+  return json(req, { ok: true, ...publicView(data), manageUrl: manageUrl(data),
+    text: customerText(data, "changed") });
 }
 
 async function confirmRow(req: Request, row: any) {
@@ -601,14 +663,21 @@ Deno.serve(async (req: Request) => {
           staffEmailConfigured: !!RESEND_API_KEY, notifyCount: NOTIFY_EMAILS.length,
           customerEmail: false, customerText: "manual_pending", slotsFix: "20261224grants",
           changeLinkConfigured: true, reminderConfigured: true,
-          customerConfirmConfigured: true,
+          customerConfirmConfigured: true, changeTypeConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config":
         return json(req, { ok: true, types: Object.entries(TYPES)
           .map(([id, t]) => ({ id, ...t })), maxAheadDays: MAX_AHEAD_DAYS });
       case "availability": {
+        // Customer move/change slots must not block on their OWN row:
+        // excludeToken resolves server-side to that appointment only.
+        let excludeId = clean(b.excludeId, 40) || undefined;
+        if (b.excludeToken) {
+          const own = await rowByToken(b.excludeToken);
+          if (own) excludeId = own.id;
+        }
         const res = await slotsFor(clean(b.date, 10), clean(b.typeId, 40),
-          clean(b.excludeId, 40) || undefined);
+          excludeId);
         if (!res) return fail(req, "Pick a type and date.");
         if ((res as any).dbError) return fail(req, "Times could not load. Please try again or call/text 718-372-2229.", 500);
         return json(req, { ok: true, ...res,
@@ -638,6 +707,11 @@ Deno.serve(async (req: Request) => {
         const row = await rowByToken(b.token);
         if (!row) return fail(req, "Appointment not found.", 404);
         return await rescheduleRow(req, row, clean(b.startsAt, 40), "customer");
+      }
+      case "manage-change-type": {
+        const row = await rowByToken(b.token);
+        if (!row) return fail(req, "Appointment not found.", 404);
+        return await changeTypeRow(req, row, clean(b.typeId, 40), "customer");
       }
       case "staff-list": {
         const staff = await staffAuth(b);
@@ -694,6 +768,14 @@ Deno.serve(async (req: Request) => {
           .eq("id", clean(b.id, 40)).maybeSingle();
         if (!row) return fail(req, "Not found.", 404);
         return await rescheduleRow(req, row, clean(b.startsAt, 40), staff.name);
+      }
+      case "staff-change-type": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const { data: row } = await db.from("appointments").select("*")
+          .eq("id", clean(b.id, 40)).maybeSingle();
+        if (!row) return fail(req, "Not found.", 404);
+        return await changeTypeRow(req, row, clean(b.typeId, 40), staff.name);
       }
       case "staff-mark-text-sent": {
         const staff = await staffAuth(b);
