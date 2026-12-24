@@ -7,13 +7,27 @@
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 60px,#8ec9e8 60px 120px,#f9e08a 120px 180px,#a8dcc0 180px 240px)}
 .wrap{max-width:760px;margin:0 auto;padding:18px 14px 48px}
 h1{font-size:26px;margin:10px 0}h2{font-size:19px;margin:26px 0 10px}
-/* Staff appointment card (Mike Dec 24): white outer card, and each
-   numbered section is its OWN colored box so staff can tell them
-   apart at a glance — 1 Text/call green, 2 Customer link blue,
-   3 Change pink, Cancel red. The customer change page is untouched
-   and keeps its old separate boxes. */
-.card{background:#fff;border:3px solid #8ec9e8;border-radius:22px;padding:18px 20px;margin:0 0 16px;box-shadow:0 10px 30px rgba(29,127,184,.14)}
-.card.cancelled{opacity:.55}.card.blocked{background:#fff;border-color:#8ec9e8}
+/* Staff appointment card (Mike Dec 24): white outer card whose
+   BORDER color tells staff the appointment type at a glance —
+   Layette pink, Gear blue, Registry purple, Furniture orange,
+   Blocked grey, Cancelled red dashed. Inside, each numbered
+   section is its OWN colored box — 1 Text/call green, 2 Customer
+   link blue, 3 Change pink, Cancel red. The customer change page
+   is untouched and keeps its old separate boxes. */
+.card{background:#fff;border:4px solid #8ec9e8;border-radius:22px;padding:18px 20px;margin:0 0 16px;box-shadow:0 10px 30px rgba(29,127,184,.14)}
+.card.type-layette{border-color:#e7548c;box-shadow:0 10px 30px rgba(231,84,140,.18)}
+.card.type-gear{border-color:#1d7fb8;box-shadow:0 10px 30px rgba(29,127,184,.18)}
+.card.type-registry{border-color:#7b5ea7;box-shadow:0 10px 30px rgba(123,94,167,.20)}
+.card.type-furniture{border-color:#e67e22;box-shadow:0 10px 30px rgba(230,126,34,.20)}
+.card.type-blocked,.card.blocked{background:#f2f2f2;border-color:#666;box-shadow:0 10px 30px rgba(0,0,0,.12)}
+.card.cancelled{opacity:.55;border-color:#c0392b;border-style:dashed;box-shadow:none}
+.borderLegend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;font-weight:700;color:#444;margin:0 0 14px}
+.borderLegend span{display:inline-flex;align-items:center;gap:6px}
+.borderLegend i{display:inline-block;width:16px;height:16px;border:3px solid #8ec9e8;border-radius:5px;background:#fff}
+.borderLegend .swLayette{border-color:#e7548c}.borderLegend .swGear{border-color:#1d7fb8}
+.borderLegend .swRegistry{border-color:#7b5ea7}.borderLegend .swFurniture{border-color:#e67e22}
+.borderLegend .swBlocked{border-color:#666;background:#f2f2f2}
+.borderLegend .swCancelled{border-color:#c0392b;border-style:dashed}
 .minchaBox{background:#f3efff;border:2px solid #b39ddb;border-radius:14px;padding:12px 16px;margin:0 0 14px}
 .minchaBox h3{margin:0;font-size:17px}.minchaBox .hint{color:#555;font-size:13px;margin:3px 0 8px}
 .minchaList{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:3px 18px;font-size:14px}
@@ -95,6 +109,7 @@ h1{text-align:center}
 <div id="reminderQueue"></div>
 <h2>Coming up (next 14 days)</h2>
 <label class="showCancelled" for="showCancelled"><input type="checkbox" id="showCancelled"> <span id="showCancelledLabel">Show cancelled appointments</span></label>
+<div class="borderLegend" aria-label="Appointment border colors"><span><i class="swLayette"></i>Layette</span><span><i class="swGear"></i>Gear</span><span><i class="swRegistry"></i>Registry</span><span><i class="swFurniture"></i>Furniture</span><span><i class="swBlocked"></i>Blocked</span><span><i class="swCancelled"></i>Cancelled</span></div>
 <div id="list"><p class="muted">Loading…</p></div>
 
 <h2>Add appointment (phone / walk-in)</h2>
@@ -391,6 +406,15 @@ async function loadList(){
   lastAppointments=r.appointments||[];
   renderAppointments();
 }
+// Outer card border color by appointment type (Mike Dec 24):
+// Layette pink, Gear blue, Registry purple, Furniture orange,
+// Blocked grey. Cancelled cards get a red dashed border in CSS.
+function cardTypeClass(a){
+  if(a.status==="blocked"||a.typeId==="block")return "type-blocked";
+  if(String(a.typeId||"").startsWith("layette"))return "type-layette";
+  if(["gear","registry","furniture"].includes(a.typeId))return "type-"+a.typeId;
+  return "";
+}
 function renderAppointments(){
   const box=$("list");box.innerHTML="";
   // Cancelled appointments are hidden unless staff check the box
@@ -411,7 +435,7 @@ function renderAppointments(){
   }
   items.forEach(item=>{
     const a=item.a;
-    const c=document.createElement("div");c.className="card "+a.status;
+    const c=document.createElement("div");c.className="card "+a.status+" "+cardTypeClass(a);
     let h='<div class="when">'+esc(a.when)+"</div><div>"+esc(a.label)+"</div>";
     if(a.status==="blocked")h+='<div class="muted">Blocked: '+esc(a.name)+"</div>";
     else{
