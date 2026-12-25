@@ -92,6 +92,7 @@ details .accBody a{color:#c2185b;font-weight:700}
 .groupSteps li{margin:6px 0}
 .groupSteps li::marker{color:#1d6fb8;font-weight:800}
 .send:disabled{opacity:.6;cursor:wait}
+.send.done{background:#1e7a45;opacity:1;cursor:default}
 .searchStatus{display:none;margin:6px 0 0;font-size:15px;font-weight:700;line-height:1.4}
 .searchStatus.show{display:block}
 .searchStatus.found{color:#1e7a45}.searchStatus.notfound{color:#b3261e}.searchStatus.searching{color:#666}
@@ -303,7 +304,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   var picked=null;              // account chosen from search results
   var payMethod="card";
   var stripeJs=null, stripeElements=null, stripeElement=null;
-  var cardIntent=null, cardSnapshot=null;
+  var cardIntent=null, cardSnapshot=null, paidDone=false;
   var unpaidOrder=null;         // {code,method,snapshot,buyerPhone} pay-switch replace
   var manualOrder=null;
   var autoSearchTimer=null;     // debounce after recipient cell reaches 10 digits
@@ -418,6 +419,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   function venmoCents(){var c=currentAmount()*100;return c+Math.round(c*0.019)+10;}
   function updatePayLabel(){
     var a=currentAmount(), btn=$("sendBtn");
+    if(paidDone){btn.disabled=true;btn.textContent="Done \u2713";btn.classList.add("done");return;}
     if(groupMode){
       if(!btn.disabled)btn.textContent="Start Group Gift  →  Get Chip-In Link";
       return;
@@ -787,7 +789,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225groupexact&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225paidone&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
@@ -875,7 +877,7 @@ details .accBody a{color:#c2185b;font-weight:700}
         ce.style.display="block";btn.disabled=false;updatePayLabel();return;
       }
       if(res.paymentIntent&&res.paymentIntent.status==="succeeded"){
-        var code=cardIntent.code;discardCard();pollDone(code);return;
+        var code=cardIntent.code;discardCard();markDone();pollDone(code);return;
       }
       btn.disabled=false;updatePayLabel();
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
@@ -887,7 +889,12 @@ details .accBody a{color:#c2185b;font-weight:700}
       await new Promise(function(r){setTimeout(r,3000);});
     }
   }
+  function markDone(){
+    paidDone=true;var btn=$("sendBtn");
+    btn.disabled=true;btn.textContent="Done \u2713";btn.classList.add("done");
+  }
   function showDone(d){
+    markDone();
     var r=$("result");r.innerHTML="";
     var h=document.createElement("b");h.textContent="Thank you! ";
     var p=document.createElement("span");
@@ -900,7 +907,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     again.textContent="Send another gift";again.className="groupLink";
     again.style.display="block";
     r.append(h,p,again);r.classList.add("show");
-    r.scrollIntoView({behavior:"smooth",block:"center"});
+    requestAnimationFrame(function(){r.scrollIntoView({behavior:"smooth",block:"center"});});
   }
   // ---- Venmo / Zelle QR (same as send.html) ----
   var PENDING_KEY="bc_pending_manual_giftcert_v1";
@@ -958,7 +965,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     if(btn){btn.disabled=true;btn.textContent="Sending to store…";}
     try{
       await api("manual-claim",{code:d.code,buyerPhone:phone});
-      clearPending();unpaidOrder=null;manualOrder=null;
+      clearPending();unpaidOrder=null;manualOrder=null;markDone();
       $("manualBox").classList.remove("show");
       var r=$("result");r.innerHTML="";
       var h=document.createElement("b");h.textContent="Thank you! ";
@@ -970,7 +977,7 @@ details .accBody a{color:#c2185b;font-weight:700}
       again.textContent="Send another gift";again.className="groupLink";
       again.style.display="block";
       r.append(h,p,again);r.classList.add("show");
-      r.scrollIntoView({behavior:"smooth",block:"center"});
+      requestAnimationFrame(function(){r.scrollIntoView({behavior:"smooth",block:"center"});});
     }catch(e){showErr(e.message);
       if(btn){btn.disabled=false;btn.textContent="I Paid — Send to Store";}}
   }
@@ -998,7 +1005,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   (function(){
     var q=new URLSearchParams(location.search);
     if(q.has("cancelled"))showErr("Payment was cancelled. No money was taken.");
-    var code=q.get("paid");if(code)pollDone(code);
+    var code=q.get("paid");if(code){markDone();pollDone(code);}
   })();
   updatePreview();updatePayLabel();
 })();
