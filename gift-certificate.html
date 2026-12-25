@@ -78,6 +78,19 @@ details .accBody p{margin:0 0 14px}
 details .accBody a{color:#c2185b;font-weight:700}
 
 .hidden{display:none!important}
+.giftChoice{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.giftChoice button{text-align:left;background:#fff;border:1.5px solid #e8d5df;border-radius:18px;padding:16px;cursor:pointer;color:#222;font-family:inherit}
+.giftChoice button.picked{border:2.5px solid #d81b73;background:#fdeef4}
+.giftChoice .badge{display:inline-block;background:#eee;color:#777;font-size:11px;font-weight:800;letter-spacing:.08em;border-radius:999px;padding:4px 10px;margin-bottom:12px}
+.giftChoice button.picked .badge{background:#d81b73;color:#fff}
+.giftChoice .num{display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:50%;font-size:19px;font-weight:800;margin-bottom:12px}
+.giftChoice .num.one{background:#f9e08a}.giftChoice .num.many{background:#a8dfc5}
+.giftChoice .ct{display:block;font-size:20px;font-weight:800;margin-bottom:5px}
+.giftChoice .cd{display:block;color:#444;font-size:15px;line-height:1.45}
+.groupSteps{margin-top:18px;background:#e8f3fb;border:1.5px solid #bcdcf2;border-radius:18px;padding:16px 18px}
+.groupSteps ol{margin:0;padding-left:22px;color:#222;font-size:16px;line-height:1.5}
+.groupSteps li{margin:6px 0}
+.groupSteps li::marker{color:#1d6fb8;font-weight:800}
 .send:disabled{opacity:.6;cursor:wait}
 .searchStatus{display:none;margin:6px 0 0;font-size:15px;font-weight:700;line-height:1.4}
 .searchStatus.show{display:block}
@@ -172,10 +185,27 @@ details .accBody a{color:#c2185b;font-weight:700}
     <p class="sub">For baby showers, new babies, and new moms — sent by text in about a minute.</p>
     <span class="pill">● Send by cell — use it in store or by phone</span>
 
-    <label>Amount</label>
+    <label>Who is this gift from?</label>
+    <div class="giftChoice" id="giftChoice">
+      <button type="button" id="choiceSingle" class="picked" aria-pressed="true">
+        <span class="badge">PICKED</span>
+        <span class="num one">1</span>
+        <span class="ct">Just from me</span>
+        <span class="cd">You pay the full amount. We text it to them right away.</span>
+      </button>
+      <button type="button" id="choiceGroup" aria-pressed="false">
+        <span class="badge">NOT PICKED</span>
+        <span class="num many">3+</span>
+        <span class="ct">Group gift</span>
+        <span class="cd">Family &amp; friends chip in together for one bigger gift.</span>
+      </button>
+    </div>
+
+    <label id="amountLabel">Amount</label>
+    <p class="hint hidden" id="goalHint" style="margin:0 0 10px">This is the total you want to collect together — not what you pay alone.</p>
     <div class="amounts" id="amounts"></div>
     <div class="customWrap" id="customWrap">
-      <label for="custom">Custom amount ($10–$1,000)</label>
+      <label for="custom" id="customLabel">Custom amount ($10–$1,000)</label>
       <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 75">
     </div>
 
@@ -206,6 +236,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     <p class="hint">For your receipt, and so we can reach you if needed.</p>
     <label for="buyerEmail">Your email (optional)</label>
     <input id="buyerEmail" type="email" inputmode="email" autocomplete="email" placeholder="Only if you want an email receipt">
+    <div id="payWrap">
     <label>How do you want to pay?</label>
     <div class="payOptions" id="payOptions">
       <button type="button" data-method="card" class="picked">Card</button>
@@ -213,6 +244,14 @@ details .accBody a{color:#c2185b;font-weight:700}
       <button type="button" data-method="zelle">Zelle</button>
     </div>
     <p class="hint" id="payHint">Pay right here by card, Apple Pay, or Google Pay. No email needed.</p>
+    </div>
+    <div class="groupSteps hidden" id="groupSteps">
+      <ol>
+        <li>You start the group — no need to pay it all.</li>
+        <li>We give you a chip-in link to send family &amp; friends.</li>
+        <li>One gift goes into their Baby Central account. They get one text — not a text from everyone.</li>
+      </ol>
+    </div>
   <div class="sendCol" style="margin-top:18px">
     <div class="resumeBox" id="resumeBox"></div>
     <div class="cardBox" id="cardBox"><div id="paymentElement"></div>
@@ -220,7 +259,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     <div class="manualBox" id="manualBox"></div>
     <div class="err" id="err"></div>
     <button class="send" id="sendBtn" type="button">Send Gift Certificate &nbsp;→</button>
-    <p class="small">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Group gifts too</p>
+    <p class="small" id="smallLine">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top</p>
     <a class="multiLink" href="send.html?v=20261222d">Sending to more than one friend? Tap here</a>
     <div class="result" id="result"></div>
   </div>
@@ -254,8 +293,12 @@ details .accBody a{color:#c2185b;font-weight:700}
 (function(){
   "use strict";
   var CFG = window.GIFT_CONFIG || {};
-  var amounts=[10,25,50,75,100,150,200,250,500];
+  var singleAmounts=[10,25,50,75,100,150,200,250,500];
+  var groupAmounts=[75,100,250,500];   // same goal presets as group.html
+  var groupMode=false;                  // "Who is this gift from?" choice
   var pickedAmount=100, customMode=false;
+  var savedSingle={amount:100,custom:false,customVal:""};
+  var savedGroup={amount:250,custom:false,customVal:""};
   var picked=null;              // account chosen from search results
   var payMethod="card";
   var stripeJs=null, stripeElements=null, stripeElement=null;
@@ -296,16 +339,46 @@ details .accBody a{color:#c2185b;font-weight:700}
     return d;
   }
   // ---- amount pills + live preview (approved design) ----
+  // Group mode swaps in the group goal presets; each mode remembers
+  // its own picked/custom amount when switching back and forth.
   var box=$("amounts");
-  amounts.forEach(function(a){
-    var b=document.createElement("button");b.type="button";b.textContent="$"+a;b.dataset.amount=a;
-    if(a===pickedAmount)b.className="picked";
-    b.onclick=function(){pickedAmount=a;customMode=false;$("customWrap").classList.remove("show");mark();changed();};
-    box.appendChild(b);
-  });
-  var cb=document.createElement("button");cb.type="button";cb.textContent="Custom";cb.id="customBtn";
-  cb.onclick=function(){customMode=true;$("customWrap").classList.add("show");mark();$("custom").focus();changed();};
-  box.appendChild(cb);
+  function renderAmounts(){
+    box.innerHTML="";
+    (groupMode?groupAmounts:singleAmounts).forEach(function(a){
+      var b=document.createElement("button");b.type="button";b.textContent="$"+a;b.dataset.amount=a;
+      b.onclick=function(){pickedAmount=a;customMode=false;$("customWrap").classList.remove("show");mark();changed();};
+      box.appendChild(b);
+    });
+    var cb=document.createElement("button");cb.type="button";cb.textContent="Custom";cb.id="customBtn";
+    cb.onclick=function(){customMode=true;$("customWrap").classList.add("show");mark();$("custom").focus();changed();};
+    box.appendChild(cb);
+    mark();
+  }
+  renderAmounts();
+  // ---- "Who is this gift from?" choice (Mike Dec 25, approved sample) ----
+  function setGroupMode(on){
+    if(on===groupMode)return;
+    var cur=groupMode?savedGroup:savedSingle;
+    cur.amount=pickedAmount;cur.custom=customMode;cur.customVal=$("custom").value;
+    groupMode=on;
+    var next=groupMode?savedGroup:savedSingle;
+    pickedAmount=next.amount;customMode=next.custom;$("custom").value=next.customVal;
+    $("customWrap").classList.toggle("show",customMode);
+    [["choiceSingle",!on],["choiceGroup",on]].forEach(function(pair){
+      var b=$(pair[0]);b.classList.toggle("picked",pair[1]);
+      b.setAttribute("aria-pressed",pair[1]?"true":"false");
+      b.querySelector(".badge").textContent=pair[1]?"PICKED":"NOT PICKED";
+    });
+    $("amountLabel").textContent=on?"Group goal amount":"Amount";
+    $("goalHint").classList.toggle("hidden",!on);
+    $("customLabel").textContent=on?"Custom goal ($25–$1,000)":"Custom amount ($10–$1,000)";
+    $("groupSteps").classList.toggle("hidden",!on);
+    $("payWrap").classList.toggle("hidden",on);
+    if(on){discardCard();$("manualBox").classList.remove("show");}
+    renderAmounts();changed();
+  }
+  $("choiceSingle").onclick=function(){setGroupMode(false);};
+  $("choiceGroup").onclick=function(){setGroupMode(true);};
   function mark(){
     Array.prototype.forEach.call(box.children,function(b){
       b.classList.toggle("picked", customMode ? b.id==="customBtn" : Number(b.dataset.amount)===pickedAmount);
@@ -333,6 +406,10 @@ details .accBody a{color:#c2185b;font-weight:700}
   function venmoCents(){var c=currentAmount()*100;return c+Math.round(c*0.019)+10;}
   function updatePayLabel(){
     var a=currentAmount(), btn=$("sendBtn");
+    if(groupMode){
+      if(!btn.disabled)btn.textContent="Start Group Gift  →  Get Chip-In Link";
+      return;
+    }
     $("payHint").textContent = payMethod==="card"
       ? "Pay right here by card, Apple Pay, or Google Pay. No email needed."
       : payMethod==="venmo"
@@ -489,7 +566,8 @@ details .accBody a{color:#c2185b;font-weight:700}
   // ---- validation ----
   function validate(){
     var a=currentAmount();
-    if(a<10||a>1000)return "Please choose an amount from $10 to $1,000.";
+    if(groupMode&&(a<25||a>1000))return "Please pick a group goal from $25 to $1,000.";
+    if(!groupMode&&(a<10||a>1000))return "Please choose an amount from $10 to $1,000.";
     // Name box is hidden when found by cell — never ask for it then.
     if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
       return "Please enter their name.";
@@ -595,9 +673,6 @@ details .accBody a{color:#c2185b;font-weight:700}
         $("confirmText").textContent="This is the right customer: "+c.displayName+
           (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
         $("confirmWrap").classList.remove("hidden");
-        var gl=$("groupLink");
-        gl.href="group.html?v=20261223done#sel="+encodeURIComponent(c.selectionToken);
-        gl.classList.remove("hidden");
         showErr("");updatePayLabel();
         $("confirmWrap").scrollIntoView({behavior:"smooth",block:"center"});
       };
@@ -610,15 +685,8 @@ details .accBody a{color:#c2185b;font-weight:700}
     var span=document.createElement("span");span.id="confirmText";
     span.textContent="This is the right customer.";
     lab.append(chk,span);cw.appendChild(lab);wrap.appendChild(cw);
-    var gl=document.createElement("a");gl.id="groupLink";gl.className="groupLink hidden";
-    gl.textContent="Start a group gift instead — friends & family chip in →";
-    gl.onclick=function(){
-      try{sessionStorage.setItem("bc_gift_carry_v1",JSON.stringify({v:1,ts:Date.now(),
-        amountCents:currentAmount()*100,name:$("from").value.trim(),
-        phone:digits($("buyerCell").value),email:$("buyerEmail").value.trim(),
-        message:$("message").value.trim()}));}catch(e){}
-    };
-    wrap.appendChild(gl);
+    // No buried group link anymore (Mike Dec 25): the "Who is this
+    // gift from?" choice at the top is where group gifts start.
     // Found by cell: remove the name box (single account fills the
     // preview now; with more than one, tapping the right one fills it).
     if(!byName)hideNameBox(list.length===1?list[0].displayName:"");
@@ -639,8 +707,34 @@ details .accBody a{color:#c2185b;font-weight:700}
       buyerPhone:digits($("buyerCell").value),buyerEmail:$("buyerEmail").value.trim(),
       recipientCell:digits($("cell").value),confirmRecipient:true};
   }
+  // Group mode: carry goal + picked recipient + organizer details into
+  // the existing group.html flow (same carry the old buried link used;
+  // group.html now reads it when the #sel token is present).
+  function startGroup(){
+    var msg=validate();if(msg)return showErr(msg);
+    if(!picked){
+      var shown=(resultsSource==="cell"&&lastSearchedCell===digits($("cell").value))||
+                (resultsSource==="name"&&lastSearchedName===normName());
+      if(shown&&$("acctBox").classList.contains("show")){
+        $("acctBox").scrollIntoView({behavior:"smooth",block:"center"});
+        return showErr($("acctBox").querySelector(".acct")
+          ? "Please tap the right account and check the box that this is the right customer."
+          : "Customer not found. Please call or text Baby Central and we will add them.");
+      }
+      return searchCustomer(false);
+    }
+    if(!$("confirm")||!$("confirm").checked)
+      return showErr("Please tap the right account and check the box that this is the right customer.");
+    try{sessionStorage.setItem("bc_gift_carry_v1",JSON.stringify({v:1,ts:Date.now(),
+      amountCents:currentAmount()*100,name:$("from").value.trim(),
+      phone:digits($("buyerCell").value),email:$("buyerEmail").value.trim(),
+      message:$("message").value.trim()}));}catch(e){}
+    location.href="group.html?v=20261225groupchoice#sel="+
+      encodeURIComponent(picked.selectionToken);
+  }
   $("sendBtn").onclick=async function(){
     showErr("");
+    if(groupMode)return startGroup();
     if(payMethod==="card"&&cardIntent){
       if(cardSnapshot!==snapshot())discardCard();
       else return confirmCardPay();
