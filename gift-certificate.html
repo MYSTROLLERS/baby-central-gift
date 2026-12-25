@@ -79,6 +79,9 @@ details .accBody a{color:#c2185b;font-weight:700}
 
 .hidden{display:none!important}
 .send:disabled{opacity:.6;cursor:wait}
+.searchStatus{display:none;margin:6px 0 0;font-size:15px;font-weight:700;line-height:1.4}
+.searchStatus.show{display:block}
+.searchStatus.found{color:#1e7a45}.searchStatus.notfound{color:#b3261e}.searchStatus.searching{color:#666}
 .payOptions{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .payOptions button{background:#fff;border:1.5px solid #ccc;border-radius:999px;padding:13px 4px;font-size:16px;font-weight:700;cursor:pointer;color:#222}
 .payOptions button.picked{background:#222;color:#fff;border-color:#222}
@@ -174,14 +177,17 @@ details .accBody a{color:#c2185b;font-weight:700}
     </div>
 
     <label for="to">To</label>
-    <input id="to" type="text" autocomplete="off" maxlength="60" placeholder="Their name">
+    <input id="to" type="text" autocomplete="off" maxlength="60" placeholder="Their first and last name">
+    <p class="hint">We search for their account by name as you type.</p>
+    <p class="searchStatus" id="nameStatus" aria-live="polite"></p>
     <label for="message">Message — we'll send it with your gift</label>
     <textarea id="message" maxlength="200" placeholder="Write your message, like: Mazal tov! Enjoy your new baby."></textarea>
     <label for="from">From</label>
     <input id="from" type="text" autocomplete="off" maxlength="60" placeholder="Your name">
     <label for="cell">Recipient cell number</label>
     <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="(718) 555-0123">
-    <p class="hint">No email needed. We text it to their cell.</p>
+    <p class="hint">No email needed. We text it to their cell, and we search for their account as soon as you enter it.</p>
+    <p class="searchStatus" id="cellStatus" aria-live="polite"></p>
     <label for="buyerCell">Your cell number</label>
     <input id="buyerCell" type="tel" inputmode="tel" autocomplete="tel" placeholder="(718) 555-0123">
     <p class="hint">For your receipt, and so we can reach you if needed.</p>
@@ -244,6 +250,14 @@ details .accBody a{color:#c2185b;font-weight:700}
   var cardIntent=null, cardSnapshot=null;
   var unpaidOrder=null;         // {code,method,snapshot,buyerPhone} pay-switch replace
   var manualOrder=null;
+  var autoSearchTimer=null;     // debounce after recipient cell reaches 10 digits
+  var lastSearchedCell="";      // cell whose results are currently shown
+  var searchingCell="";         // cell search in flight (stale-result guard)
+  var autoNameTimer=null;       // debounce after recipient name is typed
+  var lastSearchedName="";      // normalized name whose results are shown
+  var searchingName="";         // name search in flight (stale-result guard)
+  var resultsSource="";         // "cell" | "name" — what acctBox currently shows
+  var pickedSource="";          // "cell" | "name" — how the account was found
   var $=function(id){return document.getElementById(id)};
   var digits=function(v){return String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"")};
   var stripEmoji=function(t){return t.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu,"")};
@@ -339,17 +353,80 @@ details .accBody a{color:#c2185b;font-weight:700}
     if(cardIntent&&cardSnapshot!==snapshot())discardCard();
     updatePayLabel();
   }
-  ["custom","to","message","from","buyerCell","buyerEmail"].forEach(function(id){
+  ["custom","message","from","buyerCell","buyerEmail"].forEach(function(id){
     $(id).addEventListener("input",function(){
       if(id==="message"){var t=stripEmoji($("message").value);
         if(t!==$("message").value)$("message").value=t;}
       changed();
     });
   });
-  // Changing the recipient cell means a different friend: search again.
-  $("cell").addEventListener("input",function(){
-    if(picked){picked=null;$("acctBox").classList.remove("show");$("acctBox").innerHTML="";}
+  function setStatus(id,msg,kind){
+    var el=$(id);if(!el)return;
+    el.textContent=msg||"";
+    el.className="searchStatus"+(msg?" show "+(kind||""):"");
+  }
+  function normName(){return $("to").value.trim().toLowerCase().replace(/\s+/g," ");}
+  function fullName(){
+    return $("to").value.trim().split(/\s+/)
+      .filter(function(x){return x.length>=2}).length>=2;
+  }
+  function clearResults(){
+    picked=null;pickedSource="";resultsSource="";
+    lastSearchedCell="";lastSearchedName="";
+    $("acctBox").classList.remove("show");$("acctBox").innerHTML="";
+  }
+  // Mike Dec 25: search by name also — as soon as their first and last
+  // name are typed, look for their account automatically. A cell search
+  // (stronger match) wins: name search never overrides cell results or
+  // an account already picked.
+  $("to").addEventListener("input",function(){
     changed();
+    clearTimeout(autoNameTimer);
+    if(picked||resultsSource==="cell")return;
+    if(resultsSource==="name"&&normName()!==lastSearchedName){
+      clearResults();setStatus("nameStatus","");
+    }
+    if(!fullName()){if(!resultsSource)setStatus("nameStatus","");return;}
+    var name=normName();
+    if(name===lastSearchedName||name===searchingName)return;
+    autoNameTimer=setTimeout(function(){
+      if(normName()===name&&!picked&&resultsSource!=="cell")
+        searchCustomer(true,true);
+    },900);
+  });
+  $("to").addEventListener("blur",function(){
+    if(fullName()&&!picked&&resultsSource!=="cell"&&
+       normName()!==lastSearchedName&&normName()!==searchingName)
+      searchCustomer(true,true);
+  });
+  // Mike Dec 25: as soon as the recipient cell is entered, search for
+  // their customer account automatically — no need to tap Send first.
+  // An account already picked (by name) stays picked: the backend texts
+  // the account's own cell, the entered cell is only a fallback.
+  $("cell").addEventListener("input",function(){
+    var cell=digits($("cell").value);
+    changed();
+    clearTimeout(autoSearchTimer);
+    if(picked){
+      setStatus("cellStatus",cell.length===10
+        ? "✓ Account picked: "+picked.displayName+". We will text them at this cell."
+        : "","found");
+      return;
+    }
+    if(resultsSource==="cell"&&cell!==lastSearchedCell){
+      clearResults();setStatus("cellStatus","");
+    }
+    if(cell.length===10&&cell!==lastSearchedCell&&cell!==searchingCell){
+      autoSearchTimer=setTimeout(function(){
+        if(digits($("cell").value)===cell&&!picked)searchCustomer(false,true);
+      },650);
+    }
+  });
+  // Paste / autofill that lands complete: search right away on blur too.
+  $("cell").addEventListener("blur",function(){
+    var cell=digits($("cell").value);
+    if(!picked&&cell.length===10&&cell!==lastSearchedCell&&cell!==searchingCell)
+      searchCustomer(false,true);
   });
   // ---- validation ----
   function validate(){
@@ -364,16 +441,40 @@ details .accBody a{color:#c2185b;font-weight:700}
     return "";
   }
   // ---- find their account ----
-  async function searchCustomer(byName){
-    var btn=$("sendBtn");btn.disabled=true;btn.textContent="Finding their account…";
+  async function searchCustomer(byName,auto){
+    var cell=digits($("cell").value), name=normName();
+    var statusId=byName?"nameStatus":"cellStatus";
+    if(byName){if(name===searchingName)return;searchingName=name;}
+    else{if(cell===searchingCell)return;searchingCell=cell;}
+    var btn=$("sendBtn");
+    if(auto)setStatus(statusId,"Finding their account…","searching");
+    else{btn.disabled=true;btn.textContent="Finding their account…";}
     try{
       var d=await api("search-customer", byName
-        ? {name:$("to").value.trim()} : {cell:digits($("cell").value)});
-      renderResults(d.customers||[]);
-    }catch(e){showErr(e.message);}
-    btn.disabled=false;updatePayLabel();
+        ? {name:$("to").value.trim()} : {cell:cell});
+      // Input changed while searching: drop the stale results; the new
+      // name/number's own auto-search is already queued by its handler.
+      // A name result also never overrides cell results or a pick.
+      if(byName&&(normName()!==name||picked||resultsSource==="cell"))return;
+      if(!byName&&digits($("cell").value)!==cell)return;
+      if(byName)lastSearchedName=name;else lastSearchedCell=cell;
+      resultsSource=byName?"name":"cell";
+      renderResults(d.customers||[],auto,byName);
+    }catch(e){
+      var stillCurrent=byName?normName()===name:digits($("cell").value)===cell;
+      if(stillCurrent){
+        if(byName)lastSearchedName="";else lastSearchedCell="";
+        if(auto)setStatus(statusId,
+          "We could not search just now. Tap Send Gift Certificate to try again.","notfound");
+        else showErr(e.message);
+      }
+    }finally{
+      if(byName&&searchingName===name)searchingName="";
+      if(!byName&&searchingCell===cell)searchingCell="";
+      if(!auto){btn.disabled=false;updatePayLabel();}
+    }
   }
-  function renderResults(list){
+  function renderResults(list,auto,byName){
     picked=null;
     var wrap=$("acctBox");wrap.innerHTML="";wrap.classList.add("show");
     if(!list.length){
@@ -390,15 +491,22 @@ details .accBody a{color:#c2185b;font-weight:700}
       text.href="sms:+17183722229?&body="+encodeURIComponent(
         "Hi Baby Central, please add my friend to your system so I can send them a gift certificate. "+
         "Name: "+$("to").value.trim()+". Cell: "+digits($("cell").value)+".");
-      var byName=document.createElement("button");byName.type="button";byName.className="nfName";
-      byName.textContent="Search by their name instead";
-      byName.onclick=function(){
-        if($("to").value.trim().split(/\s+/).filter(function(x){return x.length>=2}).length<2)
-          return showErr("Please enter their first and last name above, then tap Search by name.");
-        showErr("");searchCustomer(true);
-      };
-      actions.append(call,text,byName);nf.append(h,p,actions);wrap.appendChild(nf);
-      wrap.scrollIntoView({behavior:"smooth",block:"center"});
+      actions.append(call,text);
+      if(!byName){
+        var byNameBtn=document.createElement("button");byNameBtn.type="button";byNameBtn.className="nfName";
+        byNameBtn.textContent="Search by their name instead";
+        byNameBtn.onclick=function(){
+          if(!fullName())
+            return showErr("Please enter their first and last name above, then tap Search by name.");
+          showErr("");searchCustomer(true);
+        };
+        actions.appendChild(byNameBtn);
+      }
+      nf.append(h,p,actions);wrap.appendChild(nf);
+      setStatus(byName?"nameStatus":"cellStatus", byName
+        ? "No account found for that name. Enter their cell below and we will search by cell."
+        : "Customer not found for that cell. Check the number, or see below.","notfound");
+      if(!auto)wrap.scrollIntoView({behavior:"smooth",block:"center"});
       return;
     }
     var t=document.createElement("p");t.className="acctTitle";
@@ -415,7 +523,9 @@ details .accBody a{color:#c2185b;font-weight:700}
         .filter(Boolean).join(" · ");
       b.appendChild(sm);
       b.onclick=function(){
-        picked=c;
+        picked=c;pickedSource=byName?"name":"cell";
+        setStatus(byName?"nameStatus":"cellStatus",
+          "✓ Account picked: "+c.displayName+". Check the box below to confirm.","found");
         Array.prototype.forEach.call(wrap.querySelectorAll(".acct"),function(x){
           x.classList.remove("picked");});
         b.classList.add("picked");
@@ -446,7 +556,10 @@ details .accBody a{color:#c2185b;font-weight:700}
         message:$("message").value.trim()}));}catch(e){}
     };
     wrap.appendChild(gl);
-    wrap.scrollIntoView({behavior:"smooth",block:"center"});
+    setStatus(byName?"nameStatus":"cellStatus", list.length>1
+      ? "✓ Found "+list.length+" accounts below — tap the right one."
+      : "✓ Found their account below — tap it to confirm.","found");
+    if(!auto)wrap.scrollIntoView({behavior:"smooth",block:"center"});
   }
   // ---- create order + pay ----
   function payload(){
@@ -463,7 +576,19 @@ details .accBody a{color:#c2185b;font-weight:700}
       else return confirmCardPay();
     }
     var msg=validate();if(msg)return showErr(msg);
-    if(!picked)return searchCustomer(false);
+    if(!picked){
+      // Auto-search already showed results for this cell/name: point to
+      // them instead of searching the same thing again.
+      var shown=(resultsSource==="cell"&&lastSearchedCell===digits($("cell").value))||
+                (resultsSource==="name"&&lastSearchedName===normName());
+      if(shown&&$("acctBox").classList.contains("show")){
+        $("acctBox").scrollIntoView({behavior:"smooth",block:"center"});
+        return showErr($("acctBox").querySelector(".acct")
+          ? "Please tap the right account and check the box that this is the right customer."
+          : "Customer not found. Please call or text Baby Central and we will add them.");
+      }
+      return searchCustomer(false);
+    }
     if(!$("confirm")||!$("confirm").checked)
       return showErr("Please tap the right account and check the box that this is the right customer.");
     // Same gift + same method already created: show the same QR again.
