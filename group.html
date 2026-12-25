@@ -73,12 +73,24 @@ main{display:flex;flex-direction:column}
 #groupUse{order:4}
 @media(min-width:860px){
  main.startLayout{max-width:1100px;display:grid;grid-template-columns:1.05fr .95fr;gap:22px;align-items:start}
- main.startLayout #msg,main.startLayout #done,main.startLayout #resumeManual{grid-column:1/-1}
- main.startLayout .previewCol{display:block;grid-column:1}
+ main.startLayout #msg,main.startLayout #done,main.startLayout #resumeManual{grid-column:1/-1;grid-row:1}
+ main.startLayout .previewCol{display:block;grid-column:1;grid-row:2}
  main.startLayout .previewBox{margin:14px 0 0}
- main.startLayout #viewStart{grid-column:2}
- main.startLayout #groupUse{grid-column:1/-1}
+ main.startLayout #viewStart,main.startLayout #viewGroup,main.startLayout #viewChip,
+ main.startLayout #viewPay,main.startLayout #viewDone{grid-column:2;grid-row:2}
+ main.startLayout #groupUse{grid-column:1/-1;grid-row:3}
 }
+/* Mike Dec 25 2026: ONE box on the left on the group/chip-in page --
+   group name/preview on top, each person who pays (name + amount)
+   inside the same box. */
+.pvPayers{margin-top:16px;border-top:2px dashed #f0c9da;padding-top:14px}
+.pvPayers h3{margin:0 0 2px;font-size:19px}
+.pvPayers .pvTotal{margin:0 0 8px;color:#555;font-size:15px;font-weight:700}
+.pvPayers .row{font-size:17px}
+main:not(.startView) .pvCard{min-height:0}
+main:not(.startView) .pvTitle{font-size:29px}
+main:not(.startView) .pvAmount{font-size:42px;margin-bottom:8px}
+main:not(.startView) .pvMsg{min-height:0}
 .previewBox{background:#fdeef4;border-radius:22px;padding:18px}
 .pvCard{background:#fff;border-radius:18px;padding:22px 22px 18px;box-shadow:0 4px 18px rgba(0,0,0,.08);min-height:340px;display:flex;flex-direction:column;text-align:left}
 .pvCard .stripes{height:8px;border-radius:4px;margin-bottom:16px;background:linear-gradient(90deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
@@ -143,9 +155,10 @@ main{display:flex;flex-direction:column}
       <div class="pvLine"><span class="lab">FROM</span><span class="val" id="pvFrom">Family &amp; friends</span></div>
       <div class="pvFoot"><span>NO EXPIRATION</span><span>NO FEES</span></div>
     </div>
-    <p class="pvLive">&#9679; <b>Live preview</b> &mdash; what they receive by text when the group gift is complete. Fill in the form and watch it fill in.</p>
+    <p class="pvLive" id="pvLiveText">&#9679; <b>Live preview</b> &mdash; what they receive by text when the group gift is complete. Fill in the form and watch it fill in.</p>
+    <div class="pvPayers hidden" id="pvPayers" aria-live="polite"></div>
   </div>
-  <div class="howBox">
+  <div class="howBox" id="groupHow">
     <div class="howHead"><h3>How it works</h3><span>Takes about a minute</span></div>
     <div class="howStripe" aria-hidden="true"></div>
     <div class="howSteps">
@@ -153,7 +166,7 @@ main{display:flex;flex-direction:column}
         <div class="howNum" aria-hidden="true">1</div>
         <div><h4>Pick a goal</h4>
         <p>The total you want to collect together &mdash; not what you pay alone.</p>
-        <span class="howPill">&#9679; $25 to start</span></div>
+        <span class="howPill" id="howGoalPill">&#9679; $100</span></div>
       </div>
       <div class="howStep s2">
         <div class="howNum" aria-hidden="true">2</div>
@@ -255,7 +268,7 @@ main{display:flex;flex-direction:column}
 <h3 id="chipDoneTitle" style="margin:0 0 8px;font-size:24px">🎉 This group gift is done!</h3>
 <p id="chipDoneText" style="margin:0 0 16px;font-weight:700"></p>
 <button class="primary" id="chipDoneBtn" type="button">Create a New Group Gift</button>
-<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261223done">gift.mystrollers.com/group.html</a></p>
+<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261225grouppreview">gift.mystrollers.com/group.html</a></p>
 </div>
 <div id="chipFormWrap">
 <label>How much?</label><div class="amounts" id="chipAmounts"></div>
@@ -386,23 +399,62 @@ async function api(action,body){
 }
 function show(view){
   ["Start","Group","Chip","Pay","Done"].forEach(v=>$("view"+v).classList.toggle("hidden",v!==view));
-  // Mike Dec 25 2026: preview + How it works / Using show on the
-  // start-a-group page (his photo), not on share/chip-in views.
-  $("groupPreviewCol").classList.toggle("hidden",view!=="Start");
-  $("groupUse").classList.toggle("hidden",view!=="Start");
-  document.querySelector("main").classList.toggle("startLayout",view==="Start");
-  if(view==="Start")updateGroupPreview();
+  // Mike Dec 25 2026: preview shows on the LEFT on this page too
+  // (share / chip-in / pay / thank-you), one box with each person
+  // who pays -- name + amount -- inside it. How it works stays on
+  // the start-a-group page only.
+  $("groupPreviewCol").classList.remove("hidden");
+  $("groupHow").classList.toggle("hidden",view!=="Start");
+  $("groupUse").classList.toggle("hidden",
+    !(view==="Start"||view==="Group"||view==="Chip"));
+  const mainEl=document.querySelector("main");
+  mainEl.classList.add("startLayout");
+  mainEl.classList.toggle("startView",view==="Start");
+  if(view==="Start")updateGroupPreview();else renderGroupPreview();
   window.scrollTo({top:0,behavior:"smooth"});
+}
+// One left box on the group/chip-in page: group preview on top,
+// each person who pays (name + amount, Paid/Pending) inside it.
+function renderGroupPreview(){
+  if(!group||!$("pvAmount"))return;
+  const rows=group.contributors||[];
+  const paidNames=rows.filter(c=>!c.pending).map(c=>c.name);
+  $("pvAmount").textContent=group.goal;
+  $("pvTo").textContent=group.recipientDisplay||"Their name";
+  $("pvMsg").textContent=group.organizerMessage||"Your message here.";
+  $("pvFrom").textContent=paidNames.length?paidNames.join(", ")
+    :(group.organizerName?group.organizerName+" & friends":"Family & friends");
+  $("pvLiveText").innerHTML="&#9679; <b>Live preview</b> &mdash; updates as each person chips in. "+
+    esc(group.collected)+" of "+esc(group.goal)+" collected.";
+  const box=$("pvPayers");box.classList.remove("hidden");
+  box.innerHTML="<h3>Who chipped in</h3>"+
+    '<p class="pvTotal">'+esc(group.collected)+" of "+esc(group.goal)+
+    " collected &mdash; "+esc(group.remaining)+" to go</p>"+
+    (rows.length?rows.map(c=>
+      '<div class="row"><span>'+esc(c.name)+
+      '<span class="badge '+(c.pending?"pending":"paid")+'">'+
+      (c.pending?"Pending":"Paid")+'</span></span><strong>'+
+      esc(c.amount)+"</strong></div>").join("")
+      :'<p class="hint">No one has chipped in yet &mdash; be the first!</p>')+
+    (rows.some(c=>c.pending)
+      ?'<p class="hint">Pending = payment started or waiting to be checked. It is not counted yet.</p>':"");
 }
 // Live preview fills from the form: goal, friend, message, organizer.
 function updateGroupPreview(){
+  if(group&&$("viewStart").classList.contains("hidden")){
+    renderGroupPreview();return;}
   if(!$("pvAmount"))return;
   $("pvAmount").textContent=moneyC(Math.round((goal||0)*100));
+  // Mike Dec 25: step-1 pill just writes the goal chosen.
+  if($("howGoalPill"))$("howGoalPill").textContent="\u25cf "+moneyC(Math.round((goal||0)*100));
   $("pvTo").textContent=pickedName||$("friendName").value.trim()||
     $("nfName").value.trim()||"Their name";
   $("pvMsg").textContent=$("organizerMessage").value.trim()||"Your message here.";
   const org=$("organizer").value.trim();
   $("pvFrom").textContent=org?org+" & friends":"Family & friends";
+  if($("pvPayers"))$("pvPayers").classList.add("hidden");
+  if($("pvLiveText"))$("pvLiveText").innerHTML=
+    "&#9679; <b>Live preview</b> &mdash; what they receive by text when the group gift is complete. Fill in the form and watch it fill in.";
 }
 ["organizer","organizerMessage","friendName","nfName"].forEach(id=>{
   const el=$(id);if(el)el.addEventListener("input",updateGroupPreview);});
@@ -664,7 +716,7 @@ $("createBtn").onclick=async()=>{
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
     groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
-    history.replaceState(null,"","group.html?v=20261223done&g="+groupCode);
+    history.replaceState(null,"","group.html?v=20261225grouppreview&g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
   $("createBtn").disabled=false;
@@ -707,21 +759,12 @@ function renderGroup(){
       :pct+"% there — "+group.remaining+" to go! A group gift needs at least 2 people.";
   $("deadlineText").textContent=group.deadlineAt?
     "Finish by "+new Date(group.deadlineAt).toLocaleDateString():"";
-  // Mike Dec 23 2026: show how much from who; pending shows Pending.
-  const whoRows=group.contributors||[];
-  const whoHtml='<div class="wholist"><h3>Who chipped in</h3>'+
-    (whoRows.length?whoRows.map(c=>
-      '<div class="row"><span>'+esc(c.name)+
-      '<span class="badge '+(c.pending?"pending":"paid")+'">'+
-      (c.pending?"Pending":"Paid")+'</span></span><strong>'+
-      esc(c.amount)+"</strong></div>").join("")
-      :'<p class="hint">No one has chipped in yet.</p>')+
-    (whoRows.some(c=>c.pending)
-      ?'<p class="hint">Pending = payment started or waiting to be checked. It is not counted yet.</p>':"")+
-    "</div>";
-  $("contributors").innerHTML=whoHtml;
-  $("chipContributors").innerHTML=whoHtml;
-  const link=location.origin+location.pathname+"?v=20261223done&g="+groupCode;
+  // Mike Dec 25 2026: who paid (name + amount) shows in the ONE
+  // preview box on the left -- not duplicated in the right card.
+  $("contributors").innerHTML="";
+  $("chipContributors").innerHTML="";
+  renderGroupPreview();
+  const link=location.origin+location.pathname+"?v=20261225grouppreview&g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
@@ -760,7 +803,7 @@ async function refreshGroupAmounts(){
 $("chipPhone").addEventListener("change",()=>{
   if($("chipPhone").value.replace(/\D/g,"").length===10)refreshGroupAmounts();});
 $("copyLinkBtn").onclick=async()=>{
-  const link=location.origin+location.pathname+"?v=20261223done&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261225grouppreview&g="+groupCode;
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
@@ -776,7 +819,7 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261223done");
+  history.replaceState(null,"","group.html?v=20261225grouppreview");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("chipDoneBtn").onclick=()=>$("createAnotherBtn").click();
