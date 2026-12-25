@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261225nobuttons2";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<script>/* cache self-bust af */(function(){var V="20261225tvedit";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
 <!-- Staff boxes LIVE v=20261224pullrefresh. Mike approved Dec 22 2026 ("much easier"). Pull down at top refreshes (Mike Dec 24).
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
@@ -47,7 +47,8 @@ h1{font-size:27px;text-align:center}.sub{text-align:center;color:#5b6b87;margin:
 .btn:disabled{opacity:.55}
 .green{background:#2e9e62;color:#fff}.pinkb{background:#e85d92;color:#fff}
 .white{background:#fff;border:2px solid #f3d7e4;color:#26324a}.grey{background:#eef2f7;color:#5b6b87}.redb{background:#dc2626;color:#fff}
-input{width:100%;font-size:18px;padding:15px;border:2px solid #f3d7e4;border-radius:12px;margin-bottom:12px}
+input,select{width:100%;font-size:18px;padding:15px;border:2px solid #f3d7e4;border-radius:12px;margin-bottom:12px;background:#fff}
+.editform{border-top:2px dashed #f3d7e4;margin-top:12px;padding-top:4px}.editform .check{margin-bottom:10px}
 label{display:block;font-weight:700;margin:12px 0 6px}
 .progress{height:12px;background:#f3d7e4;border-radius:6px;overflow:hidden;margin-top:10px}
 .progress i{display:block;height:100%;background:#e85d92}
@@ -103,10 +104,12 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <section class="view" id="v-birth"><button class="back" onclick="go('home')">← All boxes</button>
 <div class="vtitle">👶 Birth approvals</div><p class="vsub">Approve = real BABY gift card made in Lightspeed. New customer will be added to Lightspeed if the cell is not there. $10 one baby, $20 twins. Purchase $100 or more. Text the code to parents by hand. Archive hides only — cards and money do not change.</p>
 <label class="check"><input type="checkbox" id="showArchivedBirths"> Show archived</label>
+<div class="manualBirth"></div>
 <div id="birthList"></div></section>
 
 <section class="view" id="v-tv"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">📺 Babies TV</div><p class="vsub">Babies from the birth form who said YES to TV wait here. Tap <b>Show on TV</b> and the baby joins the Dimples list on the store TV within a minute. Hide takes a baby off. Friend-posted babies and TV “No” never show.</p>
+<div class="vtitle">📺 Babies TV</div><p class="vsub"><b>Live on TV now</b> is the list showing on the store TV. Tap <b>Edit</b> on any baby to fix names, date, or Boy/Girl/Twins. Tap <b>Show on TV</b> and a waiting baby joins the Dimples list within a minute. Hide takes a baby off. Friend-posted babies and TV “No” never show.</p>
+<div class="manualBirth"></div>
 <div id="tvList"></div></section>
 
 <section class="view" id="v-texts"><button class="back" onclick="go('home')">← All boxes</button>
@@ -344,6 +347,12 @@ function demoApi(action,body){
     if(body.channel==="tv"||body.channel==="both"){b.tvPermission=true;b.parentYesTvAt=new Date().toISOString();if(b.tvStatus!=="on")b.tvStatus="waiting";}
     b.archived=false;b.archivedBy=null;b.archivedAt=null;
     return Promise.resolve({ok:true,announcement:b,message:"Parent YES saved ✓ (demo)"});}
+  if(b&&action==="staff-birth-edit"){b.parentName=body.parentName;b.babyName=body.babyName;b.kind=body.kind;b.birthDate=body.birthDate;b.cell=body.cell;if(typeof body.tvPermission==="boolean"){b.tvPermission=body.tvPermission;if(body.tvPermission){b.parentYesTvAt=b.parentYesTvAt||new Date().toISOString();if(!["on","hidden","waiting"].includes(b.tvStatus))b.tvStatus="waiting";}else b.tvStatus="none";}if(typeof body.whatsappPermission==="boolean"){b.whatsappPermission=body.whatsappPermission;if(body.whatsappPermission)b.parentYesWhatsappAt=b.parentYesWhatsappAt||new Date().toISOString();}return Promise.resolve({ok:true,announcement:b,message:"Saved ✓ (demo)"});}
+  if(action==="staff-birth-manual"){
+    if(body.showNow&&!body.tvPermission)return Promise.reject(new Error("Parents must say YES to Babies TV first. (demo)"));
+    const nb={code:"BN-DEMO"+Math.floor(10+Math.random()*89),status:"manual",submittedBy:"staff",parentName:body.parentName,babyName:body.babyName,kind:body.kind,birthDate:body.birthDate,cell:body.cell,cellLast4:String(body.cell||"").slice(-4),parentConfirm:false,tvPermission:!!body.tvPermission,whatsappPermission:!!body.whatsappPermission,tvStatus:body.showNow?"on":body.tvPermission?"waiting":"none",createdAt:new Date().toISOString()};
+    D.births.unshift(nb);
+    return Promise.resolve({ok:true,announcement:nb,message:"Added ✓ (demo)"});}
   if(b&&action==="staff-birth-tv"){b.tvStatus=body.tvStatus;
     return Promise.resolve({ok:true,announcement:b,message:body.tvStatus==="on"?"On TV ✓ (demo)":"Hidden from TV. (demo)"});}
   return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
@@ -612,6 +621,7 @@ function birthCard(r){
     :friend&&parentsDone?'<span class="badge b-wait">PARENTS '+amt+' READY — FRIEND $5 WAITING</span>'
     :friend?'<span class="badge b-need">FRIEND POSTED — APPROVE FRIEND $5 + CALL PARENTS</span>'
     :r.status==="needs_staff"||r.couponStatus==="needs_staff"?'<span class="badge b-need">HELD — CHECK NAME/CELL</span>'
+    :r.status==="manual"?'<span class="badge b-info">ADDED BY STAFF — NO GIFT CARD</span>'
     :r.status==="approved"?'<span class="badge b-ok">APPROVED — CARD READY ✓</span>'
     :'<span class="badge b-wait">WAITING FOR APPROVE</span>';
   let h='<div class="card"><div class="row1"><span class="name">👶 '+esc(r.parentName)+
@@ -621,6 +631,7 @@ function birthCard(r){
     (friend?' · parents cell '+(r.cell?esc(r.cell):"not given"):' · cell '+esc(r.cell||("…"+r.cellLast4)))+
     (friend?'<br>👋 Friend: <b>'+esc(r.submitterName||"")+'</b> · friend cell '+esc(r.submitterCell||"")+
       '<br>Friend gets <b>$5 thank-you</b>. Parents get <b>'+amt+'</b> after you call them to confirm. TV / WhatsApp permission NOT valid — call parents before posting.'
+      :r.submittedBy==="staff"?'<br>Added by staff (manual entry)'
       :'<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO"))+
     ' · Babies TV: '+(tvYesOf(r)?("YES"+(r.parentYesTvAt?" (parent said YES)":"")+" — "+({waiting:"WAITING for staff",on:"ON TV ✓",hidden:"HIDDEN"}[tvStatusOf(r)]||"WAITING")):"No")+
     ' · WhatsApp Channel: '+(waYesOf(r)?("YES"+(r.parentYesWhatsappAt?" (parent said YES)":"")):"No")+(r.archived?'<br>Archived'+(r.archivedBy?" by "+esc(r.archivedBy):"")+"</div>"+badge+' <span class="badge b-info">ARCHIVED</span>':"</div>"+badge);
@@ -690,11 +701,46 @@ function birthCard(r){
   }
   if(r.status==="rejected"&&r.rejectReason)
     h+='<div class="meta">Reason: '+esc(r.rejectReason)+"</div>";
-  h+='<div class="actions">'+(r.archived
+  h+='<div class="actions"><button class="btn white" data-edit-toggle>✏️ Edit</button>'+(r.archived
     ?'<button class="btn white" data-act="staff-birth-unarchive" data-code="'+esc(r.code)+'">Unarchive</button>'
     :'<button class="btn grey" data-act="staff-birth-archive" data-code="'+esc(r.code)+
-      '" data-confirm="Archive this birth ('+esc(r.code)+')? It will be hidden unless Show archived is on. Gift cards and money do not change.">Archive</button>')+"</div>";
+      '" data-confirm="Archive this birth ('+esc(r.code)+')? It will be hidden unless Show archived is on. Gift cards and money do not change.">Archive</button>')+"</div>"+editFormHtml(r);
   return h+"</div>";
+}
+
+/* Live list edit + manual entry (Mike Dec 25 2026): fix a live
+   announcement / TV baby, or add one by hand (no gift card). */
+const KIND_OPTS=[["boy","Boy 💙"],["girl","Girl 🩷"],["twins_boys","Twin boys 💙💙"],
+  ["twins_girls","Twin girls 🩷🩷"],["twins_boy_girl","Twin boy + girl 💙🩷"],["twins","Twins"]];
+const kindOpts=(sel)=>KIND_OPTS.map(([v,l])=>'<option value="'+v+'"'+(v===sel?" selected":"")+">"+l+"</option>").join("");
+function editFormHtml(r){
+  return '<div class="editform hidden"><div class="note y">Fix it here, then Save. '+
+    'Only check YES if the <b>parents</b> said yes. Gift cards and money do not change.</div>'+
+    '<label>Parents\' names (with last name)</label><input class="e-parent" value="'+esc(r.parentName)+'">'+
+    '<label>Baby name (blank = not given yet)</label><input class="e-baby" value="'+esc(r.babyName||"")+'">'+
+    '<label>Boy / Girl / Twins</label><select class="e-kind">'+kindOpts(r.kind)+"</select>"+
+    '<label>Birth date</label><input class="e-date" type="date" value="'+esc(String(r.birthDate||"").slice(0,10))+'">'+
+    '<label>Parents\' cell (10 digits, or blank)</label><input class="e-cell" inputmode="tel" value="'+esc(r.cell||"")+'">'+
+    '<label class="check"><input type="checkbox" class="e-tv"'+(tvYesOf(r)?" checked":"")+'> Parents said YES to Babies TV</label>'+
+    '<label class="check"><input type="checkbox" class="e-wa"'+(waYesOf(r)?" checked":"")+'> Parents said YES to WhatsApp Channel</label>'+
+    '<div class="actions"><button class="btn green" data-edit-save="'+esc(r.code)+'">Save ✓</button>'+
+    '<button class="btn white" data-edit-toggle>Cancel</button></div></div>';
+}
+function manualFormHtml(){
+  return '<div class="actions"><button class="btn pinkb" data-manual-toggle>+ Add baby manually</button></div>'+
+    '<div class="editform manualform hidden"><div class="note y">Add a baby by hand, '+
+    'for example one that never came through the birth form. <b>No gift card is made.</b> '+
+    'Only check YES if the <b>parents</b> said yes.</div>'+
+    '<label>Parents\' names (with last name)</label><input class="m-parent" placeholder="Like Louise and Irwin Savdie">'+
+    '<label>Baby name (blank = not given yet)</label><input class="m-baby" placeholder="Baby name">'+
+    '<label>Boy / Girl / Twins</label><select class="m-kind">'+kindOpts("boy")+"</select>"+
+    '<label>Birth date</label><input class="m-date" type="date">'+
+    '<label>Parents\' cell (10 digits, or blank)</label><input class="m-cell" inputmode="tel" placeholder="Parents cell">'+
+    '<label class="check"><input type="checkbox" class="m-tv"> Parents said YES to Babies TV</label>'+
+    '<label class="check"><input type="checkbox" class="m-wa"> Parents said YES to WhatsApp Channel</label>'+
+    '<label class="check"><input type="checkbox" class="m-show" checked> Show on TV now (needs TV YES)</label>'+
+    '<div class="actions"><button class="btn green" data-manual-save>Add baby ✓</button>'+
+    '<button class="btn white" data-manual-toggle>Cancel</button></div></div>';
 }
 function tvCard(r){
   const st=tvStatusOf(r);
@@ -711,8 +757,11 @@ function tvCard(r){
     '" data-tvstatus="hidden">Not now — hide</button>');
   return '<div class="card"><div class="row1"><span class="name">📺 '+esc(r.parentName)+
     '</span></div><div class="meta">Baby '+kindLabel+(r.babyName?" "+esc(r.babyName):"")+
-    ' · born '+esc(fmtDate(r.birthDate))+' · parents said YES to TV</div>'+badge+
-    '<div class="actions">'+a.join("")+"</div></div>";
+    ' · born '+esc(fmtDate(r.birthDate))+' · parents said YES to TV'+
+    ' · WhatsApp: '+(waYesOf(r)?"YES":"No")+(r.cell?' · cell '+esc(r.cell):"")+
+    (r.submittedBy==="staff"?' · added by staff':"")+'</div>'+badge+
+    '<div class="actions">'+a.join("")+
+    '<button class="btn white" data-edit-toggle>✏️ Edit</button></div>'+editFormHtml(r)+"</div>";
 }
 function pmCard(r){
   const badge=r.status==="approved"?'<span class="badge b-ok">APPROVED ✓ '+esc(r.approvalCode||"")+" · "+esc(r.matchedPrice||"")+"</span>"
@@ -829,12 +878,17 @@ function renderAll(){
   $("groupsList").innerHTML=groupsShown.length?groupsShown.map(groupCard).join(""):empty("No group gifts.");
   const birthsShown=DATA.births.filter(r=>showArchivedBirths||!r.archived);
   $("birthList").innerHTML=birthsShown.length?birthsShown.map(birthCard).join(""):empty(showArchivedBirths?"No birth announcements yet.":"No birth announcements. Archived births are hidden.");
+  document.querySelectorAll(".manualBirth").forEach(el=>{
+    if(!el.dataset.done){el.dataset.done="1";el.innerHTML=manualFormHtml();}});
   const tvRows=DATA.births.filter(r=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)!=="none");
   const tvSec=(t,rows)=>rows.length?'<div class="vtitle" style="font-size:19px">'+t+" ("+rows.length+")</div>"+rows.map(tvCard).join(""):"";
-  $("tvList").innerHTML=(tvSec("⏳ Waiting",tvRows.filter(r=>tvStatusOf(r)==="waiting"))+
-    tvSec("📺 On TV",tvRows.filter(r=>tvStatusOf(r)==="on"))+
-    tvSec("🙈 Hidden",tvRows.filter(r=>tvStatusOf(r)==="hidden")))||
-    empty("No TV babies yet. When parents say YES to TV on the birth form, they wait here.");
+  const liveTv=tvRows.filter(r=>tvStatusOf(r)==="on");
+  $("tvList").innerHTML=
+    '<div class="vtitle" style="font-size:19px">📺 Live on TV now ('+liveTv.length+")</div>"+
+    (liveTv.length?liveTv.map(tvCard).join("")
+      :empty("No babies live on TV yet. Tap Show on TV on a waiting baby, or add one manually above."))+
+    tvSec("⏳ Waiting",tvRows.filter(r=>tvStatusOf(r)==="waiting"))+
+    tvSec("🙈 Hidden",tvRows.filter(r=>tvStatusOf(r)==="hidden"));
   const pmRows=DATA.priceMatch.filter(r=>showArchivedPm||!r.archived);
   $("pmList").innerHTML=pmRows.length?pmRows.map(pmCard).join(""):empty("No price match requests.");
   const tx=DATA.orders.filter(textWaiting);
@@ -878,6 +932,33 @@ async function runAction(action,body,btn){
     return false;}
 }
 document.addEventListener("click",async(e)=>{
+  const eTog=e.target.closest("[data-edit-toggle]");
+  if(eTog){const f=eTog.closest(".card").querySelector(".editform");
+    if(f)f.classList.toggle("hidden");return;}
+  const eSave=e.target.closest("[data-edit-save]");
+  if(eSave){const f=eSave.closest(".editform"),q=(c)=>f.querySelector(c);
+    runAction("staff-birth-edit",{code:eSave.dataset.editSave,
+      parentName:q(".e-parent").value.trim(),babyName:q(".e-baby").value.trim(),
+      kind:q(".e-kind").value,birthDate:q(".e-date").value,
+      cell:q(".e-cell").value.replace(/\D/g,""),
+      tvPermission:q(".e-tv").checked,whatsappPermission:q(".e-wa").checked},eSave);return;}
+  const mTog=e.target.closest("[data-manual-toggle]");
+  if(mTog){const f=mTog.closest(".manualBirth").querySelector(".manualform");
+    if(f)f.classList.toggle("hidden");return;}
+  const mSave=e.target.closest("[data-manual-save]");
+  if(mSave){const f=mSave.closest(".manualform"),q=(c)=>f.querySelector(c);
+    if(q(".m-show").checked&&!q(".m-tv").checked){
+      show("err","Parents must say YES to Babies TV before the baby can show on TV. Check the TV YES box only if the parents said yes.");return;}
+    const okAdd=await runAction("staff-birth-manual",{
+      parentName:q(".m-parent").value.trim(),babyName:q(".m-baby").value.trim(),
+      kind:q(".m-kind").value,birthDate:q(".m-date").value,
+      cell:q(".m-cell").value.replace(/\D/g,""),
+      tvPermission:q(".m-tv").checked,whatsappPermission:q(".m-wa").checked,
+      showNow:q(".m-show").checked},mSave);
+    if(okAdd){f.querySelectorAll("input").forEach(i=>{
+      if(i.type==="checkbox")i.checked=i.classList.contains("m-show");else i.value="";});
+      f.classList.add("hidden");}
+    return;}
   const copy=e.target.closest("[data-copy]");
   if(copy){
     try{await navigator.clipboard.writeText(copy.dataset.copy);
