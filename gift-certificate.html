@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Central Gift Certificate</title>
+<meta name="description" content="Send a Baby Central gift certificate by cell. No email needed. Money goes into their Baby Central account — use in store or by phone.">
+<style>
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fffaf5;color:#222}
+.stripes{height:14px;background:linear-gradient(90deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
+.testbar{background:#222;color:#fff;text-align:center;font-weight:800;letter-spacing:.06em;padding:9px 12px;font-size:14px}
+.wrap{max-width:1100px;margin:0 auto;padding:18px 16px 22px;display:grid;grid-template-columns:1fr;gap:22px}
+@media(min-width:860px){.wrap{grid-template-columns:1.05fr .95fr;align-items:start}}
+@media(max-width:859px){.previewCol{display:contents}.previewBox{order:1}.formCol{order:2}.howBox{order:3}}
+.previewBox{background:#fdeef4;border-radius:22px;padding:18px}
+.card{background:#fff;border-radius:18px;padding:22px 22px 18px;box-shadow:0 4px 18px rgba(0,0,0,.08);min-height:340px;display:flex;flex-direction:column}
+.card .stripes{height:8px;border-radius:4px;margin-bottom:16px}
+.cardTop{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.cardTop img{width:150px;max-width:55%;height:auto}
+.brooklyn{font-size:12px;font-weight:700;letter-spacing:.14em;color:#666;padding-top:8px}
+h2.cardTitle{font-family:Georgia,"Times New Roman",serif;font-size:34px;margin:14px 0 2px;line-height:1.1}
+.amountBig{font-family:Georgia,"Times New Roman",serif;font-size:52px;font-weight:700;color:#d81b73;line-height:1.05;margin:2px 0 14px;word-break:break-word}
+.line{display:flex;gap:14px;align-items:baseline;border-bottom:1px solid #ddd;padding:8px 0;min-height:42px}
+.line .lab{font-size:12px;font-weight:700;letter-spacing:.1em;color:#777;min-width:38px}
+.line .val{font-family:Georgia,"Times New Roman",serif;font-size:20px;font-weight:700;word-break:break-word}
+.msg{font-family:Georgia,"Times New Roman",serif;font-size:18px;color:#444;padding:12px 0 4px;min-height:48px;word-break:break-word;white-space:pre-wrap}
+.cardFoot{margin-top:auto;display:flex;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.1em;color:#777;padding-top:18px}
+.live{margin:14px 4px 2px;color:#555;font-size:15px}.live b{color:#222}
+.eyebrow{font-size:13px;font-weight:700;letter-spacing:.12em;color:#666;margin:4px 0 6px}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:34px;line-height:1.15;margin:0 0 12px}
+.stars{color:#f39c12;letter-spacing:2px}.reviews{color:#555;font-size:15px}
+.price{font-size:26px;font-weight:800;margin:12px 0 6px}
+.sub{color:#444;font-size:16px;margin:0 0 12px}
+.pill{display:inline-block;background:#fdeef4;color:#c2185b;font-weight:700;border-radius:999px;padding:8px 14px;font-size:15px;margin-bottom:18px}
+label{display:block;font-weight:700;margin:18px 0 8px;font-size:16px}
+.amounts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.amounts button{background:#fff;border:1.5px solid #ccc;border-radius:999px;padding:13px 4px;font-size:16px;font-weight:700;cursor:pointer;color:#222}
+.amounts button.picked{background:#222;color:#fff;border-color:#222}
+input,textarea{width:100%;border:1.5px solid #ccc;border-radius:12px;padding:14px;font-size:17px;font-family:inherit;background:#fff;color:#222}
+textarea{min-height:76px;resize:vertical}
+.customWrap{display:none;margin-top:10px}.customWrap.show{display:block}
+.hint{color:#666;font-size:14px;margin:6px 0 0}
+.send{width:100%;margin-top:0;background:#d81b73;color:#fff;border:0;border-radius:999px;padding:17px;font-size:19px;font-weight:800;cursor:pointer}
+.small{text-align:center;color:#666;font-size:14px;margin:12px 0 0}
+.result{display:none;margin-top:16px;background:#e9f9f0;border:1.5px solid #57d9a3;border-radius:14px;padding:16px;font-size:16px;line-height:1.5}
+.result.show{display:block}
+.err{display:none;margin-top:14px;background:#fff0f0;border:1.5px solid #e57373;border-radius:12px;padding:12px 14px;color:#8b1a1a;font-weight:600}
+.err.show{display:block}
+.howBox{margin-top:18px}
+.accWrap{max-width:1100px;margin:0 auto;padding:6px 16px 44px}
+.howBox{position:relative;overflow:hidden;border:1px solid #f0dcea;border-radius:22px;padding:20px 18px 18px 34px;background:#fff;box-shadow:8px 10px 0 #f6e2ee}
+.howBox::before{content:"";position:absolute;left:0;top:0;bottom:0;width:14px;background:linear-gradient(180deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
+.howHead{display:flex;justify-content:space-between;align-items:baseline;gap:14px;flex-wrap:wrap}
+.howHead h3{font-family:Georgia,"Times New Roman",serif;font-size:26px;margin:0}
+.howHead span{color:#666;font-size:15px}
+.howStripe{height:8px;border-radius:4px;margin:10px 0 14px;background:linear-gradient(90deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
+.howSteps{display:grid;grid-template-columns:1fr;gap:10px}
+.howStep{position:relative;overflow:hidden;border-radius:14px;padding:20px 14px 12px;display:flex;gap:12px;align-items:flex-start}
+.howStep::before{content:"";position:absolute;left:0;right:0;top:0;height:8px}
+.howStep.s1{background:#e3f0fa}.howStep.s1::before{background:#5aa9e6}
+.howStep.s2{background:#fdeef4}.howStep.s2::before{background:#f06ba8}
+.howStep.s3{background:#e4f6ec}.howStep.s3::before{background:#57d9a3}
+.howNum{flex:0 0 42px;width:42px;height:42px;border-radius:12px;color:#fff;font-size:23px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.s1 .howNum{background:#5aa9e6}.s2 .howNum{background:#f06ba8}.s3 .howNum{background:#57d9a3}
+.howStep h4{font-family:Georgia,"Times New Roman",serif;font-size:20px;margin:0 0 3px}
+.howStep p{color:#444;font-size:14.5px;line-height:1.4;margin:0 0 8px}
+.howPill{display:inline-block;background:#fff;color:#c2185b;font-weight:700;border-radius:999px;padding:4px 11px;font-size:13px}
+@media(max-width:560px){.howBox{padding:18px 14px 16px 30px}.howStep{gap:11px;padding:18px 12px 11px}.howNum{flex-basis:38px;width:38px;height:38px;font-size:20px}}
+details{border-bottom:1px solid #e8e8e8;padding:4px 2px}
+summary{font-family:Georgia,"Times New Roman",serif;font-size:24px;padding:18px 4px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-family:Arial,sans-serif;font-size:28px;color:#666}
+details[open] summary::after{content:"−"}
+details .accBody{color:#333;font-size:17px;line-height:1.6;padding:0 4px 20px;max-width:860px}
+details .accBody p{margin:0 0 14px}
+details .accBody a{color:#c2185b;font-weight:700}
+
+.hidden{display:none!important}
+.send:disabled{opacity:.6;cursor:wait}
+.payOptions{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.payOptions button{background:#fff;border:1.5px solid #ccc;border-radius:999px;padding:13px 4px;font-size:16px;font-weight:700;cursor:pointer;color:#222}
+.payOptions button.picked{background:#222;color:#fff;border-color:#222}
+.acctBox{display:none;margin-top:18px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:16px}
+.acctBox.show{display:block}
+.acctBox .acctTitle{font-weight:800;font-size:17px;margin:0 0 10px}
+.acct{display:block;width:100%;text-align:left;background:#fffaf5;border:1.5px solid #ccc;border-radius:12px;padding:13px 14px;font-size:17px;font-weight:700;cursor:pointer;color:#222;margin:0 0 10px}
+.acct small{display:block;font-weight:400;color:#666;font-size:14px;margin-top:2px}
+.acct.picked{border-color:#d81b73;background:#fdeef4}
+.confirmLab{display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:16px;margin:12px 0 4px;cursor:pointer}
+.confirmLab input{width:22px;height:22px;flex:0 0 22px;margin-top:1px}
+.groupLink{display:inline-block;margin-top:12px;color:#c2185b;font-weight:700;font-size:15px}
+.cardBox{display:none;margin-top:16px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:16px}
+.cardBox.show{display:block}
+.cardErr{display:none;margin-top:12px;background:#fff0f0;border:1.5px solid #e57373;border-radius:12px;padding:12px 14px;color:#8b1a1a;font-weight:600}
+.manualBox{display:none;margin-top:16px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:18px;text-align:center}
+.manualBox.show{display:block}
+.manualBox h3{font-family:Georgia,"Times New Roman",serif;font-size:24px;margin:0 0 6px}
+.manualBox .mAmt{font-size:22px;font-weight:800;margin:0 0 12px}
+.manualBox img{max-width:260px;width:80%;height:auto}
+.manualBox .mCode{font-size:20px;font-weight:800;letter-spacing:.06em;margin:10px 0}
+.manualBox .mBtn{display:block;width:100%;margin-top:12px;background:#d81b73;color:#fff;border:0;border-radius:999px;padding:15px;font-size:17px;font-weight:800;cursor:pointer;text-decoration:none}
+.manualBox .mBtn.secondary{background:#fff;color:#222;border:1.5px solid #ccc}
+.notfound p{margin:0 0 12px;line-height:1.5}
+.nfActions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.nfActions a,.nfActions button{text-align:center;text-decoration:none;border-radius:12px;padding:13px 8px;font-weight:700;font-size:15px;cursor:pointer}
+.nfCall{background:#2e9e62;color:#fff}.nfText{background:#5aa9e6;color:#fff;border:0;font-family:inherit}
+.nfName{grid-column:1/-1;background:#fff;color:#c2185b;border:1.5px solid #d81b73;font-family:inherit}
+.multiLink{display:block;text-align:center;margin-top:10px;color:#666;font-size:14px}
+.resumeBox{display:none;margin-top:16px;background:#fff8e6;border:1.5px solid #f7c948;border-radius:14px;padding:16px;font-size:16px;line-height:1.5}
+.resumeBox.show{display:block}
+.resumeBox button{display:block;width:100%;margin-top:10px;border-radius:999px;padding:13px;font-size:16px;font-weight:800;cursor:pointer}
+.resumeBox .rPaid{background:#d81b73;color:#fff;border:0}
+.resumeBox .rNo{background:#fff;color:#222;border:1.5px solid #ccc}
+</style>
+</head>
+<body>
+<div class="stripes"></div>
+<main class="wrap">
+  <section class="previewCol">
+    <div class="previewBox">
+      <div class="card" aria-live="polite">
+        <div class="stripes"></div>
+        <div class="cardTop"><img src="logo.png" alt="Baby Central"><div class="brooklyn">BROOKLYN</div></div>
+        <h2 class="cardTitle">Gift Certificate</h2>
+        <div class="amountBig" id="pvAmount">$100</div>
+        <div class="line"><span class="lab">TO</span><span class="val" id="pvTo">Their name</span></div>
+        <div class="msg" id="pvMsg">Your message here.</div>
+        <div class="line"><span class="lab">FROM</span><span class="val" id="pvFrom">Your name</span></div>
+        <div class="cardFoot"><span>NO EXPIRATION</span><span>NO FEES</span></div>
+      </div>
+      <p class="live">● <b>Live preview</b> — what they receive by text. Type below and watch it fill in.</p>
+    </div>
+  <div class="howBox">
+    <div class="howHead"><h3>How it works</h3><span>Takes about a minute</span></div>
+    <div class="howStripe" aria-hidden="true"></div>
+    <div class="howSteps">
+      <div class="howStep s1">
+        <div class="howNum" aria-hidden="true">1</div>
+        <div><h4>Pick an amount</h4>
+        <p>Anywhere from $10 to $1,000. Choose a set amount or enter your own.</p>
+        <span class="howPill">● $10 to start</span></div>
+      </div>
+      <div class="howStep s2">
+        <div class="howNum" aria-hidden="true">2</div>
+        <div><h4>Write your note</h4>
+        <p>Who it's to, your message, and who it's from. Watch the preview fill in.</p>
+        <span class="howPill">● Live preview</span></div>
+      </div>
+      <div class="howStep s3">
+        <div class="howNum" aria-hidden="true">3</div>
+        <div><h4>We text it to them</h4>
+        <p>No email needed. The money goes into their Baby Central account.</p>
+        <span class="howPill">● Last step</span></div>
+      </div>
+    </div>
+  </div>
+  </section>
+
+  <section class="formCol">
+    <p class="eyebrow">BABY CENTRAL &nbsp;•&nbsp; BROOKLYN</p>
+    <h1>Baby Central Gift Certificate</h1>
+    <div><span class="stars">★★★★★</span> <span class="reviews">4.9 &nbsp;•&nbsp; 431 Google reviews</span></div>
+    <div class="price" id="priceLine">$100.00</div>
+    <p class="sub">For baby showers, new babies, and new moms — sent by text in about a minute.</p>
+    <span class="pill">● Send by cell — use it in store or by phone</span>
+
+    <label>Amount</label>
+    <div class="amounts" id="amounts"></div>
+    <div class="customWrap" id="customWrap">
+      <label for="custom">Custom amount ($10–$1,000)</label>
+      <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 75">
+    </div>
+
+    <label for="to">To</label>
+    <input id="to" type="text" autocomplete="off" maxlength="60" placeholder="Their name">
+    <label for="message">Message — we'll send it with your gift</label>
+    <textarea id="message" maxlength="200" placeholder="Write your message, like: Mazal tov! Enjoy your new baby."></textarea>
+    <label for="from">From</label>
+    <input id="from" type="text" autocomplete="off" maxlength="60" placeholder="Your name">
+    <label for="cell">Recipient cell number</label>
+    <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="(718) 555-0123">
+    <p class="hint">No email needed. We text it to their cell.</p>
+    <label for="buyerCell">Your cell number</label>
+    <input id="buyerCell" type="tel" inputmode="tel" autocomplete="tel" placeholder="(718) 555-0123">
+    <p class="hint">For your receipt, and so we can reach you if needed.</p>
+    <label for="buyerEmail">Your email (optional)</label>
+    <input id="buyerEmail" type="email" inputmode="email" autocomplete="email" placeholder="Only if you want an email receipt">
+    <label>How do you want to pay?</label>
+    <div class="payOptions" id="payOptions">
+      <button type="button" data-method="card" class="picked">Card</button>
+      <button type="button" data-method="venmo">Venmo</button>
+      <button type="button" data-method="zelle">Zelle</button>
+    </div>
+    <p class="hint" id="payHint">Pay right here by card, Apple Pay, or Google Pay. No email needed.</p>
+  <div class="sendCol" style="margin-top:18px">
+    <div class="resumeBox" id="resumeBox"></div>
+    <div class="acctBox" id="acctBox"></div>
+    <div class="cardBox" id="cardBox"><div id="paymentElement"></div>
+      <div class="cardErr" id="cardErr"></div></div>
+    <div class="manualBox" id="manualBox"></div>
+    <div class="err" id="err"></div>
+    <button class="send" id="sendBtn" type="button">Send Gift Certificate &nbsp;→</button>
+    <p class="small">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Group gifts too</p>
+    <a class="multiLink" href="send.html?v=20261222d">Sending to more than one friend? Tap here</a>
+    <div class="result" id="result"></div>
+  </div>
+
+  </section>
+</main>
+
+
+<section class="accWrap" aria-label="Gift certificate details">
+  <details>
+    <summary>Description</summary>
+    <div class="accBody">
+      <p>A Baby Central gift certificate is an easy gift for a baby shower, a new baby, or a new mom. Send it by cell — no card to mail and no email needed.</p>
+      <p>Group gifts too: family and friends can chip in together for one bigger gift.</p>
+    </div>
+  </details>
+  <details open>
+    <summary>Using a gift certificate</summary>
+    <div class="accBody">
+      <p>Gift certificates can be spent in person at our Brooklyn store, 2436 McDonald Ave, on anything in the store.</p>
+      <p>Want to use it on an online order? Just give us a call at <a href="tel:+17183722229">718-372-2229</a> and we'll apply it for you.</p>
+      <p>There's no expiration date and no fees, so it can wait until baby arrives.</p>
+    </div>
+  </details>
+</section>
+<div class="stripes"></div>
+<script src="https://js.stripe.com/v3/"></script>
+<script src="config.js"></script>
+<script src="qrcode.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  var CFG = window.GIFT_CONFIG || {};
+  var amounts=[10,25,50,75,100,150,200,250,500];
+  var pickedAmount=100, customMode=false;
+  var picked=null;              // account chosen from search results
+  var payMethod="card";
+  var stripeJs=null, stripeElements=null, stripeElement=null;
+  var cardIntent=null, cardSnapshot=null;
+  var unpaidOrder=null;         // {code,method,snapshot,buyerPhone} pay-switch replace
+  var manualOrder=null;
+  var $=function(id){return document.getElementById(id)};
+  var digits=function(v){return String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"")};
+  var stripEmoji=function(t){return t.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu,"")};
+  function money(n){return "$"+Number(n||0).toLocaleString("en-US");}
+  function moneyC(c){return "$"+(c%100?(c/100).toFixed(2):c/100);}
+  function currentAmount(){
+    if(customMode){var v=parseInt($("custom").value,10);return isNaN(v)?0:v;}
+    return pickedAmount;
+  }
+  function showErr(msg){
+    var err=$("err");
+    if(!msg){err.classList.remove("show");err.textContent="";return;}
+    err.textContent=msg;err.classList.add("show");
+    err.scrollIntoView({behavior:"smooth",block:"center"});
+  }
+  async function api(action,body){
+    var r=await fetch(CFG.apiBase,{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(Object.assign({action:action},body))});
+    var d=await r.json().catch(function(){return{}});
+    if(!r.ok)throw new Error(d.error||"Something went wrong. Please call Baby Central at 718-372-2229.");
+    return d;
+  }
+  // ---- amount pills + live preview (approved design) ----
+  var box=$("amounts");
+  amounts.forEach(function(a){
+    var b=document.createElement("button");b.type="button";b.textContent="$"+a;b.dataset.amount=a;
+    if(a===pickedAmount)b.className="picked";
+    b.onclick=function(){pickedAmount=a;customMode=false;$("customWrap").classList.remove("show");mark();changed();};
+    box.appendChild(b);
+  });
+  var cb=document.createElement("button");cb.type="button";cb.textContent="Custom";cb.id="customBtn";
+  cb.onclick=function(){customMode=true;$("customWrap").classList.add("show");mark();$("custom").focus();changed();};
+  box.appendChild(cb);
+  function mark(){
+    Array.prototype.forEach.call(box.children,function(b){
+      b.classList.toggle("picked", customMode ? b.id==="customBtn" : Number(b.dataset.amount)===pickedAmount);
+    });
+  }
+  function updatePreview(){
+    var a=currentAmount();
+    $("pvAmount").textContent=a>0?money(a):"$—";
+    $("priceLine").textContent=a>0?money(a)+".00":"Choose an amount";
+    $("pvTo").textContent=$("to").value.trim()||"Their name";
+    $("pvMsg").textContent=$("message").value.trim()||"Your message here.";
+    $("pvFrom").textContent=$("from").value.trim()||"Your name";
+  }
+  // ---- pay method ----
+  Array.prototype.forEach.call($("payOptions").children,function(b){
+    b.onclick=function(){
+      payMethod=b.dataset.method;
+      Array.prototype.forEach.call($("payOptions").children,function(x){
+        x.classList.toggle("picked",x===b);});
+      if(payMethod!=="card"){$("cardBox").classList.remove("show");}
+      else if(cardIntent&&cardSnapshot===snapshot()){$("cardBox").classList.add("show");}
+      showErr("");updatePayLabel();
+    };
+  });
+  function venmoCents(){var c=currentAmount()*100;return c+Math.round(c*0.019)+10;}
+  function updatePayLabel(){
+    var a=currentAmount(), btn=$("sendBtn");
+    $("payHint").textContent = payMethod==="card"
+      ? "Pay right here by card, Apple Pay, or Google Pay. No email needed."
+      : payMethod==="venmo"
+      ? "Add 1.9% + $0.10 Venmo fees — "+money(a)+" gift = "+moneyC(venmoCents())+". Next screen shows the QR code."
+      : "No fee. Next screen shows the QR code — pay there, then tap I Paid.";
+    if(btn.disabled)return;
+    if(cardIntent&&cardSnapshot===snapshot()&&payMethod==="card")
+      btn.textContent="Pay "+cardIntent.amount+" now";
+    else if(picked&&$("confirm")&&$("confirm").checked)
+      btn.textContent = payMethod==="venmo" ? "Continue with Venmo — "+moneyC(venmoCents())
+        : payMethod==="zelle" ? "Continue with Zelle — "+money(a)
+        : "Pay "+money(a)+" securely";
+    else btn.textContent="Send Gift Certificate  →";
+  }
+  function snapshot(){
+    return JSON.stringify({token:picked?picked.selectionToken:"",
+      amountCents:currentAmount()*100,fromName:$("from").value.trim(),
+      message:$("message").value.trim(),recipientCell:digits($("cell").value),
+      buyerPhone:digits($("buyerCell").value),buyerEmail:$("buyerEmail").value.trim()});
+  }
+  function discardCard(){
+    cardIntent=null;cardSnapshot=null;stripeElements=null;
+    if(stripeElement){try{stripeElement.destroy();}catch(e){}stripeElement=null;}
+    $("paymentElement").innerHTML="";$("cardBox").classList.remove("show");
+    $("cardErr").style.display="none";
+  }
+  // Any gift change after the card boxes opened drops the stale intent;
+  // the unpaid order is superseded via replaceCode on the next tap.
+  function changed(){
+    showErr("");
+    updatePreview();
+    if(cardIntent&&cardSnapshot!==snapshot())discardCard();
+    updatePayLabel();
+  }
+  ["custom","to","message","from","buyerCell","buyerEmail"].forEach(function(id){
+    $(id).addEventListener("input",function(){
+      if(id==="message"){var t=stripEmoji($("message").value);
+        if(t!==$("message").value)$("message").value=t;}
+      changed();
+    });
+  });
+  // Changing the recipient cell means a different friend: search again.
+  $("cell").addEventListener("input",function(){
+    if(picked){picked=null;$("acctBox").classList.remove("show");$("acctBox").innerHTML="";}
+    changed();
+  });
+  // ---- validation ----
+  function validate(){
+    var a=currentAmount();
+    if(a<10||a>1000)return "Please choose an amount from $10 to $1,000.";
+    if(!$("to").value.trim())return "Please enter who it is to.";
+    if(!$("from").value.trim())return "Please enter who it is from.";
+    if(digits($("cell").value).length!==10)return "Please enter their full 10-digit cell number.";
+    if(digits($("buyerCell").value).length!==10)return "Please enter your full 10-digit cell number.";
+    var em=$("buyerEmail").value.trim();
+    if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))return "Please check your email, or leave it blank.";
+    return "";
+  }
+  // ---- find their account ----
+  async function searchCustomer(byName){
+    var btn=$("sendBtn");btn.disabled=true;btn.textContent="Finding their account…";
+    try{
+      var d=await api("search-customer", byName
+        ? {name:$("to").value.trim()} : {cell:digits($("cell").value)});
+      renderResults(d.customers||[]);
+    }catch(e){showErr(e.message);}
+    btn.disabled=false;updatePayLabel();
+  }
+  function renderResults(list){
+    picked=null;
+    var wrap=$("acctBox");wrap.innerHTML="";wrap.classList.add("show");
+    if(!list.length){
+      var nf=document.createElement("div");nf.className="notfound";
+      var h=document.createElement("p");h.className="acctTitle";h.textContent="Customer not found";
+      var p=document.createElement("p");
+      p.textContent="Please call or text Baby Central at 718-372-2229 and we will add them to our system. "+
+        "For a text, we will include their name and cell number:";
+      var actions=document.createElement("div");actions.className="nfActions";
+      var call=document.createElement("a");call.className="nfCall";
+      call.href="tel:+17183722229";call.textContent="Call Baby Central";
+      var text=document.createElement("a");text.className="nfText";
+      text.textContent="Text Baby Central";
+      text.href="sms:+17183722229?&body="+encodeURIComponent(
+        "Hi Baby Central, please add my friend to your system so I can send them a gift certificate. "+
+        "Name: "+$("to").value.trim()+". Cell: "+digits($("cell").value)+".");
+      var byName=document.createElement("button");byName.type="button";byName.className="nfName";
+      byName.textContent="Search by their name instead";
+      byName.onclick=function(){
+        if($("to").value.trim().split(/\s+/).filter(function(x){return x.length>=2}).length<2)
+          return showErr("Please enter their first and last name above, then tap Search by name.");
+        showErr("");searchCustomer(true);
+      };
+      actions.append(call,text,byName);nf.append(h,p,actions);wrap.appendChild(nf);
+      wrap.scrollIntoView({behavior:"smooth",block:"center"});
+      return;
+    }
+    var t=document.createElement("p");t.className="acctTitle";
+    t.textContent=list.length>1
+      ? "More than one account shows. Tap the right account:"
+      : "Tap the right account:";
+    wrap.appendChild(t);
+    list.forEach(function(c){
+      var b=document.createElement("button");b.type="button";b.className="acct";
+      b.append(document.createTextNode(c.displayName));
+      var sm=document.createElement("small");
+      var where=[c.city,c.state].filter(Boolean).join(", ");
+      sm.textContent=[where,c.phoneLast4?("cell ending "+c.phoneLast4):"no cell on file"]
+        .filter(Boolean).join(" · ");
+      b.appendChild(sm);
+      b.onclick=function(){
+        picked=c;
+        Array.prototype.forEach.call(wrap.querySelectorAll(".acct"),function(x){
+          x.classList.remove("picked");});
+        b.classList.add("picked");
+        $("confirmText").textContent="This is the right customer: "+c.displayName+
+          (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
+        $("confirmWrap").classList.remove("hidden");
+        var gl=$("groupLink");
+        gl.href="group.html?v=20261223done#sel="+encodeURIComponent(c.selectionToken);
+        gl.classList.remove("hidden");
+        showErr("");updatePayLabel();
+        $("confirmWrap").scrollIntoView({behavior:"smooth",block:"center"});
+      };
+      wrap.appendChild(b);
+    });
+    var cw=document.createElement("div");cw.id="confirmWrap";cw.className="hidden";
+    var lab=document.createElement("label");lab.className="confirmLab";lab.id="confirmLabel";
+    var chk=document.createElement("input");chk.type="checkbox";chk.id="confirm";
+    chk.onchange=updatePayLabel;
+    var span=document.createElement("span");span.id="confirmText";
+    span.textContent="This is the right customer.";
+    lab.append(chk,span);cw.appendChild(lab);wrap.appendChild(cw);
+    var gl=document.createElement("a");gl.id="groupLink";gl.className="groupLink hidden";
+    gl.textContent="Start a group gift instead — friends & family chip in →";
+    gl.onclick=function(){
+      try{sessionStorage.setItem("bc_gift_carry_v1",JSON.stringify({v:1,ts:Date.now(),
+        amountCents:currentAmount()*100,name:$("from").value.trim(),
+        phone:digits($("buyerCell").value),email:$("buyerEmail").value.trim(),
+        message:$("message").value.trim()}));}catch(e){}
+    };
+    wrap.appendChild(gl);
+    wrap.scrollIntoView({behavior:"smooth",block:"center"});
+  }
+  // ---- create order + pay ----
+  function payload(){
+    return {selectionToken:picked?picked.selectionToken:"",
+      amountCents:currentAmount()*100,fromName:$("from").value.trim(),
+      message:$("message").value.trim(),buyerName:$("from").value.trim(),
+      buyerPhone:digits($("buyerCell").value),buyerEmail:$("buyerEmail").value.trim(),
+      recipientCell:digits($("cell").value),confirmRecipient:true};
+  }
+  $("sendBtn").onclick=async function(){
+    showErr("");
+    if(payMethod==="card"&&cardIntent){
+      if(cardSnapshot!==snapshot())discardCard();
+      else return confirmCardPay();
+    }
+    var msg=validate();if(msg)return showErr(msg);
+    if(!picked)return searchCustomer(false);
+    if(!$("confirm")||!$("confirm").checked)
+      return showErr("Please tap the right account and check the box that this is the right customer.");
+    // Same gift + same method already created: show the same QR again.
+    if(payMethod!=="card"&&unpaidOrder&&unpaidOrder.method===payMethod&&
+       unpaidOrder.snapshot===snapshot()&&manualOrder&&manualOrder.code===unpaidOrder.code)
+      return showManual(manualOrder);
+    var btn=$("sendBtn");btn.disabled=true;
+    btn.textContent=payMethod==="card"?"Opening card pay…":"One moment…";
+    // Pay-switch: supersede the unpaid order (token already consumed).
+    // Only when the buyer cell is unchanged — backend requires it.
+    var replace=(unpaidOrder&&unpaidOrder.buyerPhone===digits($("buyerCell").value))
+      ? {replaceCode:unpaidOrder.code} : {};
+    if(unpaidOrder&&!replace.replaceCode){
+      picked=null;$("acctBox").classList.remove("show");$("acctBox").innerHTML="";
+      btn.disabled=false;updatePayLabel();
+      return showErr("Your cell number changed. Please tap Send again to find their account.");
+    }
+    try{
+      if(payMethod!=="card"){
+        var d=await api("create-manual",Object.assign(payload(),replace,{paymentMethod:payMethod}));
+        btn.disabled=false;showManual(d);return;
+      }
+      var d2=await api("create-payment-intent",Object.assign(payload(),replace));
+      btn.disabled=false;mountCard(d2);
+    }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
+  };
+  function mountCard(d){
+    cardIntent=d;cardSnapshot=snapshot();
+    unpaidOrder={code:d.code,method:"card",snapshot:cardSnapshot,
+      buyerPhone:digits($("buyerCell").value)};
+    $("cardBox").classList.add("show");
+    if(!window.Stripe||!d.publishableKey||!d.clientSecret){
+      $("paymentElement").innerHTML="<strong>Card pay is not available right now.</strong><br>"+
+        "Please choose Venmo or Zelle above, or call Baby Central at 718-372-2229.";
+      updatePayLabel();$("cardBox").scrollIntoView({behavior:"smooth",block:"center"});return;
+    }
+    stripeJs=Stripe(d.publishableKey);
+    stripeElements=stripeJs.elements({clientSecret:d.clientSecret,
+      appearance:{theme:"stripe",variables:{
+        fontFamily:'-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif',
+        fontSizeBase:"16px"}}});
+    if(stripeElement){try{stripeElement.destroy();}catch(e){}}
+    $("paymentElement").innerHTML="";
+    stripeElement=stripeElements.create("payment",{wallets:{applePay:"auto",googlePay:"auto"}});
+    stripeElement.mount("#paymentElement");
+    updatePayLabel();
+    $("cardBox").scrollIntoView({behavior:"smooth",block:"center"});
+  }
+  async function confirmCardPay(){
+    var btn=$("sendBtn");btn.disabled=true;btn.textContent="Paying… please wait";
+    $("cardErr").style.display="none";
+    try{
+      var res=await stripeJs.confirmPayment({elements:stripeElements,
+        redirect:"if_required",
+        confirmParams:{return_url:location.origin+location.pathname+
+          "?paid="+encodeURIComponent(cardIntent.code),
+          payment_method_data:{billing_details:{name:$("from").value.trim(),
+            phone:digits($("buyerCell").value)}}}});
+      if(res.error){
+        var ce=$("cardErr");
+        ce.textContent=res.error.message||"Your card was not accepted. Please check it and try again.";
+        ce.style.display="block";btn.disabled=false;updatePayLabel();return;
+      }
+      if(res.paymentIntent&&res.paymentIntent.status==="succeeded"){
+        var code=cardIntent.code;discardCard();pollDone(code);return;
+      }
+      btn.disabled=false;updatePayLabel();
+    }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
+  }
+  async function pollDone(code){
+    for(var i=0;i<10;i++){
+      try{var d=await api("gift-status",{code:code});showDone(d);
+        if(d.status==="fulfilled")return;}catch(e){}
+      await new Promise(function(r){setTimeout(r,3000);});
+    }
+  }
+  function showDone(d){
+    var r=$("result");r.innerHTML="";
+    var h=document.createElement("b");h.textContent="Thank you! ";
+    var p=document.createElement("span");
+    p.textContent=d.status==="fulfilled"
+      ? d.amount+" from "+d.fromName+" is now in "+d.recipientFirstName+
+        "'s Baby Central account."+(d.textSent?" We texted them.":"")
+      : "Your payment went through. We are adding "+d.amount+" to "+
+        d.recipientFirstName+"'s account now — gift "+d.code+".";
+    var again=document.createElement("a");again.href=location.pathname;
+    again.textContent="Send another gift";again.className="groupLink";
+    again.style.display="block";
+    r.append(h,p,again);r.classList.add("show");
+    r.scrollIntoView({behavior:"smooth",block:"center"});
+  }
+  // ---- Venmo / Zelle QR (same as send.html) ----
+  var PENDING_KEY="bc_pending_manual_giftcert_v1";
+  function savePending(d){try{sessionStorage.setItem(PENDING_KEY,JSON.stringify({
+    code:d.code,amount:d.amount,paymentAmount:d.paymentAmount,
+    paymentMethod:d.paymentMethod,phone:digits($("buyerCell").value),ts:Date.now()}));}catch(e){}}
+  function clearPending(){try{sessionStorage.removeItem(PENDING_KEY);}catch(e){}
+    $("resumeBox").classList.remove("show");}
+  function showManual(d){
+    manualOrder=d;savePending(d);
+    unpaidOrder={code:d.code,method:d.paymentMethod,snapshot:snapshot(),
+      buyerPhone:digits($("buyerCell").value)};
+    var box=$("manualBox");box.innerHTML="";box.classList.add("show");
+    var h=document.createElement("h3");
+    h.textContent="Pay with "+(d.paymentMethod==="venmo"?"Venmo":"Zelle");
+    var amt=document.createElement("p");amt.className="mAmt";
+    amt.textContent="Send "+d.paymentAmount;
+    box.append(h,amt);
+    var amtStr=(parseFloat(String(d.paymentAmount).replace(/[^0-9.]/g,""))||0).toFixed(2);
+    var venmoUrl="https://venmo.com/babycentral?txn=pay&amount="+amtStr+
+      "&note="+encodeURIComponent(d.code);
+    if(d.paymentMethod==="venmo"&&window.QRCode){
+      var qr=document.createElement("div");
+      qr.style.display="flex";qr.style.justifyContent="center";
+      box.appendChild(qr);
+      new QRCode(qr,{text:venmoUrl,width:260,height:260,correctLevel:QRCode.CorrectLevel.M});
+    }else{
+      var img=document.createElement("img");
+      img.src=d.paymentMethod==="venmo"?"venmo-qr.png":"zelle-qr.png";
+      img.alt=(d.paymentMethod==="venmo"?"Venmo":"Zelle")+" QR code";
+      box.appendChild(img);
+    }
+    var handle=document.createElement("p");
+    handle.innerHTML=d.paymentMethod==="venmo"
+      ? "@babycentral<br><strong>Includes 1.9% + $0.10 Venmo fees. Gift amount: "+d.amount+"</strong>"
+      : "info@babycentralny.com<br><strong>No fee. Type the amount above, and write the gift code below in the memo.</strong>";
+    var code=document.createElement("p");code.className="mCode";code.textContent=d.code;
+    box.append(handle,code);
+    if(d.paymentMethod==="venmo"){
+      var open=document.createElement("a");open.className="mBtn secondary";
+      open.href=venmoUrl;open.target="_blank";open.rel="noopener";
+      open.textContent="Open Venmo — amount filled in";box.appendChild(open);
+    }
+    var paid=document.createElement("button");paid.type="button";paid.className="mBtn";
+    paid.textContent="I Paid — Send to Store";
+    paid.onclick=function(){claimManual(d,digits($("buyerCell").value),paid);};
+    var back=document.createElement("button");back.type="button";back.className="mBtn secondary";
+    back.textContent="Back — change payment";
+    back.onclick=function(){box.classList.remove("show");updatePayLabel();
+      $("payOptions").scrollIntoView({behavior:"smooth",block:"center"});};
+    box.append(paid,back);
+    box.scrollIntoView({behavior:"smooth",block:"center"});
+  }
+  async function claimManual(d,phone,btn){
+    if(btn){btn.disabled=true;btn.textContent="Sending to store…";}
+    try{
+      await api("manual-claim",{code:d.code,buyerPhone:phone});
+      clearPending();unpaidOrder=null;manualOrder=null;
+      $("manualBox").classList.remove("show");
+      var r=$("result");r.innerHTML="";
+      var h=document.createElement("b");h.textContent="Thank you! ";
+      var p=document.createElement("span");
+      p.textContent="We sent gift "+d.code+" to the store. Staff will check your "+
+        (d.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment, then add "+d.amount+
+        " to your friend's Baby Central account and text them.";
+      var again=document.createElement("a");again.href=location.pathname;
+      again.textContent="Send another gift";again.className="groupLink";
+      again.style.display="block";
+      r.append(h,p,again);r.classList.add("show");
+      r.scrollIntoView({behavior:"smooth",block:"center"});
+    }catch(e){showErr(e.message);
+      if(btn){btn.disabled=false;btn.textContent="I Paid — Send to Store";}}
+  }
+  // Resume an unpaid Venmo/Zelle after a bank-app switch / reload.
+  (function(){
+    var c=null;
+    try{var raw=sessionStorage.getItem(PENDING_KEY);
+      if(raw){c=JSON.parse(raw);
+        if(!c||!c.code||Date.now()-(c.ts||0)>24*3600_000)c=null;}}catch(e){}
+    if(!c)return;
+    var box=$("resumeBox");box.classList.add("show");
+    var p=document.createElement("p");p.style.margin="0";
+    p.textContent="You started a "+(c.paymentMethod==="venmo"?"Venmo":"Zelle")+
+      " payment of "+(c.paymentAmount||c.amount)+" (code "+c.code+
+      "). If you paid, tap I Paid so the store can check it.";
+    var paid=document.createElement("button");paid.type="button";paid.className="rPaid";
+    paid.textContent="I Paid — Send to Store";
+    paid.onclick=function(){claimManual(c,c.phone,paid);};
+    var no=document.createElement("button");no.type="button";no.className="rNo";
+    no.textContent="I did not pay — remove this";
+    no.onclick=function(){clearPending();};
+    box.append(p,paid,no);
+  })();
+  // Return from Stripe redirect (Apple Pay / bank auth).
+  (function(){
+    var q=new URLSearchParams(location.search);
+    if(q.has("cancelled"))showErr("Payment was cancelled. No money was taken.");
+    var code=q.get("paid");if(code)pollDone(code);
+  })();
+  updatePreview();updatePayLabel();
+})();
+</script>
+</body>
+</html>
