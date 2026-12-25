@@ -14,7 +14,7 @@
    guard = no loop). QR/plain links stay valid: they land here and
    self-bust. Bump CURRENT with every publish. */
 (function(){
-  var CURRENT='20261223b';
+  var CURRENT='20261225baby';
   try{
     var u=new URL(location.href);
     if(u.searchParams.get('v')!==CURRENT && sessionStorage.getItem('bcBirthBust')!==CURRENT){
@@ -31,7 +31,7 @@
   });
 })();
 </script>
-<!-- BABY gift card, birth date MM-DD-YYYY v=20261223b -->
+<!-- BABY gift card, birth date MM-DD-YYYY v=20261225baby -->
 <title>We Had Our Baby! — Baby Central</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
@@ -122,23 +122,6 @@
   @media(max-width:380px){.gift{min-height:277px}#giftText{min-height:88px}}
   @media(max-width:340px){.gift{min-height:324px}.gift b{min-height:141px}#giftText{min-height:110px}}
   @media(prefers-reduced-motion:reduce){#friendFields,#parentConfirmWrap,#tvWrap,#whatsappWrap,#welcomeWrap{transition:none}}
-
-  /* SAMPLE Dec 23 2026: WhatsApp join box ONLY on congratulations (thanks) page */
-  .wajoin{background:#e9f9ef;border:3px solid #25d366;border-radius:18px;padding:18px 16px 16px;margin:18px 0 4px;text-align:center}
-  .wajoin h2{font-size:25px;line-height:1.15;color:#063b2a;display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap}
-  .wajoin p{font-size:16.5px;color:#33513f;line-height:1.45;margin:9px 0 14px}
-  .wajoin .wa{margin-top:0;font-size:20px;padding:16px 12px;box-shadow:0 8px 20px rgba(37,211,102,.35)}
-  .wajoin small{display:block;color:#5b6b87;font-size:13.5px;margin-top:9px;line-height:1.4}
-  .wa-ic{width:34px;height:34px;flex:0 0 auto}
-  #thanks .wajoin h2{font-size:22px;flex-wrap:nowrap}
-
-  /* SAMPLE Dec 23 2026: simple WhatsApp box on form page too */
-  .waform{display:flex;align-items:center;gap:12px;background:#e9f9ef;border:2px solid #25d366;border-radius:16px;padding:13px 14px;margin:16px 0 2px;text-align:left}
-  .waform .wa-ic{width:38px;height:38px}
-  .waform .t{flex:1;min-width:0}
-  .waform b{display:block;font-size:18px;color:#063b2a;line-height:1.2}
-  .waform span{display:block;font-size:14.5px;color:#33513f;line-height:1.35;margin-top:2px}
-  .waform a{flex:0 0 auto;background:#25d366;color:#fff;font-weight:800;font-size:16px;text-decoration:none;border-radius:999px;padding:11px 18px;box-shadow:0 5px 14px rgba(37,211,102,.35)}
 </style>
 </head>
 <body>
@@ -156,14 +139,7 @@
         <button type="button" class="choice" id="whoFriend" onclick="pickWho('friend')">I am a friend</button>
       </div>
       <div class="gift" id="giftBox"><b><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="8" width="18" height="4" rx="1" fill="#e85d92"/><rect x="5" y="12" width="14" height="9" rx="1" fill="#f7a8c4"/><rect x="11" y="8" width="2" height="13" fill="#f9d976"/><path d="M12 8c-4 0-5-1.2-5-2.6C7 3.9 8.2 3 9.4 3.6 11 4.4 12 8 12 8zm0 0c4 0 5-1.2 5-2.6 0-1.5-1.2-2.4-2.4-1.8C13 4.4 12 8 12 8z" fill="#2f9be8"/></svg><span id="giftTitle">Tell us your baby arrived and get a<br>FREE $10 gift card!</span></b>
-      <p id="giftText">For babies born in the last 30 days. Twins get $20. For parents only. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.</p></div>
-
-      <div class="waform" id="waFormBox">
-        <svg class="wa-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#25d366"/><path d="M12 5.2a6.6 6.6 0 0 0-5.6 10L5.2 18.8l3.7-1.2A6.6 6.6 0 1 0 12 5.2z" fill="#fff"/><path d="M9.6 8.6c.2-.4.5-.5.8-.5h.6c.3 0 .5.2.6.5l.3 1.1c.1.3 0 .5-.2.8l-.4.5c.5 1 1.3 1.8 2.3 2.3l.5-.4c.3-.2.5-.3.8-.2l1.1.3c.3.1.5.3.5.6v.6c0 .3-.2.6-.6.8-2.9.8-6.9-3.2-6.1-6.1 0-.2.1-.3.2-.3z" fill="#128c4a"/></svg>
-        <div class="t"><b>See who had a baby!</b><span>Follow <b style="display:inline;font-size:14.5px">Baby Central Babies</b> on WhatsApp.</span></div>
-        <a href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow</a>
-      </div>
-
+      <p id="giftText">Twins get $20. For parents only. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.</p></div>
       <label for="parent">Parents' names</label>
       <input id="parent" type="text" placeholder="Both parents' names" autocomplete="name">
       <label for="cell" id="cellLabel">Cell number</label>
@@ -176,6 +152,7 @@
       </div>
       <label for="baby">Baby's name (Optional)</label>
       <input id="baby" type="text" placeholder="Baby's name">
+      <label class="check" style="margin-top:10px"><input id="babyNotGiven" type="checkbox" onchange="document.getElementById('baby').disabled=this.checked;if(this.checked)document.getElementById('baby').value=''"><span>Baby Name Not Given yet</span></label>
       <label>Boy, girl, or twins?</label>
       <div class="choices" id="mainChoices">
         <button type="button" class="choice boy" data-kind="boy" onclick="pick(this)"><span class="heart blue" aria-hidden="true"></span>Boy</button>
@@ -190,7 +167,7 @@
       <button type="button" class="twin-back" id="twinBack" onclick="resetKind()">← Change — back to Boy / Girl / Twins</button>
       <label for="date">Birth date</label>
       <input id="date" type="text" placeholder="MM-DD-YYYY" inputmode="numeric" autocomplete="bday" maxlength="10" pattern="[0-9]{2}-[0-9]{2}-[0-9]{4}" aria-describedby="dateHint">
-      <p id="dateHint" style="color:#5b6b87;font-size:15px;margin-top:7px">Example: 12-24-2026. For babies born in the last 30 days.</p>
+      <p id="dateHint" style="color:#5b6b87;font-size:15px;margin-top:7px">Example: 12-24-2026</p>
       <label class="check" id="parentConfirmWrap"><input id="parentConfirm" type="checkbox"><span><b>I am the parent.</b> The welcome gift card goes to the parents only, matched by name + cell number.</span></label>
       <label class="check" id="tvWrap"><input id="tv" type="checkbox" checked><span>Put our baby on the Babies TV board in the store</span></label>
       <label class="check" id="whatsappWrap" style="background:#f0fdf4;border-color:#a8dfc5"><input id="whatsapp" type="checkbox"><span>Yes — post our baby announcement on the Baby Central WhatsApp Channel<br><small style="color:#5b6b87">Only if checked. Names only. Your phone number is never shown.</small></span></label>
@@ -206,16 +183,11 @@
       of $100 or more, within 60 days. Cannot be combined with other offers.</div>
       <div id="friendGiftBtns" style="display:none;margin-top:18px">
         <p style="font-weight:800;font-size:18px;margin:0 0 10px">Want to send the parents a gift too?</p>
-        <a class="wa" id="friendGroupBtn" href="send.html?v=20261223b&gift=group" style="background:#e4dcfb;color:#3b2166;border:2px solid #b7a6ea"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.2" fill="#6d4fc2"/><path d="M2.5 20c.6-3.4 3.2-5 6.5-5s5.9 1.6 6.5 5z" fill="#6d4fc2"/><circle cx="17" cy="9" r="2.6" fill="#e75480"/><path d="M16 15.2c2.8.2 4.8 1.7 5.4 4.8h-4.2c-.3-2-1-3.6-2.2-4.7z" fill="#e75480"/></svg> Start Group Gift for the parents</a>
-        <a class="wa" id="friendSingleBtn" href="send.html?v=20261223b&gift=single" style="background:#fbd3e0;color:#6b1837;border:2px solid #efa8c2;margin-top:10px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="8" width="18" height="4" rx="1" fill="#c73a6b"/><rect x="5" y="12" width="14" height="9" rx="1" fill="#fff"/><rect x="11" y="8" width="2" height="13" fill="#f0c94e"/><path d="M12 8c-4 0-5-1.2-5-2.6C7 3.9 8.2 3 9.4 3.6 11 4.4 12 8 12 8zm0 0c4 0 5-1.2 5-2.6 0-1.5-1.2-2.4-2.4-1.8C13 4.4 12 8 12 8z" fill="#c73a6b"/></svg> Send gift myself</a>
+        <a class="wa" id="friendGroupBtn" href="send.html?v=20261225baby&gift=group" style="background:#e4dcfb;color:#3b2166;border:2px solid #b7a6ea"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.2" fill="#6d4fc2"/><path d="M2.5 20c.6-3.4 3.2-5 6.5-5s5.9 1.6 6.5 5z" fill="#6d4fc2"/><circle cx="17" cy="9" r="2.6" fill="#e75480"/><path d="M16 15.2c2.8.2 4.8 1.7 5.4 4.8h-4.2c-.3-2-1-3.6-2.2-4.7z" fill="#e75480"/></svg> Start Group Gift for the parents</a>
+        <a class="wa" id="friendSingleBtn" href="send.html?v=20261225baby&gift=single" style="background:#fbd3e0;color:#6b1837;border:2px solid #efa8c2;margin-top:10px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="8" width="18" height="4" rx="1" fill="#c73a6b"/><rect x="5" y="12" width="14" height="9" rx="1" fill="#fff"/><rect x="11" y="8" width="2" height="13" fill="#f0c94e"/><path d="M12 8c-4 0-5-1.2-5-2.6C7 3.9 8.2 3 9.4 3.6 11 4.4 12 8 12 8zm0 0c4 0 5-1.2 5-2.6 0-1.5-1.2-2.4-2.4-1.8C13 4.4 12 8 12 8z" fill="#c73a6b"/></svg> Send gift myself</a>
         <p class="small">We fill in the parents for you when we can — just tap the right account.</p>
       </div>
-      <div class="wajoin" style="text-align:center">
-        <h2><svg class="wa-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#25d366"/><path d="M12 5.2a6.6 6.6 0 0 0-5.6 10L5.2 18.8l3.7-1.2A6.6 6.6 0 1 0 12 5.2z" fill="#fff"/><path d="M9.6 8.6c.2-.4.5-.5.8-.5h.6c.3 0 .5.2.6.5l.3 1.1c.1.3 0 .5-.2.8l-.4.5c.5 1 1.3 1.8 2.3 2.3l.5-.4c.3-.2.5-.3.8-.2l1.1.3c.3.1.5.3.5.6v.6c0 .3-.2.6-.6.8-2.9.8-6.9-3.2-6.1-6.1 0-.2.1-.3.2-.3z" fill="#128c4a"/></svg><span>See your baby posted!</span></h2>
-        <p>Follow <b>Baby Central Babies</b> on WhatsApp so you see your announcement — and see who else had a baby.<br>Only Baby Central posts. No one can see your number.</p>
-        <a class="wa" href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow on WhatsApp</a>
-        <small>Tap the green button, then tap Follow in WhatsApp. That's it.</small>
-      </div>
+      <a class="wa" href="https://whatsapp.com/channel/0029Vb9SorGFcovzpf9kpQ1i" target="_blank" rel="noopener">Follow Baby Central Babies on WhatsApp</a>
       <button class="again" onclick="back()">← Back to the form</button>
     </div>
   </div>
@@ -233,7 +205,7 @@ function pickWho(w){submittedBy=w;var friend=w==='friend';
  document.getElementById('cell').placeholder=friend?"Parents' cell number (optional)":"Your cell number";
  document.getElementById('mainHeading').textContent=friend?'My Friend Had a Baby!':'We Had Our Baby!';
  document.getElementById('giftTitle').innerHTML=friend?"Tell us your Friends baby arrived and get a<br>FREE $5 gift card<br>And parents will get a FREE $10 Gift card":"Tell us your baby arrived and get a<br>FREE $10 gift card!";
- document.getElementById('giftText').textContent=friend?"For babies born in the last 30 days. Twins get $20. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.":"For babies born in the last 30 days. Twins get $20. For parents only. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.";}
+ document.getElementById('giftText').textContent=friend?"Twins get $20. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.":"Twins get $20. For parents only. Use on a purchase of $100 or more within 60 days. Cannot be combined with other offers.";}
 function showTwins(){document.getElementById('mainChoices').classList.add('twins-open');
  document.getElementById('twinChoices').style.display='grid';document.getElementById('twinBack').style.display='block'}
 function resetKind(){kind="";twinsOpen=false;document.getElementById('mainChoices').classList.remove('twins-open');
@@ -249,7 +221,7 @@ function pick(btn){var k=btn.dataset.kind;
  document.getElementById('twinChoices').style.display='none';document.getElementById('twinBack').style.display='none';
  document.querySelectorAll('.choice').forEach(function(b){b.classList.remove('on')});btn.classList.add('on')}
 function showErr(m){var e=document.getElementById('err');e.textContent=m;e.style.display='block';e.scrollIntoView({behavior:'smooth',block:'center'})}
-var PAGE_VERSION='20261223b';
+var PAGE_VERSION='20261225baby';
 function formatBirthDate(value){
   var raw=String(value||'').trim();
   var iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -268,8 +240,6 @@ function parseBirthDate(value,now){
     return{error:'Please enter a real birth date as MM-DD-YYYY. Example: 12-24-2026.'};
   var today=now?new Date(now):new Date();today.setHours(23,59,59,999);
   if(d>today)return{error:'Birth date cannot be in the future. Please check the date.'};
-  var oldest=new Date(today);oldest.setDate(oldest.getDate()-30);oldest.setHours(0,0,0,0);
-  if(d<oldest)return{error:'This is for babies born in the last 30 days. Please check the birth date.'};
   return{iso:m[3]+'-'+m[1]+'-'+m[2]};
 }
 document.getElementById('date').addEventListener('input',function(){this.value=formatBirthDate(this.value)});
@@ -279,7 +249,7 @@ async function sendIt(){
   var friendName=document.getElementById('friendName').value.trim();
   var friendCell=document.getElementById('friendCell').value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
   var isFriend=submittedBy==='friend';
-  var baby=document.getElementById('baby').value.trim();
+  var baby=document.getElementById('babyNotGiven').checked?'Baby Name Not Given yet':document.getElementById('baby').value.trim();
   var parsedDate=parseBirthDate(document.getElementById('date').value);
   var date=parsedDate.iso||'';
   if(!submittedBy)return showErr('Please choose: I am the parent, or I am a friend.');
@@ -301,8 +271,8 @@ async function sendIt(){
       document.getElementById('thanksText').innerHTML='We got the happy news.<br>Our staff has been notified.<br>Staff will call the parents to confirm before posting. Thank you for posting for them! <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#f06ba8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg> <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#2f9be8" d="M12 20.7C6.4 16.9 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.3.9 4.4 2.3C13.1 5.9 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7-9 10.8z"/></svg>';
       var findQ=cell?('find='+encodeURIComponent(cell)):('findName='+encodeURIComponent(parent));
       var fromQ='&from='+encodeURIComponent(friendName)+'&fromCell='+encodeURIComponent(friendCell);
-      document.getElementById('friendGroupBtn').href='send.html?v=20261223b&gift=group&'+findQ+fromQ;
-      document.getElementById('friendSingleBtn').href='send.html?v=20261223b&gift=single&'+findQ+fromQ;
+      document.getElementById('friendGroupBtn').href='send.html?v=20261225baby&gift=group&'+findQ+fromQ;
+      document.getElementById('friendSingleBtn').href='send.html?v=20261225baby&gift=single&'+findQ+fromQ;
       document.getElementById('friendGiftBtns').style.display='block';}
     document.getElementById('form').style.display='none';document.getElementById('thanks').style.display='block';window.scrollTo(0,0);
   }catch(e){showErr(e.message||'Something went wrong. Please try again.')}
