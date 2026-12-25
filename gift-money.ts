@@ -2427,7 +2427,12 @@ const groupCode = () => "GG-" + [...crypto.getRandomValues(new Uint8Array(8))]
   .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("");
 const contribCode = () => "GC-" + [...crypto.getRandomValues(new Uint8Array(6))]
   .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("");
-const GROUP_MIN_GOAL = 2500, GROUP_MAX_GOAL = 100000, GROUP_MIN_CHIP = 1000;
+const GROUP_MIN_GOAL = 1000, GROUP_MAX_GOAL = 100000, GROUP_MIN_CHIP = 1000;
+// Mike Dec 25 2026: group amounts = same list as single gift
+// (from $10). Goals under $20 take $5 chips so 2 people can
+// still finish them ($10 goal = $5 + $5); else $10 min chip.
+const groupMinChipCents = (goalCents: number) =>
+  goalCents < 2000 ? 500 : GROUP_MIN_CHIP;
 
 async function groupRows(groupId: string) {
   const { data } = await db.from("gift_group_contributions").select("*")
@@ -2488,7 +2493,7 @@ async function completeGroup(groupId: string, closedBy: string): Promise<void> {
   // Close Now (closedBy = staff name) may still deposit collected.
   if ((closedBy === "goal" || closedBy === "deadline") &&
       paidContributorKeys(rows).size < 2) return;
-  if (collected < GROUP_MIN_CHIP) {
+  if (collected < groupMinChipCents(group.goal_cents)) {
     if (closedBy !== "goal") {
       await db.from("gift_groups").update({ status: "expired", closed_by: closedBy,
         completed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
@@ -2735,8 +2740,6 @@ async function groupChip(req: Request, b: any, ip: string) {
   if (!name || phone.length !== 10)
     return fail(req, "Please enter your name and your 10-digit cell number.");
   if (email && !isEmail(email)) return fail(req, "Please check your email, or leave it blank.");
-  if (amountCents < GROUP_MIN_CHIP)
-    return fail(req, `Please chip in ${money(GROUP_MIN_CHIP)} or more.`);
   const group = await loadGroup(clean(b.code, 20).toUpperCase());
   if (!group) return fail(req, "Group gift not found.", 404);
   if (group.archived_at)
@@ -2747,6 +2750,8 @@ async function groupChip(req: Request, b: any, ip: string) {
     return fail(req, "This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.", 409);
   if (fresh.status !== "open")
     return fail(req, "This group gift is already complete. Thank you!");
+  if (amountCents < groupMinChipCents(fresh.goal_cents))
+    return fail(req, `Please chip in ${money(groupMinChipCents(fresh.goal_cents))} or more.`);
   const rows = await groupRows(group.id);
   // Reserve room for chips already started (card <70 min, manual
   // pending) so two people cannot overfund past the goal — except
@@ -2766,9 +2771,9 @@ async function groupChip(req: Request, b: any, ip: string) {
   const paidKeys = paidContributorKeys(rows);
   const wouldBePeople = new Set([...paidKeys, phone]).size;
   if (groupCollected(rows) + amountCents >= fresh.goal_cents && wouldBePeople < 2) {
-    const maxAlone = remaining - GROUP_MIN_CHIP;
-    return fail(req, maxAlone >= GROUP_MIN_CHIP
-      ? `${GROUP_NEEDS_TWO} You can chip in up to ${money(maxAlone)} now and leave at least ${money(GROUP_MIN_CHIP)} for another person.`
+    const maxAlone = remaining - groupMinChipCents(fresh.goal_cents);
+    return fail(req, maxAlone >= groupMinChipCents(fresh.goal_cents)
+      ? `${GROUP_NEEDS_TWO} You can chip in up to ${money(maxAlone)} now and leave at least ${money(groupMinChipCents(fresh.goal_cents))} for another person.`
       : GROUP_NEEDS_TWO);
   }
   if (amountCents > remaining)
