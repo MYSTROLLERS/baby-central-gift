@@ -157,9 +157,9 @@ details .accBody a{color:#c2185b;font-weight:700}
     <div class="howSteps">
       <div class="howStep s1">
         <div class="howNum" aria-hidden="true">1</div>
-        <div><h4>Pick an amount</h4>
-        <p>Anywhere from $10 to $1,000. Choose a set amount or enter your own.</p>
-        <span class="howPill">● $10 to start</span></div>
+        <div><h4 id="howAmountTitle">Pick an amount</h4>
+        <p id="howAmountText">Anywhere from $10 to $1,000. Choose a set amount or enter your own.</p>
+        <span class="howPill" id="howAmountPill">● $100</span></div>
       </div>
       <div class="howStep s2">
         <div class="howNum" aria-hidden="true">2</div>
@@ -371,6 +371,8 @@ details .accBody a{color:#c2185b;font-weight:700}
       b.querySelector(".badge").textContent=pair[1]?"PICKED":"NOT PICKED";
     });
     $("amountLabel").textContent=on?"Group goal amount":"Amount";
+    $("howAmountTitle").textContent=on?"Pick a goal":"Pick an amount";
+    $("howAmountText").textContent=on?"The total you want to collect together \u2014 not what you pay alone.":"Anywhere from $10 to $1,000. Choose a set amount or enter your own.";
     $("goalHint").classList.toggle("hidden",!on);
     $("customLabel").textContent=on?"Custom goal ($25–$1,000)":"Custom amount ($10–$1,000)";
     $("groupSteps").classList.toggle("hidden",!on);
@@ -389,6 +391,8 @@ details .accBody a{color:#c2185b;font-weight:700}
     var a=currentAmount();
     $("pvAmount").textContent=a>0?money(a):"$—";
     $("priceLine").textContent=a>0?money(a)+".00":"Choose an amount";
+    // Mike Dec 25: step-1 pill just writes the amount chosen.
+    $("howAmountPill").textContent=a>0?"\u25cf "+money(a):"\u25cf "+(groupMode?"Pick a goal":"Pick an amount");
     $("pvTo").textContent=$("to").value.trim()||"Their name";
     $("pvMsg").textContent=$("message").value.trim()||"Your message here.";
     $("pvFrom").textContent=$("from").value.trim()||"Your name";
@@ -744,7 +748,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225groupdirect2&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225chosenamt&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
