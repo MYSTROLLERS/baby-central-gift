@@ -2416,7 +2416,7 @@ async function fulfilOrder(orderId: string,
 
 // ---------- group gifting (hidden link, Dec 19 2026) ----------
 // gift.mystrollers.com/group.html?g=GG-XXXXXXXX — not linked from the
-// live gift page. Safe defaults: goal $25-$1,000, chip $10 up to what
+// live gift page. Safe defaults: goal $20-$1,000 (Mike Dec 25), chip $10 up to what
 // is left (never overfunded), deadline default 14 days (max 60).
 // Only CONFIRMED money counts (Stripe paid, or Venmo/Zelle staff saw).
 // At goal / deadline / staff close, collected total is deposited ONCE
@@ -2427,12 +2427,10 @@ const groupCode = () => "GG-" + [...crypto.getRandomValues(new Uint8Array(8))]
   .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("");
 const contribCode = () => "GC-" + [...crypto.getRandomValues(new Uint8Array(6))]
   .map((x) => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[x % 31]).join("");
-const GROUP_MIN_GOAL = 1000, GROUP_MAX_GOAL = 100000, GROUP_MIN_CHIP = 1000;
-// Mike Dec 25 2026: group amounts = same list as single gift
-// (from $10). Goals under $20 take $5 chips so 2 people can
-// still finish them ($10 goal = $5 + $5); else $10 min chip.
-const groupMinChipCents = (goalCents: number) =>
-  goalCents < 2000 ? 500 : GROUP_MIN_CHIP;
+const GROUP_MIN_GOAL = 2000, GROUP_MAX_GOAL = 100000, GROUP_MIN_CHIP = 1000;
+// Mike Dec 25 2026 correction: group goal $20-$1,000 (not $10/$25),
+// $10 min chip/reserve kept ($20 goal = $10 + $10).
+const groupMinChipCents = (goalCents: number) => GROUP_MIN_CHIP;
 
 async function groupRows(groupId: string) {
   const { data } = await db.from("gift_group_contributions").select("*")
