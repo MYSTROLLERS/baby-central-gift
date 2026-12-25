@@ -229,8 +229,9 @@ details .accBody a{color:#c2185b;font-weight:700}
       <button type="button" data-message="">Write my own</button>
     </div>
     <textarea id="message" maxlength="200" placeholder="Write your message, like: Mazal tov! Enjoy your new baby."></textarea>
-    <label for="from">From</label>
+    <label for="from" id="fromLabel">From</label>
     <input id="from" type="text" autocomplete="off" maxlength="60" placeholder="Your name">
+    <p class="hint hidden" id="fromHint">This is who the gift is from, shown on the certificate. Your cell below is how we reach you.</p>
     <label for="buyerCell">Your cell number</label>
     <input id="buyerCell" type="tel" inputmode="tel" autocomplete="tel" placeholder="(718) 555-0123">
     <p class="hint">For your receipt, and so we can reach you if needed.</p>
@@ -377,6 +378,10 @@ details .accBody a{color:#c2185b;font-weight:700}
     $("customLabel").textContent=on?"Custom goal ($20–$1,000)":"Custom amount ($10–$1,000)";
     $("custom").min=on?"20":"10";
     $("smallLine").innerHTML=on?"No email needed &nbsp;•&nbsp; Group goal $20–$1,000 &nbsp;•&nbsp; 2 or more people chip in together":"No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top";
+    // Mike Dec 25: group mode "Instead of from. message from group"
+    $("fromLabel").textContent=on?"Message from group":"From";
+    $("from").placeholder=on?"Group name, like: The Cohen Family":"Your name";
+    $("fromHint").classList.toggle("hidden",!on);
     $("groupSteps").classList.toggle("hidden",!on);
     $("payWrap").classList.toggle("hidden",on);
     if(on){discardCard();$("manualBox").classList.remove("show");}
@@ -397,7 +402,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     $("howAmountPill").textContent=a>0?"\u25cf "+money(a):"\u25cf "+(groupMode?"Pick a goal":"Pick an amount");
     $("pvTo").textContent=$("to").value.trim()||"Their name";
     $("pvMsg").textContent=$("message").value.trim()||"Your message here.";
-    $("pvFrom").textContent=$("from").value.trim()||"Your name";
+    $("pvFrom").textContent=$("from").value.trim()||(groupMode?"Family & friends":"Your name");
   }
   // ---- pay method ----
   Array.prototype.forEach.call($("payOptions").children,function(b){
@@ -578,7 +583,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     // Name box is hidden when found by cell — never ask for it then.
     if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
       return "Please enter their name.";
-    if(!$("from").value.trim())return "Please enter who it is from.";
+    if(!$("from").value.trim())return groupMode?"Please enter the message from group, like: The Cohen Family.":"Please enter who it is from.";
     // Found by name (Mike Dec 25): never ask for their cell — the
     // account's own cell on file is used (backend). Only ask when
     // no account is picked and no full name to search by, or the
@@ -782,7 +787,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225goal20&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225groupfrom&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
