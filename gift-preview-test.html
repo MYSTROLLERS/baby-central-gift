@@ -11,8 +11,9 @@
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#fffaf5;color:#222}
 .stripes{height:14px;background:linear-gradient(90deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
 .testbar{background:#222;color:#fff;text-align:center;font-weight:800;letter-spacing:.06em;padding:9px 12px;font-size:14px}
-.wrap{max-width:1100px;margin:0 auto;padding:18px 16px 40px;display:grid;grid-template-columns:1fr;gap:22px}
-@media(min-width:860px){.wrap{grid-template-columns:1.05fr .95fr;align-items:start}.previewCol{position:sticky;top:16px}}
+.wrap{max-width:1100px;margin:0 auto;padding:18px 16px 22px;display:grid;grid-template-columns:1fr;gap:22px}
+@media(min-width:860px){.wrap{grid-template-columns:1.05fr .95fr;align-items:start}}
+@media(max-width:859px){.previewCol{display:contents}.previewBox{order:1}.formCol{order:2}.howBox{order:3}}
 .previewBox{background:#fdeef4;border-radius:22px;padding:18px}
 .card{background:#fff;border-radius:18px;padding:22px 22px 18px;box-shadow:0 4px 18px rgba(0,0,0,.08);min-height:340px;display:flex;flex-direction:column}
 .card .stripes{height:8px;border-radius:4px;margin-bottom:16px}
@@ -47,11 +48,8 @@ textarea{min-height:76px;resize:vertical}
 .result.show{display:block}
 .err{display:none;margin-top:14px;background:#fff0f0;border:1.5px solid #e57373;border-radius:12px;padding:12px 14px;color:#8b1a1a;font-weight:600}
 .err.show{display:block}
-.howWrap{max-width:1100px;margin:0 auto;padding:0 16px 10px;display:grid;grid-template-columns:1fr;gap:22px}
-.sendCol{order:1}
-.howBox{order:2}
+.howBox{margin-top:18px}
 .accWrap{max-width:1100px;margin:0 auto;padding:6px 16px 44px}
-@media(min-width:860px){.howWrap{grid-template-columns:1.05fr .95fr;align-items:start}.howBox{order:1}.sendCol{order:2}}
 .howBox{position:relative;overflow:hidden;border:1px solid #f0dcea;border-radius:22px;padding:20px 18px 18px 34px;background:#fff;box-shadow:8px 10px 0 #f6e2ee}
 .howBox::before{content:"";position:absolute;left:0;top:0;bottom:0;width:14px;background:linear-gradient(180deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
 .howHead{display:flex;justify-content:space-between;align-items:baseline;gap:14px;flex-wrap:wrap}
@@ -98,43 +96,6 @@ details .accBody a{color:#c2185b;font-weight:700}
       </div>
       <p class="live">● <b>Live preview</b> — what they receive by text. Type below and watch it fill in.</p>
     </div>
-  </section>
-
-  <section>
-    <p class="eyebrow">BABY CENTRAL &nbsp;•&nbsp; BROOKLYN</p>
-    <h1>Baby Central Gift Certificate</h1>
-    <div><span class="stars">★★★★★</span> <span class="reviews">4.9 &nbsp;•&nbsp; 431 Google reviews</span></div>
-    <div class="price" id="priceLine">$100.00</div>
-    <p class="sub">For baby showers, new babies, and new moms — sent by text in about a minute.</p>
-    <span class="pill">● Send by cell — use it in store or by phone</span>
-
-    <label>Amount</label>
-    <div class="amounts" id="amounts"></div>
-    <div class="customWrap" id="customWrap">
-      <label for="custom">Custom amount ($10–$1,000)</label>
-      <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 75">
-    </div>
-
-    <label for="to">To</label>
-    <input id="to" type="text" autocomplete="off" maxlength="60" value="Sarah Cohen" placeholder="Their name">
-    <label for="message">Message — we'll send it with your gift</label>
-    <textarea id="message" maxlength="200" placeholder="Write your message">Mazal tov! Enjoy your new baby.</textarea>
-    <label for="from">From</label>
-    <input id="from" type="text" autocomplete="off" maxlength="60" value="The Levy Family" placeholder="Your name">
-    <label for="cell">Recipient cell number</label>
-    <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="(718) 555-0123">
-    <p class="hint">No email needed. We text it to their cell.</p>
-
-  </section>
-</main>
-
-<section class="howWrap" aria-label="How it works and send">
-  <div class="sendCol">
-    <div class="err" id="err"></div>
-    <button class="send" id="sendBtn" type="button">Send Gift Certificate &nbsp;→</button>
-    <p class="small">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Group gifts too</p>
-    <div class="result" id="result"></div>
-  </div>
   <div class="howBox">
     <div class="howHead"><h3>How it works</h3><span>Takes about a minute</span></div>
     <div class="howStripe" aria-hidden="true"></div>
@@ -159,7 +120,42 @@ details .accBody a{color:#c2185b;font-weight:700}
       </div>
     </div>
   </div>
-</section>
+  </section>
+
+  <section class="formCol">
+    <p class="eyebrow">BABY CENTRAL &nbsp;•&nbsp; BROOKLYN</p>
+    <h1>Baby Central Gift Certificate</h1>
+    <div><span class="stars">★★★★★</span> <span class="reviews">4.9 &nbsp;•&nbsp; 431 Google reviews</span></div>
+    <div class="price" id="priceLine">$100.00</div>
+    <p class="sub">For baby showers, new babies, and new moms — sent by text in about a minute.</p>
+    <span class="pill">● Send by cell — use it in store or by phone</span>
+
+    <label>Amount</label>
+    <div class="amounts" id="amounts"></div>
+    <div class="customWrap" id="customWrap">
+      <label for="custom">Custom amount ($10–$1,000)</label>
+      <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 75">
+    </div>
+
+    <label for="to">To</label>
+    <input id="to" type="text" autocomplete="off" maxlength="60" value="Sarah Cohen" placeholder="Their name">
+    <label for="message">Message — we'll send it with your gift</label>
+    <textarea id="message" maxlength="200" placeholder="Write your message">Mazal tov! Enjoy your new baby.</textarea>
+    <label for="from">From</label>
+    <input id="from" type="text" autocomplete="off" maxlength="60" value="The Levy Family" placeholder="Your name">
+    <label for="cell">Recipient cell number</label>
+    <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="(718) 555-0123">
+    <p class="hint">No email needed. We text it to their cell.</p>
+  <div class="sendCol" style="margin-top:18px">
+    <div class="err" id="err"></div>
+    <button class="send" id="sendBtn" type="button">Send Gift Certificate &nbsp;→</button>
+    <p class="small">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Group gifts too</p>
+    <div class="result" id="result"></div>
+  </div>
+
+  </section>
+</main>
+
 
 <section class="accWrap" aria-label="Gift certificate details">
   <details>
