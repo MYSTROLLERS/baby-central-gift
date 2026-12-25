@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261225tvboard";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<script>/* cache self-bust af */(function(){var V="20261225giftimage";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
 <!-- Staff boxes LIVE v=20261224pullrefresh. Mike approved Dec 22 2026 ("much easier"). Pull down at top refreshes (Mike Dec 24).
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
@@ -64,6 +64,7 @@ label{display:block;font-weight:700;margin:12px 0 6px}
 .coupon{font-size:22px;font-weight:900;letter-spacing:.03em}
 textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-radius:10px;margin-top:10px}
 .foot{text-align:center;color:#5b6b87;margin:22px 0 6px;line-height:1.6}.foot a{font-weight:800;color:#c2185b}
+.giftPreview{width:100%;height:auto;display:block;border-radius:16px;margin-top:12px;background:#fdeef4}.giftPreviewNote{font-size:13.5px;color:#5b6b87;margin-top:6px;line-height:1.4}
 .who{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .who .sp{flex:1}.smallbtn{border:0;border-radius:10px;padding:10px 14px;font-weight:800;cursor:pointer;background:#eef2f7;color:#26324a;text-decoration:none}
 </style></head><body><div id="pullRefresh">↓ Pull to refresh</div><div class="stripes"></div><div class="wrap">
@@ -526,6 +527,78 @@ const payLine=(method,amount,fee)=>method==="venmo"
 function copyBtn(label,text,okMsg){
   return '<button class="btn white" data-copy="'+esc(text)+'" data-ok="'+esc(okMsg||"Copied.")+'">'+esc(label)+"</button>";
 }
+
+/* Gift image = same card customer saw in live preview (Mike Dec 25).
+   Staff copy it as a PNG and paste it into the text, with Copy message. */
+let giftLogoPromise=null;
+function giftLogo(){if(!giftLogoPromise)giftLogoPromise=new Promise(res=>{
+  const img=new Image();img.onload=()=>res(img);img.onerror=()=>res(null);img.src="logo.png";});
+  return giftLogoPromise;}
+function wrapLines(ctx,text,maxW,maxLines){
+  const words=String(text||"").split(/\s+/).filter(Boolean),lines=[];let line="";
+  for(const w of words){const t=line?line+" "+w:w;
+    if(ctx.measureText(t).width<=maxW||!line)line=t;
+    else{lines.push(line);line=w;if(lines.length===maxLines)break;}}
+  if(line&&lines.length<maxLines)lines.push(line);
+  if(lines.length===maxLines&&words.join(" ").length>lines.join(" ").length)
+    lines[maxLines-1]=lines[maxLines-1].replace(/\s*\S*$/,"")+"…";
+  return lines;}
+function fitFont(ctx,text,weight,size,family,maxW){
+  let px=size;ctx.font=weight+" "+px+"px "+family;
+  while(px>24&&ctx.measureText(text).width>maxW){px-=4;ctx.font=weight+" "+px+"px "+family;}
+  return px;}
+async function drawGiftImage(canvas,o){
+  const W=1080,H=920;canvas.width=W;canvas.height=H;
+  const x=canvas.getContext("2d"),serif='Georgia,"Times New Roman",serif';
+  const rr=(a,b,w,h,r)=>{x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);
+    x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath();};
+  x.fillStyle="#fdeef4";x.fillRect(0,0,W,H);
+  x.shadowColor="rgba(0,0,0,.10)";x.shadowBlur=28;x.shadowOffsetY=10;
+  x.fillStyle="#fff";rr(48,48,W-96,H-96,44);x.fill();x.shadowBlur=0;x.shadowOffsetY=0;
+  const cols=["#f06ba8","#5aa9e6","#f7c948","#57d9a3"],sx=104,sw=W-208;
+  cols.forEach((c,i)=>{x.fillStyle=c;x.fillRect(sx+i*sw/4,104,sw/4,18);});
+  const logo=await giftLogo();
+  if(logo)x.drawImage(logo,104,156,330,330*logo.height/logo.width);
+  x.fillStyle="#666";x.font="700 27px Arial";x.textAlign="right";
+  x.fillText("B R O O K L Y N",W-104,196);x.textAlign="left";
+  x.fillStyle="#222";x.font="400 72px "+serif;x.fillText("Gift Certificate",104,372);
+  const amt=String(o.amount||"").replace(/\.00$/,"");
+  x.fillStyle="#d81b73";fitFont(x,amt,"700",112,serif,sw);x.fillText(amt,104,486);
+  const row=(label,val,y)=>{x.strokeStyle="#ddd";x.lineWidth=2;
+    x.beginPath();x.moveTo(104,y+34);x.lineTo(W-104,y+34);x.stroke();
+    x.fillStyle="#777";x.font="700 26px Arial";x.fillText(label,104,y);
+    x.fillStyle="#222";fitFont(x,val,"700",44,serif,sw-110);x.fillText(val,214,y);};
+  row("TO",String(o.recipientName||""),566);
+  x.fillStyle="#444";x.font="400 40px "+serif;
+  wrapLines(x,o.message||"",sw,2).forEach((ln,i)=>x.fillText(ln,104,664+i*50));
+  row("FROM",String(o.fromName||o.buyerName||""),790);
+  x.fillStyle="#777";x.font="700 24px Arial";x.fillText("NO EXPIRATION",104,862);
+  x.textAlign="right";x.fillText("NO FEES",W-104,862);x.textAlign="left";
+  return canvas;}
+async function copyGiftImage(o,btn){
+  const old=btn.textContent;btn.disabled=true;btn.textContent="Making image…";
+  try{
+    const blobP=(async()=>{const c=document.createElement("canvas");
+      await drawGiftImage(c,o);
+      return await new Promise(r=>c.toBlob(r,"image/png"));})();
+    if(navigator.clipboard&&window.ClipboardItem){
+      await navigator.clipboard.write([new ClipboardItem({"image/png":blobP})]);
+      btn.textContent="Image copied ✓";
+      show("ok","Gift image copied. Paste it into the text to "+o.recipientName+
+        ", then tap Copy message and paste that too.");
+    }else{
+      const blob=await blobP,a=document.createElement("a");
+      a.href=URL.createObjectURL(blob);a.download="baby-central-gift-"+(o.code||"certificate")+".png";
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+      btn.textContent="Image saved ✓";
+      show("ok","This browser cannot copy images, so the gift image was downloaded. Attach it to the text to "+o.recipientName+".");
+    }
+  }catch(e){show("err","Could not copy the gift image. Long-press the picture above to save it, then attach it to the text.");}
+  setTimeout(()=>{btn.disabled=false;btn.textContent=old;},2500);}
+function paintGiftPreviews(){
+  document.querySelectorAll("canvas[data-gift-preview]").forEach(c=>{
+    const o=DATA.orders.find(v=>String(v.id)===c.dataset.giftPreview);
+    if(o)drawGiftImage(c,o);});}
 function enteredLine(x){
   if(x&&(x.enteredInStore||String(x.enteredLabel||"").indexOf("Entered in Baby Central POS")===0))
     return '<span class="pos-badge">Entered in Baby Central POS</span> · '+esc(x.enteredLocation||"Brooklyn, NY");
@@ -545,6 +618,10 @@ function orderCard(o){
   const shownError=["sent","manual_sent"].includes(o.textStatus)
     ?String(o.error||"").split("Text waiting in staff queue (manual provider).").join(" ").trim():o.error;
   if(shownError)h+='<div class="note r">'+esc(shownError)+"</div>";
+  if(textWaiting(o))
+    h+='<canvas class="giftPreview" width="1080" height="920" data-gift-preview="'+esc(o.id)+
+      '" aria-label="Gift certificate image"></canvas>'+
+      '<div class="giftPreviewNote">Same picture as the customer preview. Tap <b>Copy gift image</b>, paste it in the text, then Copy message.</div>';
   if(o.textPreview&&textWaiting(o))
     h+='<textarea rows="4" readonly>'+esc(o.textPreview)+"</textarea>";
   const a=[];
@@ -556,6 +633,7 @@ function orderCard(o){
   }
   if(textWaiting(o)){
     if(o.recipientPhone)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
+    a.push('<button class="btn pinkb" data-gift-image="'+esc(o.id)+'">Copy gift image</button>');
     if(o.textPreview)a.push(copyBtn("Copy message",o.textPreview,"Message copied. Paste it and send to "+o.recipientName+"."));
     a.push('<button class="btn pinkb" data-act="staff-mark-text-sent" data-id="'+esc(o.id)+'">Text sent ✓</button>');
   }
@@ -949,6 +1027,7 @@ function renderAll(){
       '<div class="meta">Due '+esc(fmtDate(r.dueDate))+" · code "+esc(r.code)+
       " · "+r.neededQty+" still needed</div></div>";}).join("")
     :empty("No registries found.");
+  paintGiftPreviews();
 }
 function go(v){
   document.querySelectorAll(".view").forEach(s=>s.classList.remove("on"));
@@ -1010,6 +1089,9 @@ document.addEventListener("click",async(e)=>{
       if(i.type==="checkbox")i.checked=i.classList.contains("m-show");else i.value="";});
       f.classList.add("hidden");}
     return;}
+  const giftImg=e.target.closest("[data-gift-image]");
+  if(giftImg){const o=DATA.orders.find(v=>String(v.id)===giftImg.dataset.giftImage);
+    if(o)copyGiftImage(o,giftImg);return;}
   const copy=e.target.closest("[data-copy]");
   if(copy){
     try{await navigator.clipboard.writeText(copy.dataset.copy);
