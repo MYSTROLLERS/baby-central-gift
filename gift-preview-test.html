@@ -48,20 +48,24 @@ textarea{min-height:76px;resize:vertical}
 .err{display:none;margin-top:14px;background:#fff0f0;border:1.5px solid #e57373;border-radius:12px;padding:12px 14px;color:#8b1a1a;font-weight:600}
 .err.show{display:block}
 .howWrap{max-width:1100px;margin:0 auto;padding:6px 16px 44px}
-.howBox{border:1px solid #eee;border-radius:22px;padding:26px 22px 24px;background:#fff}
+.howBox{position:relative;overflow:hidden;border:1px solid #f0dcea;border-radius:22px;padding:26px 22px 24px 40px;background:#fff;box-shadow:8px 10px 0 #f6e2ee}
+.howBox::before{content:"";position:absolute;left:0;top:0;bottom:0;width:14px;background:linear-gradient(180deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
 .howHead{display:flex;justify-content:space-between;align-items:baseline;gap:14px;flex-wrap:wrap}
 .howHead h3{font-family:Georgia,"Times New Roman",serif;font-size:32px;margin:0}
 .howHead span{color:#666;font-size:15px}
-.howSteps{display:grid;grid-template-columns:1fr;gap:28px;margin-top:28px;text-align:center}
-@media(min-width:760px){.howSteps{grid-template-columns:1fr 1fr 1fr;gap:18px}}
-.howStep{position:relative;padding:0 8px}
-@media(min-width:760px){.howStep:not(:last-child)::after{content:"";position:absolute;top:52px;left:calc(50% + 62px);width:calc(100% - 124px);border-top:4px dotted #ddd}}
-.circle{width:104px;height:104px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;font-size:42px;position:relative;color:#222}
-.circle.c1{background:#e3f0fa}.circle.c2{background:#e4f6ec}.circle.c3{background:#fdeef4}
-.circle i{position:absolute;top:2px;right:2px;width:28px;height:28px;border-radius:50%;background:#fff;font-style:normal;font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px rgba(0,0,0,.12)}
-.howStep h4{font-family:Georgia,"Times New Roman",serif;font-size:24px;margin:0 0 8px}
-.howStep p{color:#444;font-size:16px;line-height:1.5;margin:0 auto 12px;max-width:300px}
-.howPill{display:inline-block;background:#fdeef4;color:#c2185b;font-weight:700;border-radius:999px;padding:7px 14px;font-size:14px}
+.howStripe{height:8px;border-radius:4px;margin:14px 0 20px;background:linear-gradient(90deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
+.howSteps{display:grid;grid-template-columns:1fr;gap:18px}
+.howStep{position:relative;overflow:hidden;border-radius:18px;padding:34px 20px 20px;display:flex;gap:18px;align-items:flex-start}
+.howStep::before{content:"";position:absolute;left:0;right:0;top:0;height:14px}
+.howStep.s1{background:#e3f0fa}.howStep.s1::before{background:#5aa9e6}
+.howStep.s2{background:#fdeef4}.howStep.s2::before{background:#f06ba8}
+.howStep.s3{background:#e4f6ec}.howStep.s3::before{background:#57d9a3}
+.howNum{flex:0 0 64px;width:64px;height:64px;border-radius:16px;color:#fff;font-size:34px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.s1 .howNum{background:#5aa9e6}.s2 .howNum{background:#f06ba8}.s3 .howNum{background:#57d9a3}
+.howStep h4{font-family:Georgia,"Times New Roman",serif;font-size:25px;margin:2px 0 7px}
+.howStep p{color:#444;font-size:16px;line-height:1.5;margin:0 0 12px}
+.howPill{display:inline-block;background:#fff;color:#c2185b;font-weight:700;border-radius:999px;padding:7px 14px;font-size:14px}
+@media(max-width:560px){.howBox{padding:22px 16px 20px 32px}.howStep{gap:14px;padding:32px 16px 18px}.howNum{flex-basis:54px;width:54px;height:54px;font-size:28px}}
 details{border-bottom:1px solid #e8e8e8;padding:4px 2px}
 summary{font-family:Georgia,"Times New Roman",serif;font-size:24px;padding:18px 4px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
 summary::-webkit-details-marker{display:none}
@@ -128,24 +132,25 @@ details .accBody a{color:#c2185b;font-weight:700}
 <section class="howWrap" aria-label="How it works">
   <div class="howBox">
     <div class="howHead"><h3>How it works</h3><span>Takes about a minute</span></div>
+    <div class="howStripe" aria-hidden="true"></div>
     <div class="howSteps">
-      <div class="howStep">
-        <div class="circle c1" aria-hidden="true">💵<i>1</i></div>
-        <h4>Pick an amount</h4>
+      <div class="howStep s1">
+        <div class="howNum" aria-hidden="true">1</div>
+        <div><h4>Pick an amount</h4>
         <p>Anywhere from $10 to $1,000. Choose a set amount or enter your own.</p>
-        <span class="howPill">● $10 to start</span>
+        <span class="howPill">● $10 to start</span></div>
       </div>
-      <div class="howStep">
-        <div class="circle c2" aria-hidden="true">✏️<i>2</i></div>
-        <h4>Write your note</h4>
+      <div class="howStep s2">
+        <div class="howNum" aria-hidden="true">2</div>
+        <div><h4>Write your note</h4>
         <p>Who it's to, your message, and who it's from. Watch the preview fill in.</p>
-        <span class="howPill">● Live preview</span>
+        <span class="howPill">● Live preview</span></div>
       </div>
-      <div class="howStep">
-        <div class="circle c3" aria-hidden="true">💬<i>3</i></div>
-        <h4>We text it to them</h4>
+      <div class="howStep s3">
+        <div class="howNum" aria-hidden="true">3</div>
+        <div><h4>We text it to them</h4>
         <p>No email needed. The money goes into their Baby Central account.</p>
-        <span class="howPill">● Last step</span>
+        <span class="howPill">● Last step</span></div>
       </div>
     </div>
   </div>
