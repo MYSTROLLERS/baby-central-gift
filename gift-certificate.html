@@ -211,7 +211,7 @@ details .accBody a{color:#c2185b;font-weight:700}
 
     <label for="cell">Their cell number</label>
     <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="(718) 555-0123">
-    <p class="hint">No email needed. We text it to their cell, and we search for their account as soon as you enter it.</p>
+    <p class="hint">No email needed. Enter their cell, or search by their name below — if we find their account, we text the cell on file.</p>
     <p class="searchStatus" id="cellStatus" aria-live="polite"></p>
     <div class="acctBox" id="acctBox"></div>
     <div id="nameWrap">
@@ -577,7 +577,15 @@ details .accBody a{color:#c2185b;font-weight:700}
     if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
       return "Please enter their name.";
     if(!$("from").value.trim())return "Please enter who it is from.";
-    if(digits($("cell").value).length!==10)return "Please enter their full 10-digit cell number.";
+    // Found by name (Mike Dec 25): never ask for their cell — the
+    // account's own cell on file is used (backend). Only ask when
+    // no account is picked and no full name to search by, or the
+    // picked account has no cell on file.
+    if(digits($("cell").value).length!==10&&!(picked&&picked.phoneLast4)&&
+       !(!picked&&fullName()))
+      return picked
+        ? "We do not have a cell number for this customer. Please enter their cell number so we can text them."
+        : "Please enter their full 10-digit cell number, or their first and last name.";
     if(digits($("buyerCell").value).length!==10)return "Please enter your full 10-digit cell number.";
     var em=$("buyerEmail").value.trim();
     if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))return "Please check your email, or leave it blank.";
@@ -672,6 +680,8 @@ details .accBody a{color:#c2185b;font-weight:700}
         else hideNameBox(c.displayName);
         setStatus(byName?"nameStatus":"cellStatus",
           "✓ Account picked: "+c.displayName+". Check the box below to confirm.","found");
+        if(byName&&c.phoneLast4&&digits($("cell").value).length!==10)
+          setStatus("cellStatus","✓ No need to enter their cell — we will text the cell on file (ending "+c.phoneLast4+").","found");
         Array.prototype.forEach.call(wrap.querySelectorAll(".acct"),function(x){
           x.classList.remove("picked");});
         b.classList.add("picked");
@@ -726,7 +736,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           ? "Please tap the right account and check the box that this is the right customer."
           : "Customer not found. Please call or text Baby Central and we will add them.");
       }
-      return searchCustomer(false);
+      return searchCustomer(digits($("cell").value).length!==10&&fullName());
     }
     if(!$("confirm")||!$("confirm").checked)
       return showErr("Please tap the right account and check the box that this is the right customer.");
@@ -748,7 +758,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225groupamounts&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225namecell&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
@@ -770,7 +780,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           ? "Please tap the right account and check the box that this is the right customer."
           : "Customer not found. Please call or text Baby Central and we will add them.");
       }
-      return searchCustomer(false);
+      return searchCustomer(digits($("cell").value).length!==10&&fullName());
     }
     if(!$("confirm")||!$("confirm").checked)
       return showErr("Please tap the right account and check the box that this is the right customer.");
