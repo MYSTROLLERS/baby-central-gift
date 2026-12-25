@@ -85,6 +85,9 @@ details .accBody a{color:#c2185b;font-weight:700}
 .payOptions{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .payOptions button{background:#fff;border:1.5px solid #ccc;border-radius:999px;padding:13px 4px;font-size:16px;font-weight:700;cursor:pointer;color:#222}
 .payOptions button.picked{background:#222;color:#fff;border-color:#222}
+.msgOptions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.msgOptions button{background:#fff;border:1.5px solid #ccc;border-radius:999px;padding:10px 14px;font-size:15px;font-weight:700;cursor:pointer;color:#222;font-family:inherit}
+.msgOptions button.picked{border-color:#d81b73;background:#fdeef4;color:#c2185b}
 .acctBox{display:none;margin-top:18px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:16px}
 .acctBox.show{display:block}
 .acctBox .acctTitle{font-weight:800;font-size:17px;margin:0 0 10px}
@@ -176,18 +179,26 @@ details .accBody a{color:#c2185b;font-weight:700}
       <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 75">
     </div>
 
-    <label for="to">To</label>
+    <label for="cell">Their cell number</label>
+    <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="(718) 555-0123">
+    <p class="hint">No email needed. We text it to their cell, and we search for their account as soon as you enter it.</p>
+    <p class="searchStatus" id="cellStatus" aria-live="polite"></p>
+    <div class="acctBox" id="acctBox"></div>
+    <label for="to">Their name</label>
     <input id="to" type="text" autocomplete="off" maxlength="60" placeholder="Their first and last name">
     <p class="hint">We search for their account by name as you type.</p>
     <p class="searchStatus" id="nameStatus" aria-live="polite"></p>
     <label for="message">Message — we'll send it with your gift</label>
+    <div class="msgOptions" id="messageOptions">
+      <button type="button" data-message="Mabrook on your baby">Mabrook on your baby</button>
+      <button type="button" data-message="Mazal Tov on your baby">Mazal Tov on your baby</button>
+      <button type="button" data-message="Congratulations on your baby">Congratulations on your baby</button>
+      <button type="button" data-message="Best wishes">Best wishes</button>
+      <button type="button" data-message="">Write my own</button>
+    </div>
     <textarea id="message" maxlength="200" placeholder="Write your message, like: Mazal tov! Enjoy your new baby."></textarea>
     <label for="from">From</label>
     <input id="from" type="text" autocomplete="off" maxlength="60" placeholder="Your name">
-    <label for="cell">Recipient cell number</label>
-    <input id="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="(718) 555-0123">
-    <p class="hint">No email needed. We text it to their cell, and we search for their account as soon as you enter it.</p>
-    <p class="searchStatus" id="cellStatus" aria-live="polite"></p>
     <label for="buyerCell">Your cell number</label>
     <input id="buyerCell" type="tel" inputmode="tel" autocomplete="tel" placeholder="(718) 555-0123">
     <p class="hint">For your receipt, and so we can reach you if needed.</p>
@@ -202,7 +213,6 @@ details .accBody a{color:#c2185b;font-weight:700}
     <p class="hint" id="payHint">Pay right here by card, Apple Pay, or Google Pay. No email needed.</p>
   <div class="sendCol" style="margin-top:18px">
     <div class="resumeBox" id="resumeBox"></div>
-    <div class="acctBox" id="acctBox"></div>
     <div class="cardBox" id="cardBox"><div id="paymentElement"></div>
       <div class="cardErr" id="cardErr"></div></div>
     <div class="manualBox" id="manualBox"></div>
@@ -356,9 +366,28 @@ details .accBody a{color:#c2185b;font-weight:700}
   ["custom","message","from","buyerCell","buyerEmail"].forEach(function(id){
     $(id).addEventListener("input",function(){
       if(id==="message"){var t=stripEmoji($("message").value);
-        if(t!==$("message").value)$("message").value=t;}
+        if(t!==$("message").value)$("message").value=t;
+        markMessageOptions();}
       changed();
     });
+  });
+  // Ready message options (same five as send.html): tap one and it
+  // fills the message box + live preview; still editable after.
+  // Typing your own words un-picks the option unless it matches exactly.
+  function markMessageOptions(){
+    Array.prototype.forEach.call($("messageOptions").children,function(x){
+      x.classList.toggle("picked",
+        !!x.dataset.message&&x.dataset.message===$("message").value);
+    });
+  }
+  Array.prototype.forEach.call($("messageOptions").children,function(b){
+    b.onclick=function(){
+      $("message").value=b.dataset.message;
+      Array.prototype.forEach.call($("messageOptions").children,function(x){
+        x.classList.toggle("picked",x===b);});
+      changed();
+      $("message").focus();
+    };
   });
   function setStatus(id,msg,kind){
     var el=$(id);if(!el)return;
@@ -432,7 +461,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   function validate(){
     var a=currentAmount();
     if(a<10||a>1000)return "Please choose an amount from $10 to $1,000.";
-    if(!$("to").value.trim())return "Please enter who it is to.";
+    if(!$("to").value.trim())return "Please enter their name.";
     if(!$("from").value.trim())return "Please enter who it is from.";
     if(digits($("cell").value).length!==10)return "Please enter their full 10-digit cell number.";
     if(digits($("buyerCell").value).length!==10)return "Please enter your full 10-digit cell number.";
@@ -504,7 +533,7 @@ details .accBody a{color:#c2185b;font-weight:700}
       }
       nf.append(h,p,actions);wrap.appendChild(nf);
       setStatus(byName?"nameStatus":"cellStatus", byName
-        ? "No account found for that name. Enter their cell below and we will search by cell."
+        ? "No account found for that name. Check their cell number above and we will search by cell."
         : "Customer not found for that cell. Check the number, or see below.","notfound");
       if(!auto)wrap.scrollIntoView({behavior:"smooth",block:"center"});
       return;
@@ -557,8 +586,8 @@ details .accBody a{color:#c2185b;font-weight:700}
     };
     wrap.appendChild(gl);
     setStatus(byName?"nameStatus":"cellStatus", list.length>1
-      ? "✓ Found "+list.length+" accounts below — tap the right one."
-      : "✓ Found their account below — tap it to confirm.","found");
+      ? "✓ Found "+list.length+" accounts under their cell number — tap the right one."
+      : "✓ Found their account under their cell number — tap it to confirm.","found");
     if(!auto)wrap.scrollIntoView({behavior:"smooth",block:"center"});
   }
   // ---- create order + pay ----
