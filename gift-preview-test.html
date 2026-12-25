@@ -47,9 +47,29 @@ textarea{min-height:76px;resize:vertical}
 .result.show{display:block}
 .err{display:none;margin-top:14px;background:#fff0f0;border:1.5px solid #e57373;border-radius:12px;padding:12px 14px;color:#8b1a1a;font-weight:600}
 .err.show{display:block}
-.how{margin-top:30px}.how h3{font-family:Georgia,serif;font-size:26px;margin:0 0 14px}
-.stepRow{display:flex;gap:12px;align-items:flex-start;margin:12px 0;font-size:16px;line-height:1.45}
-.num{flex:0 0 30px;width:30px;height:30px;border-radius:50%;background:#f06ba8;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
+.howWrap{max-width:1100px;margin:0 auto;padding:6px 16px 44px}
+.howBox{border:1px solid #eee;border-radius:22px;padding:26px 22px 24px;background:#fff}
+.howHead{display:flex;justify-content:space-between;align-items:baseline;gap:14px;flex-wrap:wrap}
+.howHead h3{font-family:Georgia,"Times New Roman",serif;font-size:32px;margin:0}
+.howHead span{color:#666;font-size:15px}
+.howSteps{display:grid;grid-template-columns:1fr;gap:28px;margin-top:28px;text-align:center}
+@media(min-width:760px){.howSteps{grid-template-columns:1fr 1fr 1fr;gap:18px}}
+.howStep{position:relative;padding:0 8px}
+@media(min-width:760px){.howStep:not(:last-child)::after{content:"";position:absolute;top:52px;left:calc(50% + 62px);width:calc(100% - 124px);border-top:4px dotted #ddd}}
+.circle{width:104px;height:104px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;font-size:42px;position:relative;color:#222}
+.circle.c1{background:#e3f0fa}.circle.c2{background:#e4f6ec}.circle.c3{background:#fdeef4}
+.circle i{position:absolute;top:2px;right:2px;width:28px;height:28px;border-radius:50%;background:#fff;font-style:normal;font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px rgba(0,0,0,.12)}
+.howStep h4{font-family:Georgia,"Times New Roman",serif;font-size:24px;margin:0 0 8px}
+.howStep p{color:#444;font-size:16px;line-height:1.5;margin:0 auto 12px;max-width:300px}
+.howPill{display:inline-block;background:#fdeef4;color:#c2185b;font-weight:700;border-radius:999px;padding:7px 14px;font-size:14px}
+details{border-bottom:1px solid #e8e8e8;padding:4px 2px}
+summary{font-family:Georgia,"Times New Roman",serif;font-size:24px;padding:18px 4px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-family:Arial,sans-serif;font-size:28px;color:#666}
+details[open] summary::after{content:"−"}
+details .accBody{color:#333;font-size:17px;line-height:1.6;padding:0 4px 20px;max-width:860px}
+details .accBody p{margin:0 0 14px}
+details .accBody a{color:#c2185b;font-weight:700}
 </style>
 </head>
 <body>
@@ -102,14 +122,50 @@ textarea{min-height:76px;resize:vertical}
     <p class="small">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Group gifts too</p>
     <div class="result" id="result"></div>
 
-    <div class="how">
-      <h3>How it works</h3>
-      <div class="stepRow"><span class="num">1</span><span>Choose an amount and write your message.</span></div>
-      <div class="stepRow"><span class="num">2</span><span>We text it to their cell — no email needed.</span></div>
-      <div class="stepRow"><span class="num">3</span><span>The money goes into their Baby Central account.</span></div>
-    </div>
   </section>
 </main>
+
+<section class="howWrap" aria-label="How it works">
+  <div class="howBox">
+    <div class="howHead"><h3>How it works</h3><span>Takes about a minute</span></div>
+    <div class="howSteps">
+      <div class="howStep">
+        <div class="circle c1" aria-hidden="true">💵<i>1</i></div>
+        <h4>Pick an amount</h4>
+        <p>Anywhere from $10 to $1,000. Choose a set amount or enter your own.</p>
+        <span class="howPill">● $10 to start</span>
+      </div>
+      <div class="howStep">
+        <div class="circle c2" aria-hidden="true">✏️<i>2</i></div>
+        <h4>Write your note</h4>
+        <p>Who it's to, your message, and who it's from. Watch the preview fill in.</p>
+        <span class="howPill">● Live preview</span>
+      </div>
+      <div class="howStep">
+        <div class="circle c3" aria-hidden="true">💬<i>3</i></div>
+        <h4>We text it to them</h4>
+        <p>No email needed. The money goes into their Baby Central account.</p>
+        <span class="howPill">● Last step</span>
+      </div>
+    </div>
+  </div>
+
+  <details>
+    <summary>Description</summary>
+    <div class="accBody">
+      <p>The perfect gift for every expectant or new mom. Send a Baby Central gift certificate by cell — no card to mail and no email needed.</p>
+      <p>Group gifts too: family and friends can chip in together for one bigger gift.</p>
+    </div>
+  </details>
+  <details open>
+    <summary>Using a gift certificate</summary>
+    <div class="accBody">
+      <p>Gift certificates can be spent in person at our Brooklyn store, 2436 McDonald Ave, on anything in the store.</p>
+      <p>Want to use it on an online order? Just give us a call at <a href="tel:+17183722229">718-372-2229</a> and we'll apply it for you.</p>
+      <p>There's no expiration date and no fees, so it can wait until baby arrives.</p>
+    </div>
+  </details>
+</section>
 <div class="stripes"></div>
 <script>
 (function(){
