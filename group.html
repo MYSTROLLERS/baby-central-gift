@@ -149,7 +149,7 @@ main:not(.startView) .pvMsg{min-height:0}
       <div class="pvTop"><img src="logo.png" alt="Baby Central"><div class="pvBrooklyn">BROOKLYN</div></div>
       <h2 class="pvTitle">Group Gift Certificate</h2>
       <p class="pvGoalLab">GROUP GOAL</p>
-      <div class="pvAmount" id="pvAmount">$100</div>
+      <div class="pvAmount" id="pvAmount">$101</div>
       <div class="pvLine"><span class="lab">TO</span><span class="val" id="pvTo">Their name</span></div>
       <div class="pvMsg" id="pvMsg">Your message here.</div>
       <div class="pvLine"><span class="lab">FROM</span><span class="val" id="pvFrom">Family &amp; friends</span></div>
@@ -166,7 +166,7 @@ main:not(.startView) .pvMsg{min-height:0}
         <div class="howNum" aria-hidden="true">1</div>
         <div><h4>Pick a goal</h4>
         <p>The total you want to collect together &mdash; not what you pay alone.</p>
-        <span class="howPill" id="howGoalPill">&#9679; $100</span></div>
+        <span class="howPill" id="howGoalPill">&#9679; $101</span></div>
       </div>
       <div class="howStep s2">
         <div class="howNum" aria-hidden="true">2</div>
@@ -217,8 +217,8 @@ main:not(.startView) .pvMsg{min-height:0}
 </div>
 <label>Gift Certificate goal</label>
 <div class="amounts" id="goalAmounts"></div>
-<label for="goalCustom">Or enter a goal ($25 to $1,000)</label>
-<div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="25" max="1000" placeholder="100"></div>
+<label for="goalCustom">Or enter a goal ($10 to $1,000)</label>
+<div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="10" max="1000" placeholder="101"></div>
 <p class="hint">A group gift needs at least 2 people. Share the link and invite another person to chip in — one person alone cannot finish a group gift. Money goes into your friend's Baby Central account when the group gift is complete. If only one person wants to give, please give by yourself instead.</p>
 <label for="organizer">Your name (organizer)</label><input id="organizer">
 <label for="organizerPhone">Your cell number (if we need to contact you about this payment)</label>
@@ -268,14 +268,14 @@ main:not(.startView) .pvMsg{min-height:0}
 <h3 id="chipDoneTitle" style="margin:0 0 8px;font-size:24px">🎉 This group gift is done!</h3>
 <p id="chipDoneText" style="margin:0 0 16px;font-weight:700"></p>
 <button class="primary" id="chipDoneBtn" type="button">Create a New Group Gift</button>
-<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261225grouppreview">gift.mystrollers.com/group.html</a></p>
+<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261225groupamounts">gift.mystrollers.com/group.html</a></p>
 </div>
 <div id="chipFormWrap">
 <label>How much?</label><div class="amounts" id="chipAmounts"></div>
 <p class="or">— or —</p>
 <div class="custombox" id="chipCustomBox">
 <label for="chipCustom">Custom amount</label>
-<div class="customrow"><span>$</span><input id="chipCustom" type="number" inputmode="numeric" min="10" value="50" placeholder="Enter amount, like 75"></div>
+<div class="customrow"><span>$</span><input id="chipCustom" type="number" inputmode="numeric" min="5" value="50" placeholder="Enter amount, like 75"></div>
 <p class="hint" id="chipCustomHint">Any amount from $10 or more.</p>
 </div>
 <label for="chipName">Your name</label><input id="chipName">
@@ -347,7 +347,7 @@ main:not(.startView) .pvMsg{min-height:0}
 const CFG=window.GIFT_CONFIG||{};const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 let groupCode=(params.get("g")||"").toUpperCase();
-let group=null,selectionToken="",pickedName="",goal=100,chip=50,method="stripe",pendingChip=null,anotherDismissedFor="";
+let group=null,selectionToken="",pickedName="",goal=101,chip=50,method="stripe",pendingChip=null,anotherDismissedFor="";
 let chipStripeJs=null,chipStripeElements=null,chipStripeElement=null,chipCardIntent=null,chipCardSnapshot=null;
 
 // Pending manual (Zelle/Venmo) chip-in resume (Mike Dec 22 2026):
@@ -490,6 +490,7 @@ async function giveByYourself(btn){
 // max is remaining-$10 before anyone has paid (leave at least $10 for
 // a second person), then the full remaining amount once someone paid.
 // Backend enforces the same rule by distinct cell, incl. same person.
+const minChipCents=()=>group&&group.goalCents<2000?500:1000;
 function chipMaxCents(){
   if(!group)return Infinity;
   // Mike Dec 23 2026: amounts shown must be <= the amount left to
@@ -501,7 +502,7 @@ function chipMaxCents(){
   const avail=group.availableCents??group.remainingCents??
     Math.max(0,(group.goalCents||0)-(group.collectedCents||0));
   return (group.paidContributorCount>0||group.reservedCents>0)
-    ?Math.max(0,avail):Math.max(0,avail-1000);
+    ?Math.max(0,avail):Math.max(0,avail-(group.goalCents<2000?500:1000));
 }
 function chipAvailableCents(){
   if(!group)return Infinity;
@@ -515,7 +516,7 @@ function chipAvailableCents(){
 // max after load is NOT clamped here — that attempt gets the warning.
 function clampChipToMax(){
   const maxChip=chipMaxCents();
-  if(maxChip>=1000&&chip*100>maxChip){chip=maxChip/100;chipCustomTyped=false;$("chipCustom").value=chip;}
+  if(maxChip>=(group&&group.goalCents<2000?500:1000)&&chip*100>maxChip){chip=maxChip/100;chipCustomTyped=false;$("chipCustom").value=chip;}
 }
 // Mike Dec 22 2026 (group presets v4, approved sample): instead of
 // greyed-out buttons, offer smaller amounts that fit the allowed max.
@@ -526,7 +527,8 @@ function chipPresets(maxCents){
   const max=maxCents/100;
   if(!(max>0))return[];
   let vals;
-  if(max<10)vals=[];
+  if(max<5)vals=[];
+  else if(max<10)vals=[5,max];
   else if(max<=10)vals=[max];
   else if(max<20)vals=[10,max];
   else if(max<40)vals=[10,20,max];
@@ -543,7 +545,7 @@ let chipCustomTyped=false; // typed custom deselects presets + picks dotted box 
 function checkChipOverMax(){
   if(!group)return false;
   const v=+$("chipCustom").value;
-  if(!(v>=10))return false;
+  if(!(v*100>=minChipCents()))return false;
   chip=v;
   if(chip*100<=chipMaxCents())return false;
   if(chip*100>chipAvailableCents()){
@@ -567,14 +569,14 @@ function err(t,field,showGiveYourselfButton,maxOverrideCents){const m=$("msg");
     add("h2","warn-title","You cannot pay all "+moneyC(rem)+" by yourself.");
     add("p","warn-line","This is a group gift. Goal: "+moneyC(group.goalCents||0)+".");
     add("p","warn-line","A group gift needs 2 or more people.");
-    if(max>=1000){
+    if(max>=minChipCents()){
       add("p","warn-line","You can pay up to "+moneyC(max)+".");
-      add("p","warn-line","Leave $10 or more for someone else.");
+      add("p","warn-line","Leave "+moneyC(minChipCents())+" or more for someone else.");
     }else{
       add("p","warn-line","Please share the link and invite another person to chip in.");
     }
     add("p","warn-choose","Please choose one:");
-    if(max>=1000){
+    if(max>=minChipCents()){
       const okBtn=add("button","btn-main","OK \u2014 I will chip in "+moneyC(max)+" or less \u2193");
       okBtn.type="button";
       okBtn.onclick=()=>{clearSoloWarning();
@@ -601,7 +603,7 @@ function clearSoloWarning(){const m=$("msg");
 // $0/$100 group after a valid $90 was picked. Clear it (and the solo
 // warning) as soon as the amount shown fits the amount left to pay.
 function clearStaleChipError(){
-  if(!(chip>=10&&chip*100<=chipMaxCents()))return;
+  if(!(chip*100>=minChipCents()&&chip*100<=chipMaxCents()))return;
   const m=$("msg");
   if(m.textContent.includes("is left to reach the goal")||
      m.textContent.includes("You cannot pay all")){
@@ -609,7 +611,7 @@ function clearStaleChipError(){
     document.querySelectorAll(".field-error").forEach(e=>e.classList.remove("field-error"));}}
 document.addEventListener("input",e=>{e.target.classList&&e.target.classList.remove("field-error");});
 function amountButtons(el,values,get,set){
-  el.style.gridTemplateColumns="repeat("+Math.max(1,values.length)+",1fr)";
+  el.style.gridTemplateColumns="repeat("+Math.min(4,Math.max(1,values.length))+",1fr)";
   el.innerHTML=values.map(v=>'<button type="button" data-v="'+v+'"'+
     ' class="'+(get()===v?"picked":"")+'">'+moneyC(Math.round(v*100))+"</button>").join("");
   el.querySelectorAll("button").forEach(b=>b.onclick=()=>{set(+b.dataset.v);renderAmounts();});
@@ -618,12 +620,12 @@ const venmoCents=c=>c+Math.round(c*0.019)+10;
 function renderAmounts(){
   clearStaleChipError();
   updateGroupPreview();
-  amountButtons($("goalAmounts"),[75,100,250,500],()=>goal,v=>{goal=v;$("goalCustom").value="";});
+  amountButtons($("goalAmounts"),[10,26,52,101,152,201,252,301,501],()=>goal,v=>{goal=v;$("goalCustom").value="";});
   amountButtons($("chipAmounts"),chipPresets(chipMaxCents()),()=>chipCustomTyped?-1:chip,v=>{chip=v;chipCustomTyped=false;$("chipCustom").value=v;clearSoloWarning();});
   $("chipCustomBox").classList.toggle("picked",chipCustomTyped&&+$("chipCustom").value>0);
   const chipMax=chipMaxCents();
   $("chipCustomHint").textContent=!isFinite(chipMax)?"Any amount from $10 or more.":
-    chipMax>=1000?"Any amount from $10 to "+moneyC(chipMax)+".":
+    chipMax>=minChipCents()?"Any amount from "+moneyC(minChipCents())+" to "+moneyC(chipMax)+".":
     "Please share the link and invite another person to chip in.";
   $("venmoHint").textContent="Add 1.9% + $0.10 Venmo fees — "+moneyC(chip*100)+" chip in = "+moneyC(venmoCents(chip*100));
   if(chipCardIntent&&chipCardSnapshot!==chipSnapshot())discardChipCard();
@@ -634,7 +636,7 @@ function renderAmounts(){
 }
 $("goalCustom").oninput=e=>{const v=+e.target.value;if(v>0)goal=v;renderAmounts();};
 $("chipCustom").oninput=e=>{const v=+e.target.value;chipCustomTyped=v>0;if(v>0)chip=v;
-  if(chip>=10&&chip*100<=chipMaxCents())clearSoloWarning();renderAmounts();};
+  if(chip*100>=minChipCents()&&chip*100<=chipMaxCents())clearSoloWarning();renderAmounts();};
 $("chipCustom").addEventListener("blur",checkChipOverMax);
 $("chipCustom").addEventListener("change",checkChipOverMax);
 document.querySelectorAll("#payOptions button").forEach(b=>b.onclick=()=>{method=b.dataset.method;renderAmounts();});
@@ -694,7 +696,7 @@ $("nfTextBtn").onclick=()=>{
 $("createBtn").onclick=async()=>{
   err("");ok("");
   if(!selectionToken)return err("Please search and pick your friend first.","friendCell");
-  if(!(goal>=25&&goal<=1000))return err("Please pick a goal from $25 to $1,000.","goalCustom");
+  if(!(goal>=10&&goal<=1000))return err("Please pick a goal from $10 to $1,000.","goalCustom");
   if(!$("organizer").value.trim())return err("Please enter your name.","organizer");
   if($("organizerPhone").value.replace(/\D/g,"").length!==10)
     return err("Please enter your 10-digit cell number.","organizerPhone");
@@ -716,7 +718,7 @@ $("createBtn").onclick=async()=>{
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
     groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
-    history.replaceState(null,"","group.html?v=20261225grouppreview&g="+groupCode);
+    history.replaceState(null,"","group.html?v=20261225groupamounts&g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
   $("createBtn").disabled=false;
@@ -737,7 +739,7 @@ function groupDoneState(){
     return{kind:"done",title:"🎉 This group gift is done!",
       text:"The goal was reached. Thank you! If you would like to create a new group gift, here is the link:",
       progress:group.collected+" of "+group.goal+" collected — done!"};
-  if(goalC>0&&avail<1000&&(collected>0||reserved>0))
+  if(goalC>0&&avail<minChipCents()&&(collected>0||reserved>0))
     return{kind:"pending",title:"🎉 This group gift is done!",
       text:"The whole goal is covered — the payments above are pending and being checked. If you would like to create a new group gift, here is the link:",
       progress:group.goal+" goal — fully covered, payments pending"};
@@ -764,7 +766,7 @@ function renderGroup(){
   $("contributors").innerHTML="";
   $("chipContributors").innerHTML="";
   renderGroupPreview();
-  const link=location.origin+location.pathname+"?v=20261225grouppreview&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261225groupamounts&g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
@@ -803,7 +805,7 @@ async function refreshGroupAmounts(){
 $("chipPhone").addEventListener("change",()=>{
   if($("chipPhone").value.replace(/\D/g,"").length===10)refreshGroupAmounts();});
 $("copyLinkBtn").onclick=async()=>{
-  const link=location.origin+location.pathname+"?v=20261225grouppreview&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261225groupamounts&g="+groupCode;
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
@@ -811,7 +813,7 @@ $("goChipBtn").onclick=async()=>{err("");ok("");$("chipMessage").disabled=true;$
 $("anotherNoBtn").onclick=()=>{anotherDismissedFor=groupCode;$("anotherGroup").classList.add("hidden");};
 $("createAnotherBtn").onclick=()=>{
   err("");ok("");
-  group=null;groupCode="";selectionToken="";pickedName="";pendingChip=null;goal=100;
+  group=null;groupCode="";selectionToken="";pickedName="";pendingChip=null;goal=101;
   $("friendCell").value="";$("friendName").value="";$("friendResult").innerHTML="";
   $("notFound").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
   $("recipientCell").value="";$("goalCustom").value="";$("title").value="";$("organizerMessage").value="";
@@ -819,7 +821,7 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261225grouppreview");
+  history.replaceState(null,"","group.html?v=20261225groupamounts");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("chipDoneBtn").onclick=()=>$("createAnotherBtn").click();
@@ -880,7 +882,7 @@ async function confirmChipCard(){
 $("chipBtn").onclick=async()=>{
   err("");ok("");
   if(group&&group.archived)return err("This group gift is closed and cannot take chip-ins. Please call Baby Central at 718-372-2229.");
-  if(!(chip>=10))return err("Please chip in $10 or more.","chipCustom");
+  if(!(chip*100>=minChipCents()))return err("Please chip in "+moneyC(minChipCents())+" or more.","chipCustom");
   if(group&&chip*100>chipAvailableCents())
     return err("Only "+moneyC(chipAvailableCents())+" is left to reach the goal. Please chip in "+moneyC(chipAvailableCents())+" or less.","chipCustom");
   if(group&&!(group.paidContributorCount>0)&&!(group.reservedCents>0)&&chip*100>chipMaxCents())
@@ -949,8 +951,8 @@ function applyGiftCarry(){
       if(!c||c.v!==1||Date.now()-(c.ts||0)>30*60_000)c=null;}}catch(e){}
   if(!c)return;
   const g=Math.round((c.amountCents||0)/100);
-  if(g>=25&&g<=1000){goal=g;
-    $("goalCustom").value=[75,100,250,500].includes(g)?"":g;}
+  if(g>=10&&g<=1000){goal=g;
+    $("goalCustom").value=[10,26,52,101,152,201,252,301,501].includes(g)?"":g;}
   if(c.name&&!$("organizer").value)$("organizer").value=c.name;
   if(c.phone&&!$("organizerPhone").value)$("organizerPhone").value=c.phone;
   if(c.email&&!$("organizerEmail").value)$("organizerEmail").value=c.email;
