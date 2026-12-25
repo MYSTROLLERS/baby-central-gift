@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261225tvedit";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<script>/* cache self-bust af */(function(){var V="20261225tvboard";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
 <!-- Staff boxes LIVE v=20261224pullrefresh. Mike approved Dec 22 2026 ("much easier"). Pull down at top refreshes (Mike Dec 24).
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
@@ -156,7 +156,7 @@ const $=(id)=>document.getElementById(id);
 const DEMO=new URLSearchParams(location.search).has("demo");
 const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
 let staffToken="",expiresAt=0,lockTimer=null;
-let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[]};
+let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[],tvBoard:[],tvEdits:[]};
 const PM_REASONS=["Different model","Different color or size","Out of stock at the other store","Not an authorized dealer","Marketplace / third-party seller","Clearance, open-box, or floor sample","Price needs a coupon or promo code","Members-only / loyalty price","With shipping, their total is not lower","That sale already ended","Bundle or free-gift deal — not the same offer","Cannot verify — link/photo unclear, please resend"];
 let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false,showArchivedPm=false;
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -481,7 +481,9 @@ async function loadAll(){
     ["births",api("staff-birth-list",{mode:"live"})],
     ["registries",api("staff-registries",{query:""})],
     ["priceMatch",api("staff-price-match-list",{})],
-    ["appointments",apptApi("staff-needs-action",{})]];
+    ["appointments",apptApi("staff-needs-action",{})],
+    ["tvBoard",fetch("https://raw.githubusercontent.com/Mystrollers/baby-central-tv/main/index.html").then(r=>r.text())],
+    ["tvEdits",api("tv-babies",{})]];
   const res=await Promise.allSettled(jobs.map(j=>j[1]));
   const errs=[];
   res.forEach((r,i)=>{
@@ -496,6 +498,12 @@ async function loadAll(){
       if(k==="registries"){DATA.registries=d.registries||[];DATA.regStats=d.stats||null;}
       if(k==="priceMatch")DATA.priceMatch=d.requests||[];
       if(k==="appointments")DATA.appointments=d.appointments||[];
+      if(k==="tvEdits")DATA.tvEdits=d.edits||[];
+      if(k==="tvBoard"){DATA.tvBoard=[];
+        const re=/\{names:"((?:[^"\\]|\\.)*)",label:"((?:[^"\\]|\\.)*)",date:"[^"]*",iso:"([^"]*)",boy:(true|false)/g;
+        let mm;while((mm=re.exec(String(d))))DATA.tvBoard.push({
+          names:mm[1].replace(/\\"/g,'"'),label:mm[2].replace(/\\'/g,"'"),
+          iso:mm[3],boy:mm[4]==="true"});}
     }else{const lbl={orders:"Gift orders",archivedOrders:"Archived gifts",groups:"Group gifts",births:"Birth approvals",registries:"Gift Registry",priceMatch:"Price Match",appointments:"Appointment reminders"}[jobs[i][0]]||jobs[i][0];errs.push(lbl+": "+(r.reason&&r.reason.message||"load failed"));}
   });
   if(errs.some(m=>/expired|Log in/i.test(m))){logout(true);return;}
@@ -742,6 +750,41 @@ function manualFormHtml(){
     '<div class="actions"><button class="btn green" data-manual-save>Add baby ✓</button>'+
     '<button class="btn white" data-manual-toggle>Cancel</button></div></div>';
 }
+const normN=(s)=>String(s||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
+const GENDER_OPTS=[["Boy","Boy 💙"],["Girl","Girl 🩷"],["Twin Boys","Twin boys 💙💙"],
+  ["Twin Girls","Twin girls 🩷🩷"],["Twins Boy and Girl","Twin boy + girl 💙🩷"],["Twins","Twins"]];
+function boardBabies(){
+  const edits={};(DATA.tvEdits||[]).forEach(e=>{edits[normN(e.originalNames)+"|"+e.originalDate]=e;});
+  return (DATA.tvBoard||[]).map(b=>{
+    const gender=b.label&&b.label.indexOf("Twin Girls")===0?"Twin Girls"
+      :b.label&&b.label.indexOf("Twin Boys")===0?"Twin Boys"
+      :b.label&&b.label.indexOf("Twins! Boy")===0?"Twins Boy and Girl"
+      :b.label&&b.label.indexOf("Twins")===0?"Twins":b.boy?"Boy":"Girl";
+    const e=edits[normN(b.names)+"|"+(b.iso||"")];
+    return {origNames:b.names,origDate:b.iso||"",names:e?e.names:b.names,
+      gender:e?e.gender:gender,date:e?e.date:(b.iso||""),hidden:!!(e&&e.hidden),edited:!!e};
+  }).filter(x=>!x.hidden)
+    .sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,27);
+}
+function boardCard(x){
+  const gl={"Boy":"boy 💙","Girl":"girl 🩷","Twin Boys":"twin boys 💙💙",
+    "Twin Girls":"twin girls 🩷🩷","Twins Boy and Girl":"twin boy + girl 💙🩷","Twins":"twins"}[x.gender]||x.gender;
+  return '<div class="card"><div class="row1"><span class="name">📺 '+esc(x.names)+
+    '</span></div><div class="meta">Baby '+gl+' · born '+esc(fmtDate(x.date))+
+    ' · from Dimples list'+(x.edited?' · edited by staff ✓':"")+'</div>'+
+    '<span class="badge b-ok">ON TV ✓</span>'+
+    '<div class="actions"><button class="btn white" data-edit-toggle>✏️ Edit</button></div>'+
+    '<div class="editform hidden"><div class="note y">Fix the mistake, then Save. '+
+    'The TV picks it up within a minute.</div>'+
+    '<label>Parents\' names (with last name)</label><input class="b-names" value="'+esc(x.names)+'">'+
+    '<label>Boy / Girl / Twins</label><select class="b-gender">'+
+    GENDER_OPTS.map(([v,l])=>'<option value="'+v+'"'+(v===x.gender?" selected":"")+">"+l+"</option>").join("")+"</select>"+
+    '<label>Birth date</label><input class="b-date" type="date" value="'+esc(x.date)+'">'+
+    '<label class="check"><input type="checkbox" class="b-hide"> Hide from TV (mistake / should not show)</label>'+
+    '<div class="actions"><button class="btn green" data-board-save data-orig-names="'+esc(x.origNames)+
+    '" data-orig-date="'+esc(x.origDate)+'">Save ✓</button>'+
+    '<button class="btn white" data-edit-toggle>Cancel</button></div></div></div>';
+}
 function tvCard(r){
   const st=tvStatusOf(r);
   const kindLabel={twins_boys:"twin boys 💙💙",twins_girls:"twin girls 🩷🩷",twins_boy_girl:"twin boy + girl 💙🩷",twins:"twins",girl:"girl 🩷",boy:"boy 💙"}[r.kind]||esc(r.kind);
@@ -883,9 +926,11 @@ function renderAll(){
   const tvRows=DATA.births.filter(r=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)!=="none");
   const tvSec=(t,rows)=>rows.length?'<div class="vtitle" style="font-size:19px">'+t+" ("+rows.length+")</div>"+rows.map(tvCard).join(""):"";
   const liveTv=tvRows.filter(r=>tvStatusOf(r)==="on");
+  const boardLive=boardBabies().filter(x=>!liveTv.some(r=>normN(r.parentName)===normN(x.origNames)));
   $("tvList").innerHTML=
-    '<div class="vtitle" style="font-size:19px">📺 Live on TV now ('+liveTv.length+")</div>"+
-    (liveTv.length?liveTv.map(tvCard).join("")
+    '<div class="vtitle" style="font-size:19px">📺 Live on TV now ('+(liveTv.length+boardLive.length)+")</div>"+
+    '<div class="meta">Everything showing on the store TV (3 pages) — Dimples list + our babies. Tap ✏️ Edit on any baby to fix a mistake.</div>'+
+    (liveTv.length||boardLive.length?liveTv.map(tvCard).join("")+boardLive.map(boardCard).join("")
       :empty("No babies live on TV yet. Tap Show on TV on a waiting baby, or add one manually above."))+
     tvSec("⏳ Waiting",tvRows.filter(r=>tvStatusOf(r)==="waiting"))+
     tvSec("🙈 Hidden",tvRows.filter(r=>tvStatusOf(r)==="hidden"));
@@ -942,6 +987,12 @@ document.addEventListener("click",async(e)=>{
       kind:q(".e-kind").value,birthDate:q(".e-date").value,
       cell:q(".e-cell").value.replace(/\D/g,""),
       tvPermission:q(".e-tv").checked,whatsappPermission:q(".e-wa").checked},eSave);return;}
+  const bSave=e.target.closest("[data-board-save]");
+  if(bSave){const f=bSave.closest(".editform"),q=(c)=>f.querySelector(c);
+    runAction("staff-tv-board-edit",{originalNames:bSave.dataset.origNames,
+      originalDate:bSave.dataset.origDate,names:q(".b-names").value.trim(),
+      gender:q(".b-gender").value,date:q(".b-date").value,
+      hidden:q(".b-hide").checked},bSave);return;}
   const mTog=e.target.closest("[data-manual-toggle]");
   if(mTog){const f=mTog.closest(".manualBirth").querySelector(".manualform");
     if(f)f.classList.toggle("hidden");return;}
