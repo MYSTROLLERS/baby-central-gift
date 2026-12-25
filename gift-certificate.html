@@ -184,10 +184,12 @@ details .accBody a{color:#c2185b;font-weight:700}
     <p class="hint">No email needed. We text it to their cell, and we search for their account as soon as you enter it.</p>
     <p class="searchStatus" id="cellStatus" aria-live="polite"></p>
     <div class="acctBox" id="acctBox"></div>
+    <div id="nameWrap">
     <label for="to">Their name</label>
     <input id="to" type="text" autocomplete="off" maxlength="60" placeholder="Their first and last name">
     <p class="hint">We search for their account by name as you type.</p>
     <p class="searchStatus" id="nameStatus" aria-live="polite"></p>
+    </div>
     <label for="message">Message — we'll send it with your gift</label>
     <div class="msgOptions" id="messageOptions">
       <button type="button" data-message="Mabrook on your baby">Mabrook on your baby</button>
@@ -268,6 +270,8 @@ details .accBody a{color:#c2185b;font-weight:700}
   var searchingName="";         // name search in flight (stale-result guard)
   var resultsSource="";         // "cell" | "name" — what acctBox currently shows
   var pickedSource="";          // "cell" | "name" — how the account was found
+  var autoFilledName="";        // name put in by a cell-found account
+  var typedNameBeforeFound="";  // what they had typed before that
   var $=function(id){return document.getElementById(id)};
   var digits=function(v){return String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"")};
   var stripEmoji=function(t){return t.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu,"")};
@@ -399,10 +403,30 @@ details .accBody a{color:#c2185b;font-weight:700}
     return $("to").value.trim().split(/\s+/)
       .filter(function(x){return x.length>=2}).length>=2;
   }
+  // Mike Dec 25: if the customer is found by their cell number, the
+  // "Their name" box goes away — we already know who they are. The
+  // found name fills the preview instead. If the cell changes or is
+  // not found, the box comes back (with what they had typed before).
+  function hideNameBox(foundName){
+    if($("to").value.trim()!==autoFilledName)
+      typedNameBeforeFound=$("to").value;
+    if(foundName){autoFilledName=foundName;$("to").value=foundName;}
+    $("nameWrap").classList.add("hidden");
+    setStatus("nameStatus","");
+    updatePreview();
+  }
+  function showNameBox(){
+    if(autoFilledName&&$("to").value===autoFilledName)
+      $("to").value=typedNameBeforeFound;
+    autoFilledName="";typedNameBeforeFound="";
+    $("nameWrap").classList.remove("hidden");
+    updatePreview();
+  }
   function clearResults(){
     picked=null;pickedSource="";resultsSource="";
     lastSearchedCell="";lastSearchedName="";
     $("acctBox").classList.remove("show");$("acctBox").innerHTML="";
+    showNameBox();
   }
   // Mike Dec 25: search by name also — as soon as their first and last
   // name are typed, look for their account automatically. A cell search
@@ -431,11 +455,16 @@ details .accBody a{color:#c2185b;font-weight:700}
   // Mike Dec 25: as soon as the recipient cell is entered, search for
   // their customer account automatically — no need to tap Send first.
   // An account already picked (by name) stays picked: the backend texts
-  // the account's own cell, the entered cell is only a fallback.
+  // the account's own cell, the entered cell is only a fallback. But an
+  // account found BY this cell is dropped if the cell changes — the
+  // name box comes back and the new number is searched instead.
   $("cell").addEventListener("input",function(){
     var cell=digits($("cell").value);
     changed();
     clearTimeout(autoSearchTimer);
+    if(picked&&pickedSource==="cell"&&cell!==lastSearchedCell){
+      clearResults();setStatus("cellStatus","");
+    }
     if(picked){
       setStatus("cellStatus",cell.length===10
         ? "✓ Account picked: "+picked.displayName+". We will text them at this cell."
@@ -461,7 +490,9 @@ details .accBody a{color:#c2185b;font-weight:700}
   function validate(){
     var a=currentAmount();
     if(a<10||a>1000)return "Please choose an amount from $10 to $1,000.";
-    if(!$("to").value.trim())return "Please enter their name.";
+    // Name box is hidden when found by cell — never ask for it then.
+    if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
+      return "Please enter their name.";
     if(!$("from").value.trim())return "Please enter who it is from.";
     if(digits($("cell").value).length!==10)return "Please enter their full 10-digit cell number.";
     if(digits($("buyerCell").value).length!==10)return "Please enter your full 10-digit cell number.";
@@ -492,7 +523,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     }catch(e){
       var stillCurrent=byName?normName()===name:digits($("cell").value)===cell;
       if(stillCurrent){
-        if(byName)lastSearchedName="";else lastSearchedCell="";
+        if(byName)lastSearchedName="";else{lastSearchedCell="";showNameBox();}
         if(auto)setStatus(statusId,
           "We could not search just now. Tap Send Gift Certificate to try again.","notfound");
         else showErr(e.message);
@@ -507,6 +538,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     picked=null;
     var wrap=$("acctBox");wrap.innerHTML="";wrap.classList.add("show");
     if(!list.length){
+      showNameBox(); // not found: name box stays / comes back
       var nf=document.createElement("div");nf.className="notfound";
       var h=document.createElement("p");h.className="acctTitle";h.textContent="Customer not found";
       var p=document.createElement("p");
@@ -526,7 +558,7 @@ details .accBody a{color:#c2185b;font-weight:700}
         byNameBtn.textContent="Search by their name instead";
         byNameBtn.onclick=function(){
           if(!fullName())
-            return showErr("Please enter their first and last name above, then tap Search by name.");
+            return showErr("Please enter their first and last name below, then tap Search by name.");
           showErr("");searchCustomer(true);
         };
         actions.appendChild(byNameBtn);
@@ -553,6 +585,8 @@ details .accBody a{color:#c2185b;font-weight:700}
       b.appendChild(sm);
       b.onclick=function(){
         picked=c;pickedSource=byName?"name":"cell";
+        if(byName){$("to").value=c.displayName;updatePreview();}
+        else hideNameBox(c.displayName);
         setStatus(byName?"nameStatus":"cellStatus",
           "✓ Account picked: "+c.displayName+". Check the box below to confirm.","found");
         Array.prototype.forEach.call(wrap.querySelectorAll(".acct"),function(x){
@@ -585,9 +619,16 @@ details .accBody a{color:#c2185b;font-weight:700}
         message:$("message").value.trim()}));}catch(e){}
     };
     wrap.appendChild(gl);
-    setStatus(byName?"nameStatus":"cellStatus", list.length>1
-      ? "✓ Found "+list.length+" accounts under their cell number — tap the right one."
-      : "✓ Found their account under their cell number — tap it to confirm.","found");
+    // Found by cell: remove the name box (single account fills the
+    // preview now; with more than one, tapping the right one fills it).
+    if(!byName)hideNameBox(list.length===1?list[0].displayName:"");
+    setStatus(byName?"nameStatus":"cellStatus", byName
+      ? (list.length>1
+        ? "✓ Found "+list.length+" accounts for that name — tap the right one."
+        : "✓ Found their account — tap it to confirm.")
+      : (list.length>1
+        ? "✓ Found "+list.length+" accounts under their cell number — tap the right one."
+        : "✓ Found their account under their cell number — tap it to confirm."),"found");
     if(!auto)wrap.scrollIntoView({behavior:"smooth",block:"center"});
   }
   // ---- create order + pay ----
