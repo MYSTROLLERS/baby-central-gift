@@ -4,13 +4,15 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261224apptneeds";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
-<!-- Staff boxes LIVE v=20261224apptneeds. Mike approved Dec 22 2026 ("much easier").
+<script>/* cache self-bust af */(function(){var V="20261224pullrefresh";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261224pullrefresh. Mike approved Dec 22 2026 ("much easier"). Pull down at top refreshes (Mike Dec 24).
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
 <style>
 *{box-sizing:border-box;margin:0;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-body{background:#fff8fb;color:#26324a}
+body{background:#fff8fb;color:#26324a;overscroll-behavior-y:contain}
+#pullRefresh{position:fixed;top:0;left:50%;transform:translate(-50%,-120%);z-index:50;background:#26324a;color:#fff;font-weight:800;border-radius:0 0 16px 16px;padding:12px 18px;box-shadow:0 4px 16px rgba(38,50,74,.25);transition:transform .18s ease;pointer-events:none;white-space:nowrap}
+#pullRefresh.show{transform:translate(-50%,0)}
 .stripes{height:12px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#7fc8e8 44px 88px,#f9d976 88px 132px,#9fe3c0 132px 176px)}
 .wrap{max-width:760px;margin:0 auto;padding:16px 16px 96px}
 .testbar{background:#26324a;color:#fff;text-align:center;font-weight:800;border-radius:12px;padding:10px;margin-bottom:14px;line-height:1.4}
@@ -63,7 +65,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 .foot{text-align:center;color:#5b6b87;margin:22px 0 6px;line-height:1.6}.foot a{font-weight:800;color:#c2185b}
 .who{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .who .sp{flex:1}.smallbtn{border:0;border-radius:10px;padding:10px 14px;font-weight:800;cursor:pointer;background:#eef2f7;color:#26324a;text-decoration:none}
-</style></head><body><div class="stripes"></div><div class="wrap">
+</style></head><body><div id="pullRefresh">↓ Pull to refresh</div><div class="stripes"></div><div class="wrap">
 <div class="testbar hidden" id="testbar"></div>
 <div id="msg" class="msg"></div>
 
@@ -383,12 +385,43 @@ $("loginBtn").onclick=async()=>{
 ["username","password"].forEach(id=>$(id).addEventListener("keydown",
   e=>{if(e.key==="Enter"){e.preventDefault();$("loginBtn").click();}}));
 $("logoutBtn").onclick=()=>logout(false);
-$("refreshBtn").onclick=()=>{/* full reload: new code + new data, login kept */
-  const b=$("refreshBtn");b.disabled=true;b.textContent="↻ Refreshing…";
+function refreshPage(){/* full reload: new code + new data, login kept */
+  const b=$("refreshBtn");if(b){b.disabled=true;b.textContent="↻ Refreshing…";}
+  const p=$("pullRefresh");if(p){p.textContent="↻ Refreshing…";p.classList.add("show");}
   try{const on=document.querySelector(".view.on");
     if(on)sessionStorage.setItem("bc_view",on.id.replace("v-",""));}catch(e){}
   const u=new URL(location.href);u.searchParams.set("v",Date.now());
-  location.replace(u.toString());};
+  location.replace(u.toString());}
+$("refreshBtn").onclick=refreshPage;
+/* Pull down at the very top to refresh (Mike Dec 24). Only when logged
+   in, only from the top of the page, and never while typing/selecting. */
+(function(){
+  const ind=$("pullRefresh");let startY=null,startX=null,pulling=false,ready=false;
+  const atTop=()=>Math.max(window.scrollY||0,document.documentElement.scrollTop||0)<=0;
+  const loggedIn=()=>!$("app").classList.contains("hidden");
+  const reset=()=>{startY=null;startX=null;pulling=false;ready=false;
+    ind.classList.remove("show");ind.textContent="↓ Pull to refresh";};
+  document.addEventListener("touchstart",(e)=>{
+    if(!loggedIn()||!atTop()||e.touches.length!==1)return;
+    const t=e.target;
+    if(t.closest&&t.closest("input,textarea,select,[contenteditable='true']"))return;
+    startY=e.touches[0].clientY;startX=e.touches[0].clientX;pulling=false;ready=false;
+  },{passive:true});
+  document.addEventListener("touchmove",(e)=>{
+    if(startY===null||e.touches.length!==1)return;
+    const dy=e.touches[0].clientY-startY,dx=e.touches[0].clientX-startX;
+    if(dy<=0||Math.abs(dx)>Math.abs(dy)){if(pulling)reset();return;}
+    if(!atTop()){reset();return;}
+    pulling=true;ready=dy>=80;
+    ind.textContent=ready?"↻ Release to refresh":"↓ Pull to refresh";
+    ind.classList.add("show");
+    if(dy>12)e.preventDefault();
+  },{passive:false});
+  document.addEventListener("touchend",()=>{
+    const go=pulling&&ready;reset();if(go)refreshPage();
+  },{passive:true});
+  document.addEventListener("touchcancel",reset,{passive:true});
+})();
 $("showArchivedOrders").onchange=(e)=>{showArchivedOrders=e.target.checked;renderAll();};
 $("showArchivedBirths").onchange=(e)=>{showArchivedBirths=e.target.checked;renderAll();};
 $("showArchivedGroups").onchange=(e)=>{showArchivedGroups=e.target.checked;renderAll();};
