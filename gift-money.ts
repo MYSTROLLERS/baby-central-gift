@@ -31,6 +31,8 @@
 //   staff-birth-list | staff-birth-approve | staff-birth-reject |
 //   staff-birth-archive | staff-birth-unarchive | staff-birth-tv |
 //   staff-birth-parent-yes (parents replied YES to WhatsApp/TV) |
+//   staff-birth-edit (fix live announcement/TV baby) |
+//   staff-birth-manual (staff add baby by hand, no gift card) |
 //   tv-babies (public read: staff-approved birth babies for TV board) |
 //   staff-birth-redeem retired (BABY gift card redeemed in Lightspeed)
 //   staff-registries | staff-registry-detail |
@@ -6030,6 +6032,122 @@ async function staffBirthParentYes(req: Request, b: any, ip: string) {
   return json(req, { ok: true, announcement: birthStaffView(updated ?? row),
     message: "Parent YES saved ✓ " + parts.join(". ") + "." });
 }
+
+// Edit a live announcement / Babies TV baby (Mike Dec 25 2026: list
+// the ones that are live and edit if needed). Display fields only +
+// TV/WhatsApp permission correction. Gift cards/money never change.
+// Checking YES = staff asserting the PARENTS said yes (stamps
+// parent_yes_* like staff-birth-parent-yes); unchecking TV takes the
+// baby off TV (tv_status none).
+const BIRTH_KINDS = ["boy", "girl", "twins", "twins_boys", "twins_girls", "twins_boy_girl"];
+function birthEditFields(b: any) {
+  const parent = clean(b?.parentName, 100);
+  const baby = clean(b?.babyName, 100);
+  const kind = clean(b?.kind, 20).toLowerCase();
+  const birthDate = clean(b?.birthDate, 10);
+  const cell = digits(b?.cell);
+  if (!parent) return { error: "Parents' names are needed (with last name)." };
+  if (!BIRTH_KINDS.includes(kind))
+    return { error: "Choose Boy, Girl, or Twins (twin boys, twin girls, or twin boy + girl)." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || isNaN(Date.parse(birthDate)))
+    return { error: "Enter the birth date." };
+  if (cell && cell.length !== 10)
+    return { error: "Parents' cell must be 10 digits, or leave it blank." };
+  return { parent, baby, kind, birthDate, cell };
+}
+async function staffBirthEdit(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const code = clean(b.code, 20).toUpperCase();
+  const f: any = birthEditFields(b);
+  if (f.error) return fail(req, f.error);
+  const { data: row, error: findErr } = await db.from("birth_announcements")
+    .select("*").eq("public_code", code).maybeSingle();
+  if (findErr) { logDbError("staff-birth-edit-find", findErr); return fail(req, GENERIC, 500); }
+  if (!row) return fail(req, "Announcement not found.", 404);
+  const now = new Date().toISOString();
+  const upd: any = { parent_name: f.parent, baby_name: f.baby, kind: f.kind,
+    birth_date: f.birthDate, cell: f.cell, updated_at: now };
+  if (typeof b.tvPermission === "boolean") {
+    if (b.tvPermission) {
+      upd.tv_permission = true;
+      upd.parent_yes_tv_at = row.parent_yes_tv_at ?? now;
+      upd.parent_yes_by = staff.name;
+      upd.tv_status = ["on", "hidden", "waiting"].includes(row.tv_status)
+        ? row.tv_status : "waiting";
+    } else { upd.tv_permission = false; upd.tv_status = "none"; }
+  }
+  if (typeof b.whatsappPermission === "boolean") {
+    if (b.whatsappPermission) {
+      upd.whatsapp_permission = true;
+      upd.parent_yes_whatsapp_at = row.parent_yes_whatsapp_at ?? now;
+      upd.parent_yes_by = staff.name;
+    } else upd.whatsapp_permission = false;
+  }
+  const { data: updated, error } = await db.from("birth_announcements")
+    .update(upd).eq("public_code", code).select("*").maybeSingle();
+  if (error) { logDbError("staff-birth-edit", error); return fail(req, GENERIC, 500); }
+  await audit("birth-edited", `birth:${code}`, { by: staff.name,
+    parentName: f.parent, babyName: f.baby, kind: f.kind, birthDate: f.birthDate,
+    tvPermission: upd.tv_permission ?? row.tv_permission,
+    whatsappPermission: upd.whatsapp_permission ?? row.whatsapp_permission });
+  return json(req, { ok: true, announcement: birthStaffView(updated ?? row),
+    message: "Saved ✓" + ((updated?.tv_status ?? row.tv_status) === "on"
+      ? " The TV board picks it up within a minute." : "") +
+      " Gift cards and money did not change." });
+}
+// Manual entry (Mike Dec 25 2026): staff add a baby by hand, e.g. one
+// that never came through the birth form. Announcement/TV only - NO
+// gift card is made and it never enters the approval queue
+// (status 'manual'). Parents must have said YES to TV to show it.
+async function staffBirthManual(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const f: any = birthEditFields(b);
+  if (f.error) return fail(req, f.error);
+  const tvYes = b?.tvPermission === true;
+  const waYes = b?.whatsappPermission === true;
+  const showNow = b?.showNow === true;
+  if (showNow && !tvYes)
+    return fail(req, "Parents must say YES to Babies TV before the baby can show on TV. Check the TV YES box only if the parents said yes.");
+  const { data: sameDay } = await db.from("birth_announcements")
+    .select("public_code,parent_name,status,archived_at")
+    .eq("mode", "live").eq("birth_date", f.birthDate).eq("kind", f.kind).limit(50);
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const dup = (sameDay ?? []).find((r: any) =>
+    r.status !== "rejected" && !r.archived_at && norm(r.parent_name) === norm(f.parent));
+  if (dup) return fail(req,
+    `Already on the list (${dup.public_code}) - edit that one instead of adding it again.`, 409);
+  const now = new Date().toISOString();
+  const row: any = {
+    mode: "live", parent_name: f.parent, cell: f.cell, baby_name: f.baby,
+    kind: f.kind, birth_date: f.birthDate, submitted_by: "staff",
+    submitter_name: staff.name, submitter_cell: "", parent_confirm: false,
+    tv_permission: tvYes, whatsapp_permission: waYes, welcome_text: false,
+    photo_attached: false, status: "manual", match_status: "manual",
+    duplicate_warning: "", decided_by: staff.name, decided_at: now,
+    tv_status: showNow ? "on" : tvYes ? "waiting" : "none",
+    tv_decided_by: staff.name, tv_decided_at: now,
+    parent_yes_tv_at: tvYes ? now : null,
+    parent_yes_whatsapp_at: waYes ? now : null,
+    parent_yes_by: tvYes || waYes ? staff.name : null,
+  };
+  let inserted: any = null, lastErr: any = null;
+  for (let i = 0; i < 3 && !inserted; i++) {
+    const code = "BN-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+    const { data, error } = await db.from("birth_announcements")
+      .insert({ ...row, public_code: code }).select("*").maybeSingle();
+    if (!error) inserted = data; else lastErr = error;
+  }
+  if (!inserted) { logDbError("staff-birth-manual", lastErr); return fail(req, GENERIC, 500); }
+  await audit("birth-manual-added", `birth:${inserted.public_code}`,
+    { by: staff.name, parentName: f.parent, kind: f.kind,
+      birthDate: f.birthDate, tvStatus: row.tv_status });
+  return json(req, { ok: true, announcement: birthStaffView(inserted),
+    message: showNow ? "Added ✓ Live on TV now - the board picks it up within a minute. No gift card was made."
+      : tvYes ? "Added ✓ In Babies TV Waiting - tap Show on TV when ready. No gift card was made."
+      : "Added ✓ On the announcement list (not on TV). No gift card was made." });
+}
 const TV_KIND_GENDER: Record<string, string> = { boy: "Boy", girl: "Girl",
   twins_boys: "Twin Boys", twins_girls: "Twin Girls",
   twins_boy_girl: "Twins Boy and Girl", twins: "Twins" };
@@ -7516,6 +7634,8 @@ Deno.serve(async (req: Request) => {
       case "staff-birth-redeem": return await staffBirthRedeem(req, b, ip);
       case "staff-birth-tv": return await staffBirthTv(req, b, ip);
       case "staff-birth-parent-yes": return await staffBirthParentYes(req, b, ip);
+      case "staff-birth-edit": return await staffBirthEdit(req, b, ip);
+      case "staff-birth-manual": return await staffBirthManual(req, b, ip);
       case "tv-babies": return await tvBabies(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);
