@@ -335,7 +335,8 @@ details .accBody a{color:#c2185b;font-weight:700}
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify(Object.assign({action:action},body))});
     var d=await r.json().catch(function(){return{}});
-    if(!r.ok)throw new Error(d.error||"Something went wrong. Please call Baby Central at 718-372-2229.");
+    if(!r.ok){var e=new Error(d.error||"Something went wrong. Please call Baby Central at 718-372-2229.");
+      e.duplicateGroupWarning=!!d.duplicateGroupWarning;throw e;}
     return d;
   }
   // ---- amount pills + live preview (approved design) ----
@@ -707,10 +708,10 @@ details .accBody a{color:#c2185b;font-weight:700}
       buyerPhone:digits($("buyerCell").value),buyerEmail:$("buyerEmail").value.trim(),
       recipientCell:digits($("cell").value),confirmRecipient:true};
   }
-  // Group mode: carry goal + picked recipient + organizer details into
-  // the existing group.html flow (same carry the old buried link used;
-  // group.html now reads it when the #sel token is present).
-  function startGroup(){
+  // Group mode (Mike Dec 25): clicking Start Group Gift creates the
+  // group right here — no second start page to fill in again. Goes
+  // straight to the chip-in link page (group.html?g=CODE share view).
+  async function startGroup(){
     var msg=validate();if(msg)return showErr(msg);
     if(!picked){
       var shown=(resultsSource==="cell"&&lastSearchedCell===digits($("cell").value))||
@@ -725,12 +726,26 @@ details .accBody a{color:#c2185b;font-weight:700}
     }
     if(!$("confirm")||!$("confirm").checked)
       return showErr("Please tap the right account and check the box that this is the right customer.");
-    try{sessionStorage.setItem("bc_gift_carry_v1",JSON.stringify({v:1,ts:Date.now(),
-      amountCents:currentAmount()*100,name:$("from").value.trim(),
-      phone:digits($("buyerCell").value),email:$("buyerEmail").value.trim(),
-      message:$("message").value.trim()}));}catch(e){}
-    location.href="group.html?v=20261225groupchoice#sel="+
-      encodeURIComponent(picked.selectionToken);
+    var btn=$("sendBtn");btn.disabled=true;btn.textContent="Starting your group gift…";
+    var payload={selectionToken:picked.selectionToken,
+      goalCents:currentAmount()*100,
+      organizerName:$("from").value.trim(),
+      organizerPhone:digits($("buyerCell").value),
+      organizerEmail:$("buyerEmail").value.trim(),
+      title:(picked.displayName?picked.displayName.split(" ")[0]+"'s Baby Gift":""),
+      organizerMessage:$("message").value.trim(),deadline:"",
+      recipientCell:digits($("cell").value),confirmRecipient:true};
+    try{
+      var d;
+      try{d=await api("group-create",payload);}
+      catch(e){
+        if(!e.duplicateGroupWarning)throw e;
+        if(!confirm(e.message+"\n\nCreate a separate group anyway?"))
+          throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
+        d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
+      }
+      location.href="group.html?v=20261225groupdirect&g="+encodeURIComponent(d.code);
+    }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
     showErr("");
