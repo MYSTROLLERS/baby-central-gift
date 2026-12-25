@@ -269,7 +269,7 @@ main:not(.startView) .pvMsg{min-height:0}
 <h3 id="chipDoneTitle" style="margin:0 0 8px;font-size:24px">🎉 This group gift is done!</h3>
 <p id="chipDoneText" style="margin:0 0 16px;font-weight:700"></p>
 <button class="primary" id="chipDoneBtn" type="button">Create a New Group Gift</button>
-<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261225groupexact">gift.mystrollers.com/group.html</a></p>
+<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261225paidone">gift.mystrollers.com/group.html</a></p>
 </div>
 <div id="chipFormWrap">
 <label>How much?</label><div class="amounts" id="chipAmounts"></div>
@@ -719,7 +719,7 @@ $("createBtn").onclick=async()=>{
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
     groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
-    history.replaceState(null,"","group.html?v=20261225groupexact&g="+groupCode);
+    history.replaceState(null,"","group.html?v=20261225paidone&g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
   $("createBtn").disabled=false;
@@ -767,7 +767,7 @@ function renderGroup(){
   $("contributors").innerHTML="";
   $("chipContributors").innerHTML="";
   renderGroupPreview();
-  const link=location.origin+location.pathname+"?v=20261225groupexact&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261225paidone&g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
@@ -806,7 +806,7 @@ async function refreshGroupAmounts(){
 $("chipPhone").addEventListener("change",()=>{
   if($("chipPhone").value.replace(/\D/g,"").length===10)refreshGroupAmounts();});
 $("copyLinkBtn").onclick=async()=>{
-  const link=location.origin+location.pathname+"?v=20261225groupexact&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261225paidone&g="+groupCode;
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
@@ -822,7 +822,7 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261225groupexact");
+  history.replaceState(null,"","group.html?v=20261225paidone");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("chipDoneBtn").onclick=()=>$("createAnotherBtn").click();
