@@ -220,7 +220,8 @@ main:not(.startView) .pvMsg{min-height:0}
 <label for="goalCustom">Or enter a goal ($20 to $1,000)</label>
 <div class="customrow"><span>$</span><input id="goalCustom" type="number" inputmode="numeric" min="20" max="1000" placeholder="101"></div>
 <p class="hint">A group gift needs at least 2 people. Share the link and invite another person to chip in — one person alone cannot finish a group gift. Money goes into your friend's Baby Central account when the group gift is complete. If only one person wants to give, please give by yourself instead.</p>
-<label for="organizer">Your name (organizer)</label><input id="organizer">
+<label for="organizer">Message from group</label><input id="organizer" placeholder="Group name, like: The Cohen Family">
+<p class="hint">This is who the gift is from, shown on the certificate. Your cell below is how we reach you.</p>
 <label for="organizerPhone">Your cell number (if we need to contact you about this payment)</label>
 <input id="organizerPhone" type="tel" inputmode="tel">
 <label for="organizerEmail">Your email (optional)</label><input id="organizerEmail" type="email" inputmode="email">
@@ -268,7 +269,7 @@ main:not(.startView) .pvMsg{min-height:0}
 <h3 id="chipDoneTitle" style="margin:0 0 8px;font-size:24px">🎉 This group gift is done!</h3>
 <p id="chipDoneText" style="margin:0 0 16px;font-weight:700"></p>
 <button class="primary" id="chipDoneBtn" type="button">Create a New Group Gift</button>
-<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261225goal20">gift.mystrollers.com/group.html</a></p>
+<p class="hint" style="margin:12px 0 0">Or use this link: <a href="group.html?v=20261225groupfrom">gift.mystrollers.com/group.html</a></p>
 </div>
 <div id="chipFormWrap">
 <label>How much?</label><div class="amounts" id="chipAmounts"></div>
@@ -423,7 +424,7 @@ function renderGroupPreview(){
   $("pvTo").textContent=group.recipientDisplay||"Their name";
   $("pvMsg").textContent=group.organizerMessage||"Your message here.";
   $("pvFrom").textContent=paidNames.length?paidNames.join(", ")
-    :(group.organizerName?group.organizerName+" & friends":"Family & friends");
+    :(group.organizerName||"Family & friends"); // paid names take over as people pay
   $("pvLiveText").innerHTML="&#9679; <b>Live preview</b> &mdash; updates as each person chips in. "+
     esc(group.collected)+" of "+esc(group.goal)+" collected.";
   const box=$("pvPayers");box.classList.remove("hidden");
@@ -451,7 +452,7 @@ function updateGroupPreview(){
     $("nfName").value.trim()||"Their name";
   $("pvMsg").textContent=$("organizerMessage").value.trim()||"Your message here.";
   const org=$("organizer").value.trim();
-  $("pvFrom").textContent=org?org+" & friends":"Family & friends";
+  $("pvFrom").textContent=org||"Family & friends"; // Mike Dec 25: message from group
   if($("pvPayers"))$("pvPayers").classList.add("hidden");
   if($("pvLiveText"))$("pvLiveText").innerHTML=
     "&#9679; <b>Live preview</b> &mdash; what they receive by text when the group gift is complete. Fill in the form and watch it fill in.";
@@ -697,7 +698,7 @@ $("createBtn").onclick=async()=>{
   err("");ok("");
   if(!selectionToken)return err("Please search and pick your friend first.","friendCell");
   if(!(goal>=20&&goal<=1000))return err("Please pick a goal from $20 to $1000.","goalCustom");
-  if(!$("organizer").value.trim())return err("Please enter your name.","organizer");
+  if(!$("organizer").value.trim())return err("Please enter the message from group, like: The Cohen Family.","organizer");
   if($("organizerPhone").value.replace(/\D/g,"").length!==10)
     return err("Please enter your 10-digit cell number.","organizerPhone");
   if(!$("confirmRecipient").checked)
@@ -718,7 +719,7 @@ $("createBtn").onclick=async()=>{
       d=await api("group-create",{...payload,confirmDuplicateGroup:true});
     }
     groupCode=d.code;group=d;selectionToken=""; // consumed by group-create
-    history.replaceState(null,"","group.html?v=20261225goal20&g="+groupCode);
+    history.replaceState(null,"","group.html?v=20261225groupfrom&g="+groupCode);
     renderGroup();show("Group");ok("Group gift created. Share the link with family & friends.");
   }catch(e){err(e.message);}
   $("createBtn").disabled=false;
@@ -766,7 +767,7 @@ function renderGroup(){
   $("contributors").innerHTML="";
   $("chipContributors").innerHTML="";
   renderGroupPreview();
-  const link=location.origin+location.pathname+"?v=20261225goal20&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261225groupfrom&g="+groupCode;
   $("shareBox").textContent=link.replace("https://","");
   clampChipToMax();
   renderAmounts();
@@ -805,7 +806,7 @@ async function refreshGroupAmounts(){
 $("chipPhone").addEventListener("change",()=>{
   if($("chipPhone").value.replace(/\D/g,"").length===10)refreshGroupAmounts();});
 $("copyLinkBtn").onclick=async()=>{
-  const link=location.origin+location.pathname+"?v=20261225goal20&g="+groupCode;
+  const link=location.origin+location.pathname+"?v=20261225groupfrom&g="+groupCode;
   try{await navigator.clipboard.writeText(link);$("copyLinkBtn").textContent="Copied!";}
   catch(e){$("copyLinkBtn").textContent=link;}
   setTimeout(()=>$("copyLinkBtn").textContent="Copy Share Link",2500);};
@@ -821,7 +822,7 @@ $("createAnotherBtn").onclick=()=>{
   $("deadline").value="";$("confirmRecipient").checked=false;
   $("carriedFriend").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
-  history.replaceState(null,"","group.html?v=20261225goal20");
+  history.replaceState(null,"","group.html?v=20261225groupfrom");
   renderAmounts();show("Start");$("friendCell").focus();
 };
 $("chipDoneBtn").onclick=()=>$("createAnotherBtn").click();
