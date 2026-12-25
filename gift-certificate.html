@@ -294,11 +294,11 @@ details .accBody a{color:#c2185b;font-weight:700}
   "use strict";
   var CFG = window.GIFT_CONFIG || {};
   var singleAmounts=[10,26,52,101,152,201,252,301,501];
-  var groupAmounts=[75,100,250,500];   // same goal presets as group.html
+  var groupAmounts=[10,26,52,101,152,201,252,301,501];   // Mike Dec 25: same list as single gift
   var groupMode=false;                  // "Who is this gift from?" choice
   var pickedAmount=101, customMode=false;
   var savedSingle={amount:101,custom:false,customVal:""};
-  var savedGroup={amount:250,custom:false,customVal:""};
+  var savedGroup={amount:252,custom:false,customVal:""};
   var picked=null;              // account chosen from search results
   var payMethod="card";
   var stripeJs=null, stripeElements=null, stripeElement=null;
@@ -374,7 +374,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     $("howAmountTitle").textContent=on?"Pick a goal":"Pick an amount";
     $("howAmountText").textContent=on?"The total you want to collect together \u2014 not what you pay alone.":"Anywhere from $10 to $1,000. Choose a set amount or enter your own.";
     $("goalHint").classList.toggle("hidden",!on);
-    $("customLabel").textContent=on?"Custom goal ($25–$1,000)":"Custom amount ($10–$1,000)";
+    $("customLabel").textContent=on?"Custom goal ($10–$1,000)":"Custom amount ($10–$1,000)";
     $("groupSteps").classList.toggle("hidden",!on);
     $("payWrap").classList.toggle("hidden",on);
     if(on){discardCard();$("manualBox").classList.remove("show");}
@@ -571,7 +571,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   // ---- validation ----
   function validate(){
     var a=currentAmount();
-    if(groupMode&&(a<25||a>1000))return "Please pick a group goal from $25 to $1,000.";
+    if(groupMode&&(a<10||a>1000))return "Please pick a group goal from $10 to $1,000.";
     if(!groupMode&&(a<10||a>1000))return "Please choose an amount from $10 to $1,000.";
     // Name box is hidden when found by cell — never ask for it then.
     if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
@@ -748,7 +748,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225amounts&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225groupamounts&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
