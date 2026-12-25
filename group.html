@@ -59,6 +59,68 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
 .linkbtn{background:none;color:#14507a;text-decoration:underline;font-size:15px;padding:10px}
 .wholist{margin:12px 0 4px}.wholist h3{margin:0 0 4px;font-size:17px}.badge{display:inline-block;font-size:12px;font-weight:800;border-radius:999px;padding:2px 9px;margin-left:8px;vertical-align:2px}.badge.paid{background:#eefaf2;color:#14532d;border:1px solid #a8dfc5}.badge.pending{background:#fff4d6;color:#7a5200;border:1px solid #f0d48a}
 textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-allowed;opacity:1;-webkit-text-fill-color:#555}
+
+/* Mike Dec 25 2026: group page shows the same live preview + How it
+   works / Using a gift certificate as the gift page. Preview first
+   on mobile, left column on desktop; form right; How under preview
+   (desktop) / after the form (mobile). Start view only. */
+main{display:flex;flex-direction:column}
+#msg,#done,#resumeManual{order:0}
+.previewCol{display:contents}
+.previewBox{order:1;margin:14px 0 0}
+#viewStart,#viewGroup,#viewChip,#viewPay,#viewDone{order:2}
+.howBox{order:3}
+#groupUse{order:4}
+@media(min-width:860px){
+ main.startLayout{max-width:1100px;display:grid;grid-template-columns:1.05fr .95fr;gap:22px;align-items:start}
+ main.startLayout #msg,main.startLayout #done,main.startLayout #resumeManual{grid-column:1/-1}
+ main.startLayout .previewCol{display:block;grid-column:1}
+ main.startLayout .previewBox{margin:14px 0 0}
+ main.startLayout #viewStart{grid-column:2}
+ main.startLayout #groupUse{grid-column:1/-1}
+}
+.previewBox{background:#fdeef4;border-radius:22px;padding:18px}
+.pvCard{background:#fff;border-radius:18px;padding:22px 22px 18px;box-shadow:0 4px 18px rgba(0,0,0,.08);min-height:340px;display:flex;flex-direction:column;text-align:left}
+.pvCard .stripes{height:8px;border-radius:4px;margin-bottom:16px;background:linear-gradient(90deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
+.pvTop{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.pvTop img{width:150px;max-width:55%;height:auto}
+.pvBrooklyn{font-size:12px;font-weight:700;letter-spacing:.14em;color:#666;padding-top:8px}
+.pvTitle{font-family:Georgia,"Times New Roman",serif;font-size:34px;margin:14px 0 2px;line-height:1.1}
+.pvGoalLab{font-size:12px;font-weight:800;letter-spacing:.14em;color:#c2185b;margin:6px 0 0}
+.pvAmount{font-family:Georgia,"Times New Roman",serif;font-size:52px;font-weight:700;color:#d81b73;line-height:1.05;margin:2px 0 14px;word-break:break-word}
+.pvLine{display:flex;gap:14px;align-items:baseline;border-bottom:1px solid #ddd;padding:8px 0;min-height:42px}
+.pvLine .lab{font-size:12px;font-weight:700;letter-spacing:.1em;color:#777;min-width:38px}
+.pvLine .val{font-family:Georgia,"Times New Roman",serif;font-size:20px;font-weight:700;word-break:break-word}
+.pvMsg{font-family:Georgia,"Times New Roman",serif;font-size:18px;color:#444;padding:12px 0 4px;min-height:48px;word-break:break-word;white-space:pre-wrap}
+.pvFoot{margin-top:auto;display:flex;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.1em;color:#777;padding-top:18px}
+.pvLive{margin:14px 4px 2px;color:#555;font-size:15px}.pvLive b{color:#222}
+.howBox{margin-top:18px;position:relative;overflow:hidden;border:1px solid #f0dcea;border-radius:22px;padding:20px 18px 18px 34px;background:#fff;box-shadow:8px 10px 0 #f6e2ee}
+.howBox::before{content:"";position:absolute;left:0;top:0;bottom:0;width:14px;background:linear-gradient(180deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
+.howHead{display:flex;justify-content:space-between;align-items:baseline;gap:14px;flex-wrap:wrap}
+.howHead h3{font-family:Georgia,"Times New Roman",serif;font-size:26px;margin:0}
+.howHead span{color:#666;font-size:15px}
+.howStripe{height:8px;border-radius:4px;margin:10px 0 14px;background:linear-gradient(90deg,#f06ba8 0 25%,#5aa9e6 25% 50%,#f7c948 50% 75%,#57d9a3 75% 100%)}
+.howSteps{display:grid;grid-template-columns:1fr;gap:10px}
+.howStep{position:relative;overflow:hidden;border-radius:14px;padding:20px 14px 12px;display:flex;gap:12px;align-items:flex-start}
+.howStep::before{content:"";position:absolute;left:0;right:0;top:0;height:8px}
+.howStep.s1{background:#e3f0fa}.howStep.s1::before{background:#5aa9e6}
+.howStep.s2{background:#fdeef4}.howStep.s2::before{background:#f06ba8}
+.howStep.s3{background:#e4f6ec}.howStep.s3::before{background:#57d9a3}
+.howNum{flex:0 0 42px;width:42px;height:42px;border-radius:12px;color:#fff;font-size:23px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.s1 .howNum{background:#5aa9e6}.s2 .howNum{background:#f06ba8}.s3 .howNum{background:#57d9a3}
+.howStep h4{font-family:Georgia,"Times New Roman",serif;font-size:20px;margin:0 0 3px}
+.howStep p{color:#444;font-size:14.5px;line-height:1.4;margin:0 0 8px}
+.howPill{display:inline-block;background:#fff;color:#c2185b;font-weight:700;border-radius:999px;padding:4px 11px;font-size:13px}
+@media(max-width:560px){.howBox{padding:18px 14px 16px 30px}.howStep{gap:11px;padding:18px 12px 11px}.howNum{flex-basis:38px;width:38px;height:38px;font-size:20px}}
+#groupUse{margin:14px 0 0}
+#groupUse details{border-bottom:1px solid #e8e8e8;padding:4px 2px;background:transparent}
+#groupUse summary{font-family:Georgia,"Times New Roman",serif;font-size:24px;padding:18px 4px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+#groupUse summary::-webkit-details-marker{display:none}
+#groupUse summary::after{content:"+";font-family:Arial,sans-serif;font-size:28px;color:#666}
+#groupUse details[open] summary::after{content:"\2212"}
+#groupUse .accBody{color:#333;font-size:17px;line-height:1.6;padding:0 4px 20px;max-width:860px}
+#groupUse .accBody p{margin:0 0 14px}
+#groupUse .accBody a{color:#c2185b;font-weight:700}
 </style></head><body>
 <div class="stripes"></div>
 <header><img src="logo.png" alt="Baby Central"><h1>Group Gifting</h1>
@@ -66,6 +128,48 @@ textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-all
 <main>
 <div id="msg" class="err"></div><div id="done" class="ok"></div>
 <div id="resumeManual" class="ok" style="display:none"></div>
+
+
+<section class="previewCol hidden" id="groupPreviewCol" aria-label="Group gift preview and how it works">
+  <div class="previewBox">
+    <div class="pvCard" aria-live="polite">
+      <div class="stripes"></div>
+      <div class="pvTop"><img src="logo.png" alt="Baby Central"><div class="pvBrooklyn">BROOKLYN</div></div>
+      <h2 class="pvTitle">Group Gift Certificate</h2>
+      <p class="pvGoalLab">GROUP GOAL</p>
+      <div class="pvAmount" id="pvAmount">$100</div>
+      <div class="pvLine"><span class="lab">TO</span><span class="val" id="pvTo">Their name</span></div>
+      <div class="pvMsg" id="pvMsg">Your message here.</div>
+      <div class="pvLine"><span class="lab">FROM</span><span class="val" id="pvFrom">Family &amp; friends</span></div>
+      <div class="pvFoot"><span>NO EXPIRATION</span><span>NO FEES</span></div>
+    </div>
+    <p class="pvLive">&#9679; <b>Live preview</b> &mdash; what they receive by text when the group gift is complete. Fill in the form and watch it fill in.</p>
+  </div>
+  <div class="howBox">
+    <div class="howHead"><h3>How it works</h3><span>Takes about a minute</span></div>
+    <div class="howStripe" aria-hidden="true"></div>
+    <div class="howSteps">
+      <div class="howStep s1">
+        <div class="howNum" aria-hidden="true">1</div>
+        <div><h4>Pick a goal</h4>
+        <p>The total you want to collect together &mdash; not what you pay alone.</p>
+        <span class="howPill">&#9679; $25 to start</span></div>
+      </div>
+      <div class="howStep s2">
+        <div class="howNum" aria-hidden="true">2</div>
+        <div><h4>Share the chip-in link</h4>
+        <p>Family &amp; friends chip in together. A group gift needs at least 2 people.</p>
+        <span class="howPill">&#9679; Chip-in link</span></div>
+      </div>
+      <div class="howStep s3">
+        <div class="howNum" aria-hidden="true">3</div>
+        <div><h4>We text it to them</h4>
+        <p>One text with everyone's names. The money goes into their Baby Central account.</p>
+        <span class="howPill">&#9679; One text</span></div>
+      </div>
+    </div>
+  </div>
+</section>
 
 <section class="card hidden" id="viewStart">
 <p class="step">Start a group gift</p>
@@ -202,6 +306,24 @@ textarea:disabled{background:#e8e8e8;color:#555;border-color:#ccc;cursor:not-all
 <p><button class="primary" id="doneGroupBtn">See Group Gift</button></p>
 <p><button class="green" id="doneAnotherGiftBtn" type="button">Send another gift</button></p>
 </section>
+
+<section id="groupUse" class="hidden" aria-label="Group gift certificate details">
+  <details>
+    <summary>Description</summary>
+    <div class="accBody">
+      <p>A Baby Central group gift certificate is one bigger gift that family and friends chip in for together &mdash; perfect for a baby shower, a new baby, or a new mom.</p>
+      <p>You start the group and share the chip-in link. Nobody has to pay it all, and no email is needed.</p>
+    </div>
+  </details>
+  <details open>
+    <summary>Using a gift certificate</summary>
+    <div class="accBody">
+      <p>Gift certificates can be spent in person at our Brooklyn store, 2436 McDonald Ave, on anything in the store.</p>
+      <p>Want to use it on an online order? Just give us a call at <a href="tel:+17183722229">718-372-2229</a> and we'll apply it for you.</p>
+      <p>There's no expiration date and no fees, so it can wait until baby arrives.</p>
+    </div>
+  </details>
+</section>
 </main>
 <footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</footer>
 <script src="https://js.stripe.com/v3/"></script>
@@ -264,8 +386,26 @@ async function api(action,body){
 }
 function show(view){
   ["Start","Group","Chip","Pay","Done"].forEach(v=>$("view"+v).classList.toggle("hidden",v!==view));
+  // Mike Dec 25 2026: preview + How it works / Using show on the
+  // start-a-group page (his photo), not on share/chip-in views.
+  $("groupPreviewCol").classList.toggle("hidden",view!=="Start");
+  $("groupUse").classList.toggle("hidden",view!=="Start");
+  document.querySelector("main").classList.toggle("startLayout",view==="Start");
+  if(view==="Start")updateGroupPreview();
   window.scrollTo({top:0,behavior:"smooth"});
 }
+// Live preview fills from the form: goal, friend, message, organizer.
+function updateGroupPreview(){
+  if(!$("pvAmount"))return;
+  $("pvAmount").textContent=moneyC(Math.round((goal||0)*100));
+  $("pvTo").textContent=pickedName||$("friendName").value.trim()||
+    $("nfName").value.trim()||"Their name";
+  $("pvMsg").textContent=$("organizerMessage").value.trim()||"Your message here.";
+  const org=$("organizer").value.trim();
+  $("pvFrom").textContent=org?org+" & friends":"Family & friends";
+}
+["organizer","organizerMessage","friendName","nfName"].forEach(id=>{
+  const el=$(id);if(el)el.addEventListener("input",updateGroupPreview);});
 // Mike Dec 21 2026: mistake button must SAVE what they typed and
 // continue — friend, amount, name, cell, email, message carry into
 // the single-gift page (sessionStorage, same tab only, cleared by
@@ -425,6 +565,7 @@ function amountButtons(el,values,get,set){
 const venmoCents=c=>c+Math.round(c*0.019)+10;
 function renderAmounts(){
   clearStaleChipError();
+  updateGroupPreview();
   amountButtons($("goalAmounts"),[75,100,250,500],()=>goal,v=>{goal=v;$("goalCustom").value="";});
   amountButtons($("chipAmounts"),chipPresets(chipMaxCents()),()=>chipCustomTyped?-1:chip,v=>{chip=v;chipCustomTyped=false;$("chipCustom").value=v;clearSoloWarning();});
   $("chipCustomBox").classList.toggle("picked",chipCustomTyped&&+$("chipCustom").value>0);
@@ -448,7 +589,7 @@ document.querySelectorAll("#payOptions button").forEach(b=>b.onclick=()=>{method
 ["Mabrook on your baby","Mazal Tov on your baby","Congratulations on your baby","Best wishes","Write my own"]
 .forEach(t=>{const b=document.createElement("button");b.type="button";b.textContent=t;
   b.onclick=()=>{document.querySelectorAll("#startMsgPresets button").forEach(x=>x.classList.toggle("picked",x===b));
-    $("organizerMessage").value=t==="Write my own"?"":t;$("organizerMessage").focus();};
+    $("organizerMessage").value=t==="Write my own"?"":t;updateGroupPreview();$("organizerMessage").focus();};
   $("startMsgPresets").appendChild(b);});
 
 // ---- start ----
@@ -469,7 +610,7 @@ async function search(body,field){
         document.querySelectorAll(".result").forEach(x=>x.classList.toggle("picked",x===b));
         $("recipientCellWrap").classList.toggle("hidden",!!c.hasCell);
         if(!$("title").value&&pickedName)$("title").value=pickedName.split(" ")[0]+"'s Baby Gift";
-        err("");};
+        updateGroupPreview();err("");};
       $("friendResult").appendChild(b);
     });
     if(d.customers.length===1)$("friendResult").querySelector(".result").click();
@@ -485,7 +626,7 @@ $("searchNameBtn").onclick=()=>{
   search({name:$("friendName").value.trim()},"friendName");};
 $("friendCell").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchCellBtn").click();});
 $("friendName").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchNameBtn").click();});
-$("changeFriend").onclick=()=>{selectionToken="";pickedName="";
+$("changeFriend").onclick=()=>{selectionToken="";pickedName="";updateGroupPreview();
   $("carriedFriend").classList.add("hidden");$("recipientCellWrap").classList.add("hidden");
   $("cellSearch").classList.remove("hidden");$("nameSearch").classList.add("hidden");
   $("friendCell").focus();};
@@ -790,7 +931,7 @@ async function loadCarriedFriend(){
     $("cellSearch").classList.add("hidden");$("nameSearch").classList.add("hidden");
     $("recipientCellWrap").classList.toggle("hidden",!!d.customer.hasCell);
     if(!$("title").value&&pickedName)$("title").value=pickedName.split(" ")[0]+"'s Baby Gift";
-    ok("Group gift for your friend below.");
+    updateGroupPreview();ok("Group gift for your friend below.");
   }catch(e){err(e.message,"friendCell");}
   return true;
 }
