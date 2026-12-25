@@ -294,7 +294,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   "use strict";
   var CFG = window.GIFT_CONFIG || {};
   var singleAmounts=[10,26,52,101,152,201,252,301,501];
-  var groupAmounts=[10,26,52,101,152,201,252,301,501];   // Mike Dec 25: same list as single gift
+  var groupAmounts=[26,52,101,152,201,252,301,501];   // Mike Dec 25: goal $20-$1,000, no $10 button
   var groupMode=false;                  // "Who is this gift from?" choice
   var pickedAmount=101, customMode=false;
   var savedSingle={amount:101,custom:false,customVal:""};
@@ -372,9 +372,11 @@ details .accBody a{color:#c2185b;font-weight:700}
     });
     $("amountLabel").textContent=on?"Group goal amount":"Amount";
     $("howAmountTitle").textContent=on?"Pick a goal":"Pick an amount";
-    $("howAmountText").textContent=on?"The total you want to collect together \u2014 not what you pay alone.":"Anywhere from $10 to $1,000. Choose a set amount or enter your own.";
+    $("howAmountText").textContent=on?"The total you want to collect together ($20\u2013$1,000) \u2014 not what you pay alone.":"Anywhere from $10 to $1,000. Choose a set amount or enter your own.";
     $("goalHint").classList.toggle("hidden",!on);
-    $("customLabel").textContent=on?"Custom goal ($10–$1,000)":"Custom amount ($10–$1,000)";
+    $("customLabel").textContent=on?"Custom goal ($20–$1,000)":"Custom amount ($10–$1,000)";
+    $("custom").min=on?"20":"10";
+    $("smallLine").innerHTML=on?"No email needed &nbsp;•&nbsp; Group goal $20–$1,000 &nbsp;•&nbsp; 2 or more people chip in together":"No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top";
     $("groupSteps").classList.toggle("hidden",!on);
     $("payWrap").classList.toggle("hidden",on);
     if(on){discardCard();$("manualBox").classList.remove("show");}
@@ -571,7 +573,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   // ---- validation ----
   function validate(){
     var a=currentAmount();
-    if(groupMode&&(a<10||a>1000))return "Please pick a group goal from $10 to $1,000.";
+    if(groupMode&&(a<20||a>1000))return "Please pick a goal from $20 to $1000.";
     if(!groupMode&&(a<10||a>1000))return "Please choose an amount from $10 to $1,000.";
     // Name box is hidden when found by cell — never ask for it then.
     if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
@@ -780,7 +782,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225acctname&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225goal20&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
