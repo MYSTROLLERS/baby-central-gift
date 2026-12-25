@@ -625,8 +625,19 @@ details .accBody a{color:#c2185b;font-weight:700}
       if(!auto){btn.disabled=false;updatePayLabel();}
     }
   }
+  // Mike Dec 25: the account box shows up right under the field they
+  // searched with — under "Their name" for a name search, under their
+  // cell for a cell search. (It used to always sit above the name box,
+  // which read backwards when searching by name.)
+  function placeAcctBox(byName){
+    var box=$("acctBox");
+    if(byName)$("nameWrap").appendChild(box);
+    else $("nameWrap").parentNode.insertBefore(box,$("nameWrap"));
+  }
   function renderResults(list,auto,byName){
     picked=null;
+    placeAcctBox(byName);
+    if(byName)setStatus("cellStatus","");
     var wrap=$("acctBox");wrap.innerHTML="";wrap.classList.add("show");
     if(!list.length){
       showNameBox(); // not found: name box stays / comes back
@@ -678,10 +689,20 @@ details .accBody a{color:#c2185b;font-weight:700}
         picked=c;pickedSource=byName?"name":"cell";
         if(byName){$("to").value=c.displayName;updatePreview();}
         else hideNameBox(c.displayName);
-        setStatus(byName?"nameStatus":"cellStatus",
-          "✓ Account picked: "+c.displayName+". Check the box below to confirm.","found");
-        if(byName&&c.phoneLast4&&digits($("cell").value).length!==10)
-          setStatus("cellStatus","✓ No need to enter their cell — we will text the cell on file (ending "+c.phoneLast4+").","found");
+        // One green line, right above the account box (Mike Dec 25:
+        // two green lines, one under the cell and one under the name,
+        // was confusing). Found by name = no cell needed from them.
+        if(byName){
+          setStatus("cellStatus","");
+          setStatus("nameStatus","✓ Account picked: "+c.displayName+". "+
+            (c.phoneLast4
+              ? "No need to enter their cell — we will text the cell on file (ending "+c.phoneLast4+"). "
+              : "Please enter their cell number above so we can text them. ")+
+            "Check the box below to confirm.","found");
+        }else{
+          setStatus("cellStatus",
+            "✓ Account picked: "+c.displayName+". Check the box below to confirm.","found");
+        }
         Array.prototype.forEach.call(wrap.querySelectorAll(".acct"),function(x){
           x.classList.remove("picked");});
         b.classList.add("picked");
@@ -689,7 +710,8 @@ details .accBody a{color:#c2185b;font-weight:700}
           (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
         $("confirmWrap").classList.remove("hidden");
         showErr("");updatePayLabel();
-        $("confirmWrap").scrollIntoView({behavior:"smooth",block:"center"});
+        // Gentle: only move if the confirm box is off-screen.
+        $("confirmWrap").scrollIntoView({behavior:"smooth",block:"nearest"});
       };
       wrap.appendChild(b);
     });
@@ -758,7 +780,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225namecell&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225acctname&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
