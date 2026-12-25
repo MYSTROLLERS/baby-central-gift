@@ -754,11 +754,31 @@ $("iPaidBtn").onclick=async()=>{
 };
 
 renderAmounts();
+// Goal + organizer details carried from the gift page's group choice
+// (Mike Dec 25): bc_gift_carry_v1, 30-min expiry, read + cleared only
+// when arriving with a picked friend (#sel), so a fresh group start
+// never restores stale details.
+function applyGiftCarry(){
+  let c=null;
+  try{const raw=sessionStorage.getItem("bc_gift_carry_v1");
+    if(raw){c=JSON.parse(raw);sessionStorage.removeItem("bc_gift_carry_v1");
+      if(!c||c.v!==1||Date.now()-(c.ts||0)>30*60_000)c=null;}}catch(e){}
+  if(!c)return;
+  const g=Math.round((c.amountCents||0)/100);
+  if(g>=25&&g<=1000){goal=g;
+    $("goalCustom").value=[75,100,250,500].includes(g)?"":g;}
+  if(c.name&&!$("organizer").value)$("organizer").value=c.name;
+  if(c.phone&&!$("organizerPhone").value)$("organizerPhone").value=c.phone;
+  if(c.email&&!$("organizerEmail").value)$("organizerEmail").value=c.email;
+  if(c.message&&!$("organizerMessage").value)$("organizerMessage").value=c.message;
+  renderAmounts();
+}
 // Picked friend carried over from the gift page (#sel=token fragment):
 // validate it, pre-pick the friend, no searching again.
 async function loadCarriedFriend(){
   const sel=new URLSearchParams(location.hash.replace(/^#\/?/,"")).get("sel")||"";
   if(!sel||groupCode)return false;
+  applyGiftCarry();
   history.replaceState(null,"",location.pathname+location.search);
   show("Start");
   try{
