@@ -6151,20 +6151,70 @@ async function staffBirthManual(req: Request, b: any, ip: string) {
 const TV_KIND_GENDER: Record<string, string> = { boy: "Boy", girl: "Girl",
   twins_boys: "Twin Boys", twins_girls: "Twin Girls",
   twins_boy_girl: "Twins Boy and Girl", twins: "Twins" };
+// TV board edits (Mike Dec 25 2026): whatever is SHOWING on the TV
+// (Dimples list, 3 pages x 9) must be listed in staff and editable if
+// there is a mistake. Dimples entries live in the baked TV page, so a
+// staff correction is stored as an override in kiosk_audit (no new
+// table): latest edit per original names+date wins. The TV board and
+// the twice-daily rebuild apply overrides; hidden removes the entry.
+const tvNorm = (s: string) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+async function tvBoardEdits() {
+  const { data, error } = await db.from("kiosk_audit")
+    .select("rate_key,detail,created_at").eq("event", "tv-board-edit")
+    .order("created_at", { ascending: false }).limit(500);
+  if (error) { logDbError("tv-board-edits", error); return []; }
+  const seen = new Set<string>(); const edits: any[] = [];
+  for (const r of data ?? []) {
+    if (seen.has(r.rate_key)) continue;
+    seen.add(r.rate_key);
+    const d = r.detail ?? {};
+    edits.push({ key: r.rate_key, originalNames: d.originalNames ?? "",
+      originalDate: d.originalDate ?? "", names: d.names ?? "",
+      gender: d.gender ?? "Girl", date: d.date ?? "",
+      hidden: d.hidden === true });
+  }
+  return edits;
+}
+const TV_GENDERS = ["Boy", "Girl", "Twin Boys", "Twin Girls",
+  "Twins Boy and Girl", "Twins"];
+async function staffTvBoardEdit(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const originalNames = clean(b.originalNames, 100);
+  const originalDate = clean(b.originalDate, 10);
+  const names = clean(b.names, 100);
+  const gender = clean(b.gender, 30);
+  const date = clean(b.date, 10);
+  const hidden = b.hidden === true;
+  if (!originalNames || !/^\d{4}-\d{2}-\d{2}$/.test(originalDate))
+    return fail(req, "This TV entry is missing its original name/date. Refresh and try again.");
+  if (!hidden && !names) return fail(req, "Parents' names are needed (with last name).");
+  if (!TV_GENDERS.includes(gender)) return fail(req, "Choose Boy, Girl, or Twins.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date)))
+    return fail(req, "Enter the birth date.");
+  const key = "tv:" + tvNorm(originalNames) + "|" + originalDate;
+  await audit("tv-board-edit", key, { originalNames, originalDate,
+    names: names || originalNames, gender, date, hidden, by: staff.name });
+  return json(req, { ok: true, message: hidden
+    ? "Hidden ✓ Off the TV within a minute."
+    : "Saved ✓ The TV board picks it up within a minute." });
+}
 async function tvBabies(req: Request, b: any, ip: string) {
   // Public read for the TV board: staff-approved (tv_status=on) live
   // parent announcements with TV permission only. Names/kind/date only.
+  // Plus staff corrections (edits) for Dimples entries already showing.
   const { data, error } = await db.from("birth_announcements")
     .select("parent_name,kind,birth_date,created_at")
     .eq("mode", "live").eq("tv_permission", true).eq("tv_status", "on")
     .neq("status", "rejected")
     .order("birth_date", { ascending: false }).limit(100);
   if (error) { logDbError("tv-babies", error);
-    return json(req, { ok: true, configured: false, babies: [] }); }
+    return json(req, { ok: true, configured: false, babies: [], edits: [] }); }
   return json(req, { ok: true, configured: true,
     babies: (data ?? []).map((r: any) => ({ names: r.parent_name,
       gender: TV_KIND_GENDER[r.kind] ?? "Girl", date: r.birth_date,
-      source: "birth" })) });
+      source: "birth" })),
+    edits: await tvBoardEdits() });
 }
 async function staffBirthRedeem(req: Request, b: any, ip: string) {
   // Retired Dec 22 2026 (Mike): BABY gift card is redeemed like a
@@ -7636,6 +7686,7 @@ Deno.serve(async (req: Request) => {
       case "staff-birth-parent-yes": return await staffBirthParentYes(req, b, ip);
       case "staff-birth-edit": return await staffBirthEdit(req, b, ip);
       case "staff-birth-manual": return await staffBirthManual(req, b, ip);
+      case "staff-tv-board-edit": return await staffTvBoardEdit(req, b, ip);
       case "tv-babies": return await tvBabies(req, b, ip);
       case "muse-pending-texts": return await musePendingTexts(req);
       case "muse-mark-text-sent": return await museMarkTextSent(req, b);
