@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Appointments — Baby Central Staff</title>
+<script>/* cache self-bust */(function(){var V="20261225showall";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f7f7f7;color:#222}
 .stripes{height:14px;background:repeating-linear-gradient(90deg,#f7a8c4 0 60px,#8ec9e8 60px 120px,#f9e08a 120px 180px,#a8dcc0 180px 240px)}
@@ -133,7 +134,8 @@ h1{text-align:center}
 <div id="staffUI" style="display:none">
 <p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
 <div id="reminderQueue"></div>
-<h2>Coming up (next 14 days)</h2>
+<h2 id="comingUpHeading">Coming up (next 14 days)</h2>
+<button class="grey wide" id="showAllBtn" type="button">Show all appointments</button>
 <label class="showCancelled" for="showCancelled"><input type="checkbox" id="showCancelled"> <span id="showCancelledLabel">Show cancelled appointments</span></label>
 <div class="borderLegend" aria-label="Appointment border colors"><span><i class="swLayette"></i>Layette</span><span><i class="swGear"></i>Gear</span><span><i class="swRegistry"></i>Registry</span><span><i class="swFurniture"></i>Furniture</span><span><i class="swBlocked"></i>Blocked</span><span><i class="swCancelled"></i>Cancelled</span></div>
 <div id="list"><p class="muted">Loading…</p></div>
@@ -199,12 +201,41 @@ existing appointments will not move.</p>
 <script>
 const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/appointments";
 const GIFT_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
-let token=localStorage.getItem("bcStaffToken")||"", types=[], addSlot=null, editingBlockRuleId=null, blockRules=[], lastAppointments=[];
+// Shared staff session with staff.html (Mike Dec 25): staff.html saves
+// JSON {staffToken,expiresAt,employeeName,role} under this key. Reading
+// only the old appointments-only "bcStaffToken" key meant staff already
+// logged in on the gift staff page were asked to log in again here.
+const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
+function readSharedSession(){
+  try{
+    const s=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");
+    if(s&&s.staffToken&&new Date(s.expiresAt).getTime()>Date.now())
+      return s.staffToken;
+    if(s)localStorage.removeItem(SESSION_KEY); // expired shared session
+  }catch(e){}
+  // Legacy appointments-only login from before the shared session.
+  try{return localStorage.getItem("bcStaffToken")||"";}catch(e){return "";}
+}
+function saveSharedSession(r){
+  try{localStorage.setItem(SESSION_KEY,JSON.stringify({
+    staffToken:r.staffToken,expiresAt:r.expiresAt,
+    employeeName:r.employeeName,role:r.role}));}catch(e){}
+  try{localStorage.setItem("bcStaffToken",r.staffToken);}catch(e){}
+}
+function clearSharedSession(){
+  try{localStorage.removeItem(SESSION_KEY);}catch(e){}
+  try{localStorage.removeItem("bcStaffToken");}catch(e){}
+}
+let token=readSharedSession(), types=[], addSlot=null, editingBlockRuleId=null, blockRules=[], lastAppointments=[];
 // Remember which small appointment boxes staff opened, so a refresh /
 // action reload does not collapse the one they are working in.
 const openCards=new Set();
 const $=id=>document.getElementById(id);
 function show(t,ok){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"err");m.style.display="block";}
+// Clear a stale banner (e.g. "Wrong username or password" from an
+// earlier try) once staff are in / the list loads (Mike Dec 25).
+function hideMsg(){const m=$("msg");m.textContent="";m.style.display="none";}
+let showAll=false; // false = next 14 days, true = all upcoming
 async function call(body,api){const r=await fetch(api||API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
 const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;");
 // Copy that always gives feedback. Clipboard API can be blocked/hang in
@@ -273,7 +304,7 @@ function renderMinchaBox(mincha,settings){
   const cfg=settings||{beforeMinutes:20,durationMinutes:40};
   const box=document.createElement("div");box.className="minchaBox";
   const h=document.createElement("h3");
-  h.textContent="🕐 Mincha blocked times — next 14 days";
+  h.textContent="🕐 Mincha blocked times — next "+(showAll?31:14)+" days";
   box.appendChild(h);
   const hint=document.createElement("p");hint.className="hint";
   hint.textContent=cfg.durationMinutes===0
@@ -445,8 +476,14 @@ function renderSeats(seats,error){
   host.appendChild(save);
 }
 async function loadList(){
-  const r=await call({action:"staff-list",staffToken:token});
+  // Show All = every upcoming appointment, not only the next 14 days
+  // (backend default). Far-future "to" — Mincha list stays capped
+  // server-side at 31 days.
+  const body={action:"staff-list",staffToken:token};
+  if(showAll)body.to=new Date(Date.now()+5*365*86400_000).toISOString();
+  const r=await call(body);
   if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
+  hideMsg();
   $("who").textContent="Hi "+r.staff;
   renderReminderQueue(r.appointments);
   // All blocked times (Mincha list/settings + staff rules) live in
@@ -482,7 +519,7 @@ function renderAppointments(){
     box.innerHTML='<p class="muted">'+
       (cancelledCount&&!$("showCancelled").checked
         ?"No upcoming appointments. Check “Show cancelled appointments” to see cancelled ones."
-        :"No appointments in the next 14 days.")+"</p>";
+        :(showAll?"No upcoming appointments.":"No appointments in the next 14 days."))+"</p>";
     return;
   }
   items.forEach(item=>{
@@ -652,23 +689,32 @@ function renderReminderQueue(appts){
   box.appendChild(note);
   q.appendChild(box);
 }
-function logout(){token="";localStorage.removeItem("bcStaffToken");$("staffUI").style.display="none";$("loginUI").style.display="block";}
+function logout(){const t=token;token="";clearSharedSession();if(t)call({action:"staff-logout",staffToken:t},GIFT_API).catch(()=>{});$("staffUI").style.display="none";$("loginUI").style.display="block";}
 $("logout").onclick=e=>{e.preventDefault();logout();};
 $("refresh").onclick=e=>{e.preventDefault();loadList();};
+$("showAllBtn").onclick=()=>{
+  showAll=!showAll;
+  $("showAllBtn").textContent=showAll?"Show next 14 days":"Show all appointments";
+  $("comingUpHeading").textContent=showAll?
+    "Coming up (all appointments)":"Coming up (next 14 days)";
+  loadList();
+};
 $("showCancelled").onchange=renderAppointments;
 // Enter in the username/password field submits this form, same as
 // tapping Log in. preventDefault stops the page reloading.
 $("loginUI").onsubmit=async e=>{
   e.preventDefault();
+  hideMsg();
   const btn=$("loginBtn");if(btn.disabled)return;
   btn.disabled=true;btn.textContent="Logging in…";
   try{
     const r=await call({action:"staff-login",username:$("username").value,password:$("password").value},GIFT_API);
     if(!r.ok){show(r.error||"Wrong username or password.",false);return;}
-    token=r.staffToken;localStorage.setItem("bcStaffToken",token);enter();
+    token=r.staffToken;saveSharedSession(r);enter();
   }finally{btn.disabled=false;btn.textContent="Log in";}
 };
 async function enter(){
+  hideMsg();
   $("loginUI").style.display="none";$("staffUI").style.display="block";
   const r=await call({action:"config"});types=r.types||[];
   $("aType").innerHTML=types.map(t=>'<option value="'+t.id+'">'+esc(t.label)+
