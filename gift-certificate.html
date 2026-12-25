@@ -143,7 +143,7 @@ details .accBody a{color:#c2185b;font-weight:700}
         <div class="stripes"></div>
         <div class="cardTop"><img src="logo.png" alt="Baby Central"><div class="brooklyn">BROOKLYN</div></div>
         <h2 class="cardTitle">Gift Certificate</h2>
-        <div class="amountBig" id="pvAmount">$100</div>
+        <div class="amountBig" id="pvAmount">$101</div>
         <div class="line"><span class="lab">TO</span><span class="val" id="pvTo">Their name</span></div>
         <div class="msg" id="pvMsg">Your message here.</div>
         <div class="line"><span class="lab">FROM</span><span class="val" id="pvFrom">Your name</span></div>
@@ -159,7 +159,7 @@ details .accBody a{color:#c2185b;font-weight:700}
         <div class="howNum" aria-hidden="true">1</div>
         <div><h4 id="howAmountTitle">Pick an amount</h4>
         <p id="howAmountText">Anywhere from $10 to $1,000. Choose a set amount or enter your own.</p>
-        <span class="howPill" id="howAmountPill">● $100</span></div>
+        <span class="howPill" id="howAmountPill">● $101</span></div>
       </div>
       <div class="howStep s2">
         <div class="howNum" aria-hidden="true">2</div>
@@ -181,7 +181,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     <p class="eyebrow">BABY CENTRAL &nbsp;•&nbsp; BROOKLYN</p>
     <h1>Baby Central Gift Certificate</h1>
     <div><span class="stars">★★★★★</span> <span class="reviews">4.9 &nbsp;•&nbsp; 431 Google reviews</span></div>
-    <div class="price" id="priceLine">$100.00</div>
+    <div class="price" id="priceLine">$101.00</div>
     <p class="sub">For baby showers, new babies, and new moms — sent by text in about a minute.</p>
     <span class="pill">● Send by cell — use it in store or by phone</span>
 
@@ -206,7 +206,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     <div class="amounts" id="amounts"></div>
     <div class="customWrap" id="customWrap">
       <label for="custom" id="customLabel">Custom amount ($10–$1,000)</label>
-      <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 75">
+      <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 52">
     </div>
 
     <label for="cell">Their cell number</label>
@@ -293,11 +293,11 @@ details .accBody a{color:#c2185b;font-weight:700}
 (function(){
   "use strict";
   var CFG = window.GIFT_CONFIG || {};
-  var singleAmounts=[10,25,50,75,100,150,200,250,500];
+  var singleAmounts=[10,26,52,101,152,201,252,301,501];
   var groupAmounts=[75,100,250,500];   // same goal presets as group.html
   var groupMode=false;                  // "Who is this gift from?" choice
-  var pickedAmount=100, customMode=false;
-  var savedSingle={amount:100,custom:false,customVal:""};
+  var pickedAmount=101, customMode=false;
+  var savedSingle={amount:101,custom:false,customVal:""};
   var savedGroup={amount:250,custom:false,customVal:""};
   var picked=null;              // account chosen from search results
   var payMethod="card";
@@ -748,7 +748,7 @@ details .accBody a{color:#c2185b;font-weight:700}
           throw new Error("Please check with your friend first, then tap Start Group Gift again if you still want a separate group.");
         d=await api("group-create",Object.assign({},payload,{confirmDuplicateGroup:true}));
       }
-      location.href="group.html?v=20261225chosenamt&g="+encodeURIComponent(d.code);
+      location.href="group.html?v=20261225amounts&g="+encodeURIComponent(d.code);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
