@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Baby Central Staff</title>
-<script>/* cache self-bust af */(function(){var V="20261225nobuttons";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<script>/* cache self-bust af */(function(){var V="20261225nobuttons2";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
 <!-- Staff boxes LIVE v=20261224pullrefresh. Mike approved Dec 22 2026 ("much easier"). Pull down at top refreshes (Mike Dec 24).
      Same staff login/session and backend actions as before.
      Old page kept at staff-old.html (login-admin lives there). -->
@@ -666,7 +666,7 @@ function birthCard(r){
       esc(fmtDate(r.couponExpiresAt))+" (staff rule)</div>";
     if(parentsDone){
       const babyPhrase=({twins_boys:"twin boys",twins_girls:"twin girls",twins_boy_girl:"twin boy and girl",twins:"twins",girl:"baby girl",boy:"baby boy"}[r.kind]||"new baby")+(r.babyName?" "+r.babyName:"");
-      const askWa=friend&&!waYesOf(r),askTv=friend&&!tvYesOf(r);
+      const askWa=friend&&!r.parentConfirm&&!waYesOf(r),askTv=friend&&!r.parentConfirm&&!tvYesOf(r);
       const ask=askWa&&askTv?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel and on our in-store Babies TV? Just reply YES. 🩷"
         :askWa?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel? Just reply YES."
         :askTv?"\n\nCan we post your "+babyPhrase+" on our in-store Babies TV? Just reply YES.":"";
@@ -680,7 +680,7 @@ function birthCard(r){
           "WhatsApp post copied. Paste it in the Baby Central Babies Channel."):"")+"</div>";
     }
   }
-  if(friend&&r.status!=="rejected"&&(!waYesOf(r)||!tvYesOf(r))){
+  if(friend&&!r.parentConfirm&&r.status!=="rejected"&&(!waYesOf(r)||!tvYesOf(r))){
     const y=[];
     if(!waYesOf(r))y.push('<button class="btn green" data-act="staff-birth-parent-yes" data-code="'+esc(r.code)+
       '" data-channel="whatsapp" data-confirm="Parents said YES to WhatsApp? Tap OK only if the parents themselves said yes.">Parent said YES: WhatsApp ✓</button>');
