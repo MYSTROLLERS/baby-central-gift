@@ -62,9 +62,10 @@ const $=(id)=>document.getElementById(id);
 const q=new URLSearchParams(location.search);
 if(q.get("product"))$("product").value=q.get("product");
 if(q.get("price"))$("ourPrice").value=q.get("price").replace(/[^0-9.]/g,"");
-const variant=q.get("variant")||[q.get("color")?("Color: "+q.get("color")):"",q.get("size")?("Size: "+q.get("size")):""].filter(Boolean).join(" · ");
+let variant=(q.get("variant")||[q.get("color")?("Color: "+q.get("color")):"",q.get("size")?("Size: "+q.get("size")):""].filter(Boolean).join(" · ")).trim();
+if(/^[*•·\-–—\s]+$/.test(variant))variant="";
 if(variant)$("variant").value=variant;
-else if(q.get("product"))$("variant").value="No variant";
+else if(q.get("product")){const v=$("variant");v.readOnly=false;v.removeAttribute("aria-readonly");v.placeholder="Type the color / size you picked";v.focus();}
 const productUrl=q.get("url")||"";
 if(!$("product").value||!$("ourPrice").value){
   $("sendBtn").disabled=true;

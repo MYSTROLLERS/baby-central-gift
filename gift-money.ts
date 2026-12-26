@@ -7040,7 +7040,8 @@ async function priceMatchSubmit(req: Request, b: any, ip: string) {
   const cell = digits(b.customerCell);
   const email = clean(b.customerEmail, 200).toLowerCase();
   const product = clean(b.product, 200);
-  const variant = clean(b.variant, 160);
+  const variantRaw = clean(b.variant, 160);
+  const variant = /^[*•·\-–—\s]+$/.test(variantRaw) ? "" : variantRaw;
   const productUrl = clean(b.productUrl, 500);
   const ourCents = pmCents(b.ourPrice), theirCents = pmCents(b.theirPrice);
   const theirStore = clean(b.theirStore, 120);
