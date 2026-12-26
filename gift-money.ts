@@ -7027,7 +7027,12 @@ const pmView = (r: any) => ({
 });
 async function pmEmail(to: string[], subject: string, lines: string[]) {
   if (!RESEND_API_KEY || !to.length) return false;
+  // Mike Dec 26 2026: BCC orders1 on every Price Match email going
+  // out. Skip the BCC only when orders1 is already a direct recipient
+  // (the staff request email) so staff do not get a duplicate copy.
+  const pmBcc = "orders1@mystrollers.com";
   return await sendResend({ from: GIFT_EMAIL_FROM, to,
+    ...(to.some((x) => x.toLowerCase() === pmBcc) ? {} : { bcc: [pmBcc] }),
     ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
     subject, text: lines.join("\n"),
     html: lines.map((l) => l ? `<p>${escHtml(l)}</p>` : "").join("") });
