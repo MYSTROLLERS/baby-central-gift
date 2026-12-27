@@ -234,3 +234,5 @@ details .accBody a{color:#c2185b;font-weight:700}
 </script>
 </body>
 </html>
+
+<script>/* BC sample gift preview how closed buttons open 2026-12-27 test only */(function(){var pv=document.querySelector('.previewBox');if(pv&&!document.getElementById('bcPvBtn')){pv.style.display='none';var b=document.createElement('button');b.type='button';b.id='bcPvBtn';b.textContent='Gift Preview +';b.style.cssText='display:block;width:100%;margin:18px 0 6px;padding:14px;border:1.5px solid #f3a8c8;border-radius:14px;background:#fff5f9;color:#d81b74;font-weight:800;font-size:16px;cursor:pointer';b.onclick=function(){var open=pv.style.display!=='none';pv.style.display=open?'none':'block';b.textContent=open?'Gift Preview +':'Gift Preview −'};pv.parentNode.insertBefore(b,pv)}var how=document.querySelector('details.howBox,details');if(how){how.removeAttribute('open');var s=how.querySelector('summary');if(s&&!/\+$/.test(s.textContent.trim()))s.textContent=s.textContent.trim()+' +'}})();</script>
