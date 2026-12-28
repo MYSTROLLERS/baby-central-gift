@@ -128,6 +128,16 @@ details .accBody a{color:#c2185b;font-weight:700}
 .nfCall{background:#2e9e62;color:#fff}.nfText{background:#5aa9e6;color:#fff;border:0;font-family:inherit}
 .nfName{grid-column:1/-1;background:#fff;color:#c2185b;border:1.5px solid #d81b73;font-family:inherit}
 .multiLink{display:block;text-align:center;margin:0 0 6px;background:#db2777;color:#fff;border-radius:999px;padding:18px 14px;font-size:20px;font-weight:800;text-decoration:none;box-shadow:0 4px 14px rgba(219,39,119,.35)}.multiSub{display:block;text-align:center;color:#666;font-size:14px;margin:0 0 14px}
+button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
+.cartBox{display:none;background:#fff5f9;border:2px solid #f3a8c8;border-radius:16px;padding:16px;margin:0 0 14px}
+.cartBox.show{display:block}
+.cartBox h3{margin:0 0 10px;font-size:19px;color:#c2185b}
+.cartRow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #f6cfe0;font-size:16px}
+.cartRow .who{font-weight:700}.cartRow .sub2{color:#666;font-size:14px}
+.cartRow .amt{font-weight:800;color:#c2185b;white-space:nowrap}
+.cartRow .rm{background:none;border:0;color:#c2185b;font-weight:700;cursor:pointer;font-size:14px;padding:4px}
+.cartTotal{display:flex;justify-content:space-between;font-size:19px;font-weight:800;padding-top:10px;border-top:2px solid #f3a8c8;margin-top:4px}
+.cartNote{color:#666;font-size:14px;margin:8px 0 0}
 .resumeBox{display:none;margin-top:16px;background:#fff8e6;border:1.5px solid #f7c948;border-radius:14px;padding:16px;font-size:16px;line-height:1.5}
 .resumeBox.show{display:block}
 .resumeBox button{display:block;width:100%;margin-top:10px;border-radius:999px;padding:13px;font-size:16px;font-weight:800;cursor:pointer}
@@ -260,8 +270,9 @@ details .accBody a{color:#c2185b;font-weight:700}
       <div class="cardErr" id="cardErr"></div></div>
     <div class="manualBox" id="manualBox"></div>
     <div class="err" id="err"></div>
-    <a class="multiLink" href="send.html?v=20261222d">➕ Add another gift certificate</a>
-    <span class="multiSub">Send to someone else too — pay once together</span>
+    <div class="cartBox" id="cartBox"></div>
+    <button type="button" class="multiLink" id="addAnotherBtn">➕ Add another gift certificate</button>
+    <span class="multiSub" id="multiSub">Send to someone else too — stay on this page, pay once together</span>
     <button class="send" id="sendBtn" type="button">Send Gift Certificate &nbsp;→</button>
     <p class="small" id="smallLine">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top</p>
     <div class="result" id="result"></div>
@@ -308,6 +319,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   var cardIntent=null, cardSnapshot=null, paidDone=false;
   var unpaidOrder=null;         // {code,method,snapshot,buyerPhone} pay-switch replace
   var manualOrder=null;
+  var cart=[];               // saved single gifts, same page (Mike Dec 28)
   var autoSearchTimer=null;     // debounce after recipient cell reaches 10 digits
   var lastSearchedCell="";      // cell whose results are currently shown
   var searchingCell="";         // cell search in flight (stale-result guard)
@@ -385,12 +397,13 @@ details .accBody a{color:#c2185b;font-weight:700}
     $("from").placeholder=on?"Group name, like: The Cohen Family":"Your name";
     $("fromHint").classList.toggle("hidden",!on);
     $("groupSteps").classList.toggle("hidden",!on);
+    $("addAnotherBtn").style.display=on?"none":"";$("multiSub").style.display=on?"none":"";
     $("payWrap").classList.toggle("hidden",on);
     if(on){discardCard();$("manualBox").classList.remove("show");}
     renderAmounts();changed();
   }
   $("choiceSingle").onclick=function(){setGroupMode(false);};
-  $("choiceGroup").onclick=function(){setGroupMode(true);};
+  $("choiceGroup").onclick=function(){if(cart.length)return showErr("You have "+cart.length+" saved gift"+(cart.length>1?"s":"")+" below. Pay for them first, or remove them, before starting a group gift.");setGroupMode(true);};
   function mark(){
     Array.prototype.forEach.call(box.children,function(b){
       b.classList.toggle("picked", customMode ? b.id==="customBtn" : Number(b.dataset.amount)===pickedAmount);
@@ -417,7 +430,7 @@ details .accBody a{color:#c2185b;font-weight:700}
       showErr("");updatePayLabel();
     };
   });
-  function venmoCents(){var c=currentAmount()*100;return c+Math.round(c*0.019)+10;}
+  function venmoCents(){var c=totalCentsAll();return c+Math.round(c*0.019)+10;}
   function updatePayLabel(){
     var a=currentAmount(), btn=$("sendBtn");
     if(paidDone){btn.disabled=true;btn.textContent="Done \u2713";btn.classList.add("done");return;}
@@ -428,11 +441,15 @@ details .accBody a{color:#c2185b;font-weight:700}
     $("payHint").textContent = payMethod==="card"
       ? "Pay right here by card, Apple Pay, or Google Pay. No email needed."
       : payMethod==="venmo"
-      ? "Add 1.9% + $0.10 Venmo fees — "+money(a)+" gift = "+moneyC(venmoCents())+". Next screen shows the QR code."
+      ? "Add 1.9% + $0.10 Venmo fees — "+moneyC(totalCentsAll())+" gifts = "+moneyC(venmoCents())+". Next screen shows the QR code."
       : "No fee. Next screen shows the QR code — pay there, then tap I Paid.";
     if(btn.disabled)return;
     if(cardIntent&&cardSnapshot===snapshot()&&payMethod==="card")
       btn.textContent="Pay "+cardIntent.amount+" now";
+    else if(cart.length)
+      btn.textContent = payMethod==="venmo" ? "Continue with Venmo — "+moneyC(venmoCents())+" for "+allGiftCount()+(allGiftCount()>1?" gifts":" gift")
+        : payMethod==="zelle" ? "Continue with Zelle — "+moneyC(totalCentsAll())+" for "+allGiftCount()+(allGiftCount()>1?" gifts":" gift")
+        : "Pay "+moneyC(totalCentsAll())+" once for "+allGiftCount()+(allGiftCount()>1?" gifts":" gift");
     else if(picked&&$("confirm")&&$("confirm").checked)
       btn.textContent = payMethod==="venmo" ? "Continue with Venmo — "+moneyC(venmoCents())
         : payMethod==="zelle" ? "Continue with Zelle — "+money(a)
@@ -440,7 +457,8 @@ details .accBody a{color:#c2185b;font-weight:700}
     else btn.textContent="Send Gift Certificate  →";
   }
   function snapshot(){
-    return JSON.stringify({token:picked?picked.selectionToken:"",
+    return JSON.stringify({cart:cart.map(function(g){return [g.selectionToken,g.amountCents,g.fromName,g.message,g.recipientCell]}),
+      token:picked?picked.selectionToken:"",
       amountCents:currentAmount()*100,fromName:$("from").value.trim(),
       message:$("message").value.trim(),recipientCell:digits($("cell").value),
       buyerPhone:digits($("buyerCell").value),buyerEmail:$("buyerEmail").value.trim()});
@@ -456,6 +474,7 @@ details .accBody a{color:#c2185b;font-weight:700}
   function changed(){
     showErr("");
     updatePreview();
+    if(typeof renderCart==="function")renderCart();
     if(cardIntent&&cardSnapshot!==snapshot())discardCard();
     updatePayLabel();
   }
@@ -746,6 +765,156 @@ details .accBody a{color:#c2185b;font-weight:700}
         : "✓ Found their account under their cell number — tap it to confirm."),"found");
     if(!auto)wrap.scrollIntoView({behavior:"smooth",block:"center"});
   }
+
+  // ---- Same-page add another gift (Mike Dec 28, 2026) ----
+  // First gift is saved to the visible list on THIS page, the form
+  // resets for the next recipient, giver name (From) stays copied
+  // over, and all gifts pay once together via create-multi-checkout
+  // (same backend send.html uses). Never mixed with a group gift.
+  function cartTotalCents(){return cart.reduce(function(s,g){return s+g.amountCents},0);}
+  function currentGiftPresent(){
+    return !!(picked||$("to").value.trim()||digits($("cell").value)||$("message").value.trim());
+  }
+  function allGiftCount(){return cart.length+(currentGiftPresent()?1:0);}
+  function totalCentsAll(){
+    return cartTotalCents()+(cart.length&&!currentGiftPresent()?0:currentAmount()*100);
+  }
+  function renderCart(){
+    var box=$("cartBox");if(!box)return;
+    if(!cart.length){box.classList.remove("show");box.innerHTML="";return;}
+    box.classList.add("show");box.innerHTML="";
+    var h=document.createElement("h3");
+    h.textContent="Your gifts ("+cart.length+" saved)";
+    box.appendChild(h);
+    cart.forEach(function(g,i){
+      var row=document.createElement("div");row.className="cartRow";
+      var left=document.createElement("div");
+      var who=document.createElement("div");who.className="who";
+      who.textContent=g.displayName;
+      var sub=document.createElement("div");sub.className="sub2";
+      sub.textContent=(g.message?('"'+g.message+'"'):"No message")+
+        " — from "+g.fromName+(g.phoneLast4?(" · cell ending "+g.phoneLast4):"");
+      left.append(who,sub);
+      var right=document.createElement("div");
+      var amt=document.createElement("span");amt.className="amt";
+      amt.textContent=moneyC(g.amountCents);
+      var rm=document.createElement("button");rm.type="button";rm.className="rm";
+      rm.textContent="Remove";
+      rm.onclick=function(){
+        if(unpaidOrder)return showErr("Payment already started for these gifts. Finish paying, or change payment method above.");
+        cart.splice(i,1);changed();
+      };
+      right.append(amt,rm);row.append(left,right);box.appendChild(row);
+    });
+    var tr=document.createElement("div");tr.className="cartTotal";
+    var tl=document.createElement("span");
+    tl.textContent=currentGiftPresent()?"Total with gift below":"Total";
+    var tv=document.createElement("span");tv.textContent=moneyC(totalCentsAll());
+    tr.append(tl,tv);box.appendChild(tr);
+    var note=document.createElement("p");note.className="cartNote";
+    note.textContent="Saved on this page. Add the next gift below, or pay once for all of them.";
+    box.appendChild(note);
+  }
+  function validateGiftOnly(){
+    var a=currentAmount();
+    if(a<10||a>1000)return "Please choose an amount from $10 to $1,000.";
+    if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
+      return "Please enter their name.";
+    if(!$("from").value.trim())return "Please enter who it is from.";
+    if(digits($("cell").value).length!==10&&!(picked&&picked.phoneLast4)&&
+       !(!picked&&fullName()))
+      return picked
+        ? "We do not have a cell number for this customer. Please enter their cell number so we can text them."
+        : "Please enter their full 10-digit cell number, or their first and last name.";
+    return "";
+  }
+  function needPicked(){
+    // Returns true when it handled the tap (searching / pointing).
+    if(picked)return false;
+    var shown=(resultsSource==="cell"&&lastSearchedCell===digits($("cell").value))||
+              (resultsSource==="name"&&lastSearchedName===normName());
+    if(shown&&$("acctBox").classList.contains("show")){
+      $("acctBox").scrollIntoView({behavior:"smooth",block:"center"});
+      showErr($("acctBox").querySelector(".acct")
+        ? "Please tap the right account and check the box that this is the right customer."
+        : "Customer not found. Please call or text Baby Central and we will add them.");
+      return true;
+    }
+    searchCustomer(digits($("cell").value).length!==10&&fullName());
+    return true;
+  }
+  $("addAnotherBtn").onclick=function(){
+    showErr("");
+    if(groupMode)return showErr("Add another gift is for \"Just from me\" gifts. Group gifts are separate.");
+    if(unpaidOrder)return showErr("Payment already started. Finish paying first, then send another gift.");
+    if(cart.length>=9)return showErr("You can add up to 10 gifts. Please pay for these first.");
+    var msg=validateGiftOnly();if(msg)return showErr(msg);
+    if(needPicked())return;
+    if(!$("confirm")||!$("confirm").checked)
+      return showErr("Please tap the right account and check the box that this is the right customer.");
+    cart.push({picked:picked,displayName:picked.displayName,
+      phoneLast4:picked.phoneLast4,selectionToken:picked.selectionToken,
+      amountCents:currentAmount()*100,fromName:$("from").value.trim(),
+      message:$("message").value.trim(),recipientCell:digits($("cell").value)});
+    // Reset for the next recipient — giver name, your cell and email
+    // stay filled in (copied over). Amount back to $101.
+    var giver=$("from").value;
+    clearResults();setStatus("cellStatus","");setStatus("nameStatus","");
+    $("cell").value="";$("to").value="";$("message").value="";
+    markMessageOptions();
+    pickedAmount=101;customMode=false;$("custom").value="";
+    $("customWrap").classList.remove("show");renderAmounts();
+    $("from").value=giver;
+    changed();
+    $("cartBox").scrollIntoView({behavior:"smooth",block:"center"});
+    showErr("");
+    var note=$("cartBox").querySelector(".cartNote");
+    if(note)note.textContent="✓ Saved. Now add the next gift below — your name is already filled in — or pay once for all of them.";
+  };
+  async function sendMulti(){
+    var gifts=cart.map(function(g){return {selectionToken:g.selectionToken,
+      amountCents:g.amountCents,fromName:g.fromName,message:g.message,
+      recipientCell:g.recipientCell,confirmRecipient:true};});
+    if(currentGiftPresent()){
+      var msg=validate();if(msg)return showErr(msg);
+      if(needPicked())return;
+      if(!$("confirm")||!$("confirm").checked)
+        return showErr("Please tap the right account and check the box that this is the right customer.");
+      gifts.push({selectionToken:picked.selectionToken,
+        amountCents:currentAmount()*100,fromName:$("from").value.trim(),
+        message:$("message").value.trim(),
+        recipientCell:digits($("cell").value),confirmRecipient:true});
+    }else{
+      if(!$("from").value.trim())return showErr("Please enter who it is from.");
+      if(digits($("buyerCell").value).length!==10)
+        return showErr("Please enter your full 10-digit cell number.");
+      var em=$("buyerEmail").value.trim();
+      if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))
+        return showErr("Please check your email, or leave it blank.");
+    }
+    if(payMethod!=="card"&&unpaidOrder&&unpaidOrder.multi&&
+       unpaidOrder.method===payMethod&&unpaidOrder.snapshot===snapshot()&&
+       manualOrder&&manualOrder.code===unpaidOrder.code)
+      return showManual(manualOrder);
+    var btn=$("sendBtn");btn.disabled=true;
+    btn.textContent=payMethod==="card"?"Opening card pay…":"One moment…";
+    var replace=(unpaidOrder&&unpaidOrder.multi&&
+      unpaidOrder.buyerPhone===digits($("buyerCell").value))
+      ? {replaceCode:unpaidOrder.code} : {};
+    if(unpaidOrder&&unpaidOrder.multi&&!replace.replaceCode){
+      btn.disabled=false;updatePayLabel();
+      return showErr("Your cell number changed after payment started. Please call Baby Central at 718-372-2229 and we will help.");
+    }
+    try{
+      var d=await api("create-multi-checkout",Object.assign({},replace,{
+        paymentMethod:payMethod,buyerName:$("from").value.trim(),
+        buyerPhone:digits($("buyerCell").value),
+        buyerEmail:$("buyerEmail").value.trim(),gifts:gifts}));
+      btn.disabled=false;
+      if(payMethod!=="card"){showManual(Object.assign({},d,{multi:true}));return;}
+      mountCard(d,true);
+    }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
+  }
   // ---- create order + pay ----
   function payload(){
     return {selectionToken:picked?picked.selectionToken:"",
@@ -800,6 +969,7 @@ details .accBody a{color:#c2185b;font-weight:700}
       if(cardSnapshot!==snapshot())discardCard();
       else return confirmCardPay();
     }
+    if(cart.length)return sendMulti();
     var msg=validate();if(msg)return showErr(msg);
     if(!picked){
       // Auto-search already showed results for this cell/name: point to
@@ -840,9 +1010,9 @@ details .accBody a{color:#c2185b;font-weight:700}
       btn.disabled=false;mountCard(d2);
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   };
-  function mountCard(d){
-    cardIntent=d;cardSnapshot=snapshot();
-    unpaidOrder={code:d.code,method:"card",snapshot:cardSnapshot,
+  function mountCard(d,multi){
+    cardIntent=Object.assign({},d,{multi:!!multi});cardSnapshot=snapshot();
+    unpaidOrder={code:d.code,method:"card",multi:!!multi,snapshot:cardSnapshot,
       buyerPhone:digits($("buyerCell").value)};
     $("cardBox").classList.add("show");
     if(!window.Stripe||!d.publishableKey||!d.clientSecret){
@@ -869,7 +1039,7 @@ details .accBody a{color:#c2185b;font-weight:700}
       var res=await stripeJs.confirmPayment({elements:stripeElements,
         redirect:"if_required",
         confirmParams:{return_url:location.origin+location.pathname+
-          "?paid="+encodeURIComponent(cardIntent.code),
+          (cardIntent.multi?"?mpaid=":"?paid=")+encodeURIComponent(cardIntent.code),
           payment_method_data:{billing_details:{name:$("from").value.trim(),
             phone:digits($("buyerCell").value)}}}});
       if(res.error){
@@ -878,7 +1048,10 @@ details .accBody a{color:#c2185b;font-weight:700}
         ce.style.display="block";btn.disabled=false;updatePayLabel();return;
       }
       if(res.paymentIntent&&res.paymentIntent.status==="succeeded"){
-        var code=cardIntent.code;discardCard();markDone();pollDone(code);return;
+        var code=cardIntent.code,multi=cardIntent.multi;
+        discardCard();markDone();
+        if(multi)pollDoneMulti(code);else pollDone(code);
+        return;
       }
       btn.disabled=false;updatePayLabel();
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
@@ -889,6 +1062,38 @@ details .accBody a{color:#c2185b;font-weight:700}
         if(d.status==="fulfilled")return;}catch(e){}
       await new Promise(function(r){setTimeout(r,3000);});
     }
+  }
+  async function pollDoneMulti(code){
+    for(var i=0;i<10;i++){
+      try{var d=await api("multi-status",{code:code});showDoneMulti(d);
+        if((d.gifts||[]).every(function(g){return g.status==="fulfilled"}))return;
+      }catch(e){}
+      await new Promise(function(r){setTimeout(r,3000);});
+    }
+  }
+  function showDoneMulti(d){
+    markDone();
+    var r=$("result");r.innerHTML="";
+    var h=document.createElement("b");h.textContent="Thank you! ";
+    var all=(d.gifts||[]).every(function(g){return g.status==="fulfilled"});
+    var p=document.createElement("span");
+    p.textContent=all
+      ? d.amount+" total from "+$("from").value.trim()+" is now in their Baby Central accounts."
+      : "Your payment went through. We are adding "+d.amount+" total to their Baby Central accounts now.";
+    r.append(h,p);
+    (d.gifts||[]).forEach(function(g){
+      var line=document.createElement("div");
+      line.textContent=g.amount+" for "+g.recipientFirstName+
+        (g.status==="fulfilled"
+          ? " is now in their Baby Central account."+(g.textSent?" We texted them.":"")
+          : " is being added to their Baby Central account now.");
+      r.appendChild(line);
+    });
+    var again=document.createElement("a");again.href=location.pathname;
+    again.textContent="Send another gift";again.className="groupLink";
+    again.style.display="block";
+    r.appendChild(again);r.classList.add("show");
+    requestAnimationFrame(function(){r.scrollIntoView({behavior:"smooth",block:"center"});});
   }
   function markDone(){
     paidDone=true;var btn=$("sendBtn");
@@ -913,13 +1118,13 @@ details .accBody a{color:#c2185b;font-weight:700}
   // ---- Venmo / Zelle QR (same as send.html) ----
   var PENDING_KEY="bc_pending_manual_giftcert_v1";
   function savePending(d){try{sessionStorage.setItem(PENDING_KEY,JSON.stringify({
-    code:d.code,amount:d.amount,paymentAmount:d.paymentAmount,
+    code:d.code,amount:d.amount,paymentAmount:d.paymentAmount,multi:!!d.multi,
     paymentMethod:d.paymentMethod,phone:digits($("buyerCell").value),ts:Date.now()}));}catch(e){}}
   function clearPending(){try{sessionStorage.removeItem(PENDING_KEY);}catch(e){}
     $("resumeBox").classList.remove("show");}
   function showManual(d){
     manualOrder=d;savePending(d);
-    unpaidOrder={code:d.code,method:d.paymentMethod,snapshot:snapshot(),
+    unpaidOrder={code:d.code,method:d.paymentMethod,multi:!!d.multi,snapshot:snapshot(),
       buyerPhone:digits($("buyerCell").value)};
     var box=$("manualBox");box.innerHTML="";box.classList.add("show");
     var h=document.createElement("h3");
@@ -965,15 +1170,16 @@ details .accBody a{color:#c2185b;font-weight:700}
   async function claimManual(d,phone,btn){
     if(btn){btn.disabled=true;btn.textContent="Sending to store…";}
     try{
-      await api("manual-claim",{code:d.code,buyerPhone:phone});
+      await api(d.multi?"multi-claim":"manual-claim",{code:d.code,buyerPhone:phone});
       clearPending();unpaidOrder=null;manualOrder=null;markDone();
       $("manualBox").classList.remove("show");
       var r=$("result");r.innerHTML="";
       var h=document.createElement("b");h.textContent="Thank you! ";
       var p=document.createElement("span");
-      p.textContent="We sent gift "+d.code+" to the store. Staff will check your "+
+      p.textContent="We sent your gift"+(d.multi?"s":"")+" to the store. Staff will check your "+
         (d.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment, then add "+d.amount+
-        " to your friend's Baby Central account and text them.";
+        (d.multi?" total to your friends' Baby Central accounts and text them."
+                :" to your friend's Baby Central account and text them.");
       var again=document.createElement("a");again.href=location.pathname;
       again.textContent="Send another gift";again.className="groupLink";
       again.style.display="block";
@@ -1007,6 +1213,7 @@ details .accBody a{color:#c2185b;font-weight:700}
     var q=new URLSearchParams(location.search);
     if(q.has("cancelled"))showErr("Payment was cancelled. No money was taken.");
     var code=q.get("paid");if(code){markDone();pollDone(code);}
+    var mcode=q.get("mpaid");if(mcode){markDone();pollDoneMulti(mcode);}
   })();
   updatePreview();updatePayLabel();
 })();
