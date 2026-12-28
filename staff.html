@@ -289,6 +289,10 @@ function demoApi(action,body){
     return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike",role:"admin",
       expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
   if(action==="staff-logout")return Promise.resolve({ok:true});
+  if(action==="staff-admin-verify"){
+    if(String(body.username||"").toLowerCase()==="mike"&&body.password==="demo-admin")
+      return Promise.resolve({ok:true,admin:true,employeeName:"Mike"});
+    return Promise.reject(new Error("Wrong admin username or password."));}
   if(action==="staff-search"){
     const q=String(body.query||"").toLowerCase();
     const rows=D.orders.filter(o=>(body.archivedOnly?o.archived:(body.showArchived||!o.archived))&&(!q||
@@ -383,6 +387,7 @@ function enter(d){
     if(v&&$("v-"+v))go(v);}catch(e){}
 }
 function logout(expired){
+  todayUnlocked=false;
   const t=staffToken;staffToken="";clearInterval(lockTimer);clearSession();
   if(t&&!expired)api("staff-logout",{}).catch(()=>{});
   $("app").classList.add("hidden");$("bottomnav").classList.add("hidden");
@@ -1015,7 +1020,25 @@ function todayGift(){
   return {today,paid,pending,refund,total:sum(paid),
     card:by("stripe"),venmo:by("venmo"),zelle:by("zelle"),sum};
 }
+let todayUnlocked=false;
 function renderToday(){
+  if(!todayUnlocked){
+    $("todayList").innerHTML='<div class="card"><b>🔒 Admin only</b>'+
+      '<p class="meta">Enter the staff admin username and password to see today\'s gift total.</p>'+
+      '<label>Admin username</label><input id="todayAdminUser" autocomplete="username">'+
+      '<label>Admin password</label><input id="todayAdminPw" type="password" autocomplete="current-password">'+
+      '<button class="btn pinkb" id="todayAdminBtn" style="width:100%">Unlock</button>'+
+      '<p class="meta" id="todayAdminErr" style="color:#c0392b"></p></div>';
+    const unlock=async()=>{
+      const btn=$("todayAdminBtn");btn.disabled=true;btn.textContent="Checking…";
+      try{await api("staff-admin-verify",{username:$("todayAdminUser").value.trim(),
+        password:$("todayAdminPw").value});
+        $("todayAdminPw").value="";todayUnlocked=true;renderToday();}
+      catch(e){$("todayAdminPw").value="";btn.disabled=false;btn.textContent="Unlock";
+        $("todayAdminErr").textContent="❌ "+e.message;}};
+    $("todayAdminBtn").onclick=unlock;
+    $("todayAdminPw").addEventListener("keydown",e=>{if(e.key==="Enter")unlock();});
+    return;}
   const t=todayGift(),money=(n)=>"$"+n.toFixed(2).replace(/\.00$/,"");
   const row=(label,rows)=>'<div class="card"><div class="top"><span>'+label+'</span><span class="amt">'+
     money(t.sum(rows))+'</span></div><div class="meta">'+rows.length+' gift'+(rows.length===1?"":"s")+'</div></div>';
@@ -1044,7 +1067,7 @@ function renderAll(){
     box("pay","pink","💵","Payment seen","Check Zelle / Venmo arrived",c.pay)+
     box("pricematch","yel","🏷️","Price Match","Found it cheaper? Approve or decline",c.pm)+
     linkBox("appointments-staff.html","blue","📅","Appointments","See, add, move or cancel appointments")+
-    box("today","mint","🧮","Today's gift total","Gift certificates paid today",todayGift().paid.length)+
+    box("today","mint","🧮","Today's gift total","Admin only — password needed",null)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
     box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
       DATA.regStats?DATA.regStats.registries:null)+
