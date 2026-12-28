@@ -150,6 +150,7 @@ h1{text-align:center}
 <input id="aPhone" type="tel" placeholder="Cell number">
 <input id="aNote" placeholder="Note (optional)">
 <button class="pink" id="aBtn">Add appointment</button>
+<div id="aMsg" style="display:none;margin-top:12px;padding:14px;border-radius:14px;font-weight:800;font-size:17px;text-align:center"></div>
 </div>
 
 <details class="setupBox blockedBox" id="blockedTimesBox">
@@ -728,10 +729,19 @@ async function enter(){
   loadList();
 }
 $("aBtn").onclick=async()=>{
-  if(!addSlot)return show("Pick a time first.",false);
+  const aMsg=(t,ok)=>{const m=$("aMsg");m.textContent=t;m.style.display="block";
+    m.style.background=ok?"#dcfce7":"#fee2e2";m.style.color=ok?"#166534":"#991b1b";
+    m.style.border="2px solid "+(ok?"#16a34a":"#dc2626");
+    m.scrollIntoView({behavior:"smooth",block:"center"});};
+  if(!addSlot){show("Pick a time first.",false);return aMsg("Pick a time first.",false);}
+  $("aBtn").disabled=true;
   const r=await call({action:"staff-add",staffToken:token,typeId:$("aType").value,startsAt:addSlot,
     name:$("aName").value,phone:$("aPhone").value,note:$("aNote").value});
-  show(r.ok?"Added: "+r.when+" — staff emailed.":r.error,r.ok);
+  $("aBtn").disabled=false;
+  const who=$("aName").value.trim();
+  const okText="\u2705 Appointment has been added"+(who?" for "+who:"")+(r.when?" — "+r.when:"")+". Staff emailed.";
+  const errText="\u274C Appointment was NOT added: "+(r.error||"something went wrong. Try again.");
+  show(r.ok?okText:errText,r.ok);aMsg(r.ok?okText:errText,r.ok);
   if(r.ok)loadList();
 };
 $("brRepeat").onchange=updateBlockForm;
