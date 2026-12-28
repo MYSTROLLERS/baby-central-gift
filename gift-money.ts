@@ -3411,6 +3411,47 @@ async function staffAuth(b: any): Promise<{ name: string; username: string; role
   }
   return { name: data.display_name, username: data.username, role: data.role };
 }
+
+async function staffAdminVerify(req: Request, b: any, ip: string) {
+  // Re-verify an admin username/password for sensitive staff views
+  // (Today's gift total, Mike Dec 28 2026). Requires a live staff
+  // session first; same lockout/rate limits as staff login.
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const username = clean(b.username, 30).toLowerCase();
+  const password = String(b.password ?? "");
+  if (!validUsername(username) || !password || password.length > 200)
+    return fail(req, "Wrong admin username or password.", 403);
+  if (await rateLimited(`gift-staff-login:${ip}`, 20))
+    return fail(req, "Too many tries. Please wait.", 429);
+  const { data: user } = await db.from("gift_staff_users").select("*")
+    .eq("username", username).eq("active", true).maybeSingle();
+  const check = await passwordHash(password, user?.password_salt);
+  const locked = user?.locked_until && new Date(user.locked_until).getTime() > Date.now();
+  if (!user || user.role !== "admin" || locked ||
+      !timingSafeEq(check.hash, user.password_hash)) {
+    if (user && !locked) {
+      const fails = (user.failed_attempts ?? 0) + 1;
+      await db.from("gift_staff_users").update({
+        failed_attempts: fails >= STAFF_MAX_FAILS ? 0 : fails,
+        locked_until: fails >= STAFF_MAX_FAILS
+          ? new Date(Date.now() + STAFF_LOCK_MS).toISOString() : null,
+        updated_at: new Date().toISOString(),
+      }).eq("id", user.id);
+    }
+    await audit("gift-staff-admin-verify-wrong", `gift-staff-login:${ip}`,
+      { username, by: staff.name });
+    return fail(req, locked
+      ? "Locked. Too many wrong tries — wait 15 minutes."
+      : "Wrong admin username or password.", 403);
+  }
+  await db.from("gift_staff_users").update({ failed_attempts: 0,
+    locked_until: null, updated_at: new Date().toISOString() }).eq("id", user.id);
+  await audit("gift-staff-admin-verify", `gift-staff-audit:${ip}`,
+    { by: staff.name, username });
+  return json(req, { ok: true, admin: true, employeeName: user.display_name });
+}
+
 async function staffLogout(req: Request, b: any) {
   const t = clean(b.staffToken, 80);
   if (t) await db.from("gift_staff_sessions").delete()
@@ -7027,12 +7068,7 @@ const pmView = (r: any) => ({
 });
 async function pmEmail(to: string[], subject: string, lines: string[]) {
   if (!RESEND_API_KEY || !to.length) return false;
-  // Mike Dec 26 2026: BCC orders1 on every Price Match email going
-  // out. Skip the BCC only when orders1 is already a direct recipient
-  // (the staff request email) so staff do not get a duplicate copy.
-  const pmBcc = "orders1@mystrollers.com";
   return await sendResend({ from: GIFT_EMAIL_FROM, to,
-    ...(to.some((x) => x.toLowerCase() === pmBcc) ? {} : { bcc: [pmBcc] }),
     ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
     subject, text: lines.join("\n"),
     html: lines.map((l) => l ? `<p>${escHtml(l)}</p>` : "").join("") });
@@ -7045,8 +7081,7 @@ async function priceMatchSubmit(req: Request, b: any, ip: string) {
   const cell = digits(b.customerCell);
   const email = clean(b.customerEmail, 200).toLowerCase();
   const product = clean(b.product, 200);
-  const variantRaw = clean(b.variant, 160);
-  const variant = /^[*•·\-–—\s]+$/.test(variantRaw) ? "" : variantRaw;
+  const variant = clean(b.variant, 160);
   const productUrl = clean(b.productUrl, 500);
   const ourCents = pmCents(b.ourPrice), theirCents = pmCents(b.theirPrice);
   const theirStore = clean(b.theirStore, 120);
@@ -7729,6 +7764,7 @@ Deno.serve(async (req: Request) => {
       case "staff-group-unarchive":
       case "staff-group-close": return await staffGroupAction(req, b, ip, b.action);
       case "staff-login": return await staffLogin(req, b, ip);
+      case "staff-admin-verify": return await staffAdminVerify(req, b, ip);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
