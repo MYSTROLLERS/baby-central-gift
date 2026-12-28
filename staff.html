@@ -114,11 +114,13 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="tvList"></div></section>
 
 <section class="view" id="v-texts"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">💬 Text waiting</div><p class="vsub">Text the customer by hand. Then tap “Text sent”.</p>
+<div class="vtitle">💬 Text waiting</div><p class="vsub">Text the customer by hand. Then tap “Text sent”. Archived texts are hidden — turn on Show archived to bring one back with Unarchive.</p>
+<label class="check"><input type="checkbox" id="showArchivedTexts"> Show archived</label>
 <div id="textsList"></div></section>
 
 <section class="view" id="v-pay"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">💵 Payment seen</div><p class="vsub">Money goes in only after staff see Zelle / Venmo.</p>
+<div class="vtitle">💵 Payment seen</div><p class="vsub">Money goes in only after staff see Zelle / Venmo. Archived payments are hidden — turn on Show archived to bring one back with Unarchive.</p>
+<label class="check"><input type="checkbox" id="showArchivedPay"> Show archived</label>
 <div id="payList"></div></section>
 
 <section class="view" id="v-pricematch"><button class="back" onclick="go('home')">← All boxes</button>
@@ -159,7 +161,7 @@ const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
 let staffToken="",expiresAt=0,lockTimer=null;
 let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[],tvBoard:[],tvEdits:[]};
 const PM_REASONS=["Different model","Different color or size","Out of stock at the other store","Not an authorized dealer","Marketplace / third-party seller","Clearance, open-box, or floor sample","Price needs a coupon or promo code","Members-only / loyalty price","With shipping, their total is not lower","That sale already ended","Bundle or free-gift deal — not the same offer","Cannot verify — link/photo unclear, please resend"];
-let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false,showArchivedPm=false;
+let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false,showArchivedPm=false,showArchivedTexts=false,showArchivedPay=false;
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const moneyNum=(t)=>{const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;};
 const fmtDate=(v)=>{const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");};
@@ -436,6 +438,8 @@ $("showArchivedOrders").onchange=(e)=>{showArchivedOrders=e.target.checked;rende
 $("showArchivedBirths").onchange=(e)=>{showArchivedBirths=e.target.checked;renderAll();};
 $("showArchivedGroups").onchange=(e)=>{showArchivedGroups=e.target.checked;renderAll();};
 $("showArchivedPm").onchange=(e)=>{showArchivedPm=e.target.checked;renderAll();};
+$("showArchivedTexts").onchange=(e)=>{showArchivedTexts=e.target.checked;renderAll();};
+$("showArchivedPay").onchange=(e)=>{showArchivedPay=e.target.checked;renderAll();};
 /* ---------- load + counts ---------- */
 const singles=()=>DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived);
 const groupCanArchive=(g)=>moneyNum(g.collected)<=0||g.status==="completed";
@@ -467,6 +471,15 @@ function payTasks(){
   const t=[];
   for(const o of DATA.orders)if(o.status==="manual_pending"&&!o.archived)t.push({kind:"order",o});
   for(const g of DATA.groups)if(!g.archived)for(const c of g.contributions||[])
+    if(c.status==="manual_pending")t.push({kind:"chip",g,c});
+  return t;
+}
+const textWaitingArchived=(o)=>o.status==="fulfilled"&&!!o.archived&&
+  ["manual_pending","failed"].includes(o.textStatus);
+function payTasksArchived(){
+  const t=[];
+  for(const o of DATA.orders)if(o.status==="manual_pending"&&o.archived)t.push({kind:"order",o});
+  for(const g of DATA.groups)if(g.archived)for(const c of g.contributions||[])
     if(c.status==="manual_pending")t.push({kind:"chip",g,c});
   return t;
 }
@@ -648,7 +661,7 @@ function orderCard(o){
   if(o.textPreview&&textWaiting(o))
     h+='<textarea rows="4" readonly>'+esc(o.textPreview)+"</textarea>";
   const a=[];
-  if(o.status==="manual_pending"){
+  if(o.status==="manual_pending"&&!o.archived){
     a.push('<button class="btn green" data-act="staff-confirm-manual" data-id="'+esc(o.id)+
       '" data-confirm="Did you SEE the '+esc(o.paymentAmount)+" "+esc(o.paymentMethod)+
       " payment for "+esc(o.code)+'? Tap OK only if yes. Money will be added now.">Payment Seen ✓</button>');
@@ -668,7 +681,7 @@ function orderCard(o){
     a.push('<button class="btn redb" data-act="staff-cancel-order" data-id="'+esc(o.id)+
       '" data-giftcode="'+esc(o.code)+'">Cancel gift</button>');
   if(o.archived)
-    a.push('<button class="btn white" data-act="staff-unarchive" data-id="'+esc(o.id)+'">Unarchive</button>');
+    a.push('<button class="btn green" data-act="staff-unarchive" data-id="'+esc(o.id)+'">Unarchive — bring back</button>');
   else
     a.push('<button class="btn grey" data-act="staff-archive" data-id="'+esc(o.id)+
       '" data-confirm="Archive this gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
@@ -952,11 +965,12 @@ function payCard(t){
     '<div class="meta">Group gift for '+esc(g.recipientName)+' · memo code '+esc(c.code)+
     "<br>"+esc(payLine(c.paymentMethod,c.paymentAmount,c.fee))+
     (c.paymentMethod==="venmo"?"<br>Gift "+esc(c.amount)+" + fee. Deposit "+esc(c.amount)+" only.":"")+
-    '</div><span class="badge b-need">CHECK PAYMENT, THEN TAP</span>'+
-    '<div class="actions"><button class="btn green" data-act="staff-group-confirm" data-cid="'+esc(c.id)+
+    '</div>'+(g.archived?'<span class="badge b-info">ARCHIVED</span>':'<span class="badge b-need">CHECK PAYMENT, THEN TAP</span>')+
+    (g.archived?'<div class="actions"><button class="btn green" data-act="staff-group-unarchive" data-gid="'+esc(g.id)+'">Unarchive — bring back</button></div></div>'
+    :'<div class="actions"><button class="btn green" data-act="staff-group-confirm" data-cid="'+esc(c.id)+
     '" data-confirm="Did you SEE the '+esc(c.paymentAmount)+" "+esc(c.paymentMethod)+
     " payment for "+esc(c.code)+'? Tap OK only if yes.">Payment Seen ✓</button>'+
-    '<button class="btn white" data-act="staff-group-not-seen" data-cid="'+esc(c.id)+'">Not seen</button></div></div>';
+    '<button class="btn white" data-act="staff-group-not-seen" data-cid="'+esc(c.id)+'">Not seen</button></div></div>');
 }
 const empty=(t)=>'<div class="card" style="text-align:center;color:#2e9e62;font-weight:800">'+esc(t)+"</div>";
 /* ---------- appointment reminder card (Needs action) ---------- */
@@ -1039,9 +1053,15 @@ function renderAll(){
   const pmRows=DATA.priceMatch.filter(r=>showArchivedPm||!r.archived);
   $("pmList").innerHTML=pmRows.length?pmRows.map(pmCard).join(""):empty("No price match requests.");
   const tx=DATA.orders.filter(textWaiting);
-  $("textsList").innerHTML=tx.length?tx.map(orderCard).join(""):empty("No texts waiting ✓");
+  const txA=showArchivedTexts?DATA.orders.filter(textWaitingArchived):[];
+  $("textsList").innerHTML=(tx.length?tx.map(orderCard).join(""):empty("No texts waiting ✓"))+
+    (txA.length?'<div class="vtitle" style="font-size:19px">🗄 Archived ('+txA.length+')</div>'+txA.map(orderCard).join("")
+      :showArchivedTexts?empty("No archived texts."):" ");
   const pay=payTasks();
-  $("payList").innerHTML=pay.length?pay.map(payCard).join(""):empty("No payments to check ✓");
+  const payA=showArchivedPay?payTasksArchived():[];
+  $("payList").innerHTML=(pay.length?pay.map(payCard).join(""):empty("No payments to check ✓"))+
+    (payA.length?'<div class="vtitle" style="font-size:19px">🗄 Archived ('+payA.length+')</div>'+payA.map(payCard).join("")
+      :showArchivedPay?empty("No archived payments."):" ");
   const regs=DATA.registries.filter(r=>!r.archived);
   $("registryList").innerHTML=regs.length?regs.map(r=>{
     const pct=r.wantedQty?Math.round(100*r.purchasedQty/r.wantedQty):0;
