@@ -129,7 +129,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="pmList"></div></section>
 
 <section class="view" id="v-today"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🧮 Today's gift total</div><p class="vsub">Single gift certificates paid today (New York date). Archived, cancelled and unpaid are not in the paid total.</p>
+<div class="vtitle">🧮 Today's gift total</div><p class="vsub">Single gift certificates paid on the chosen day (New York date). Pick a different date to search another day. Archived, cancelled and unpaid are not in the paid total.</p>
 <div id="todayList"></div></section>
 
 <section class="view" id="v-balance"><button class="back" onclick="go('home')">← All boxes</button>
@@ -1016,8 +1016,9 @@ function apptCard(a){
 }
 /* ---------- render ---------- */
 const nyDay=(v)=>v?new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(v)):"";
+let todayDate="";
 function todayGift(){
-  const today=nyDay(new Date());
+  const today=todayDate||nyDay(new Date());
   const paid=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
     ["paid","fulfilling","fulfilled","needs_staff"].includes(o.status)&&nyDay(o.paidAt||o.fulfilledAt)===today);
   const pending=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
@@ -1048,16 +1049,21 @@ function renderToday(){
     $("todayAdminBtn").onclick=unlock;
     $("todayAdminPw").addEventListener("keydown",e=>{if(e.key==="Enter")unlock();});
     return;}
+  if(!todayDate)todayDate=nyDay(new Date());
   const t=todayGift(),money=(n)=>"$"+n.toFixed(2).replace(/\.00$/,"");
   const row=(label,rows)=>'<div class="card"><div class="top"><span>'+label+'</span><span class="amt">'+
     money(t.sum(rows))+'</span></div><div class="meta">'+rows.length+' gift'+(rows.length===1?"":"s")+'</div></div>';
   $("todayList").innerHTML=
-    '<div class="card"><div class="top"><span><b>Paid today — '+esc(t.today)+'</b></span><span class="amt">'+money(t.total)+'</span></div>'+
+    '<div class="card"><label>Choose a day</label><input type="date" id="todayDatePick" value="'+esc(t.today)+'" max="'+esc(nyDay(new Date()))+'">'+
+    '<button class="btn" id="todayDateReset" style="width:100%">Back to today</button></div>'+
+    '<div class="card"><div class="top"><span><b>Paid — '+esc(t.today)+'</b></span><span class="amt">'+money(t.total)+'</span></div>'+
     '<div class="meta">'+t.paid.length+' single gift'+(t.paid.length===1?"":"s")+' paid</div></div>'+
     row("💳 Card",t.card)+row("Venmo",t.venmo)+row("Zelle",t.zelle)+
-    (t.pending.length?'<div class="note y">⏳ Not counted — waiting payment seen today: '+t.pending.length+' · '+money(t.sum(t.pending))+'</div>':"")+
-    (t.refund.length?'<div class="note y">⚠️ Not counted — refund flagged today: '+t.refund.length+' · '+money(t.sum(t.refund))+'</div>':"")+
-    '<div class="note">Group chip-ins are not in this total yet: staff data does not include each chip-in\'s paid date, so today\'s chip-ins cannot be separated from older ones. Archived and cancelled gifts are excluded.</div>';
+    (t.pending.length?'<div class="note y">⏳ Not counted — waiting payment seen that day: '+t.pending.length+' · '+money(t.sum(t.pending))+'</div>':"")+
+    (t.refund.length?'<div class="note y">⚠️ Not counted — refund flagged that day: '+t.refund.length+' · '+money(t.sum(t.refund))+'</div>':"")+
+    '<div class="note">Group chip-ins are not in this total yet: staff data does not include each chip-in\'s paid date, so that day\'s chip-ins cannot be separated from older ones. Archived and cancelled gifts are excluded. Staff loads only the newest 50 single gifts, so an older day can be incomplete or show $0 if its gifts are no longer in that list.</div>';
+  $("todayDatePick").onchange=e=>{if(e.target.value){todayDate=e.target.value;renderToday();}};
+  $("todayDateReset").onclick=()=>{todayDate=nyDay(new Date());renderToday();};
 }
 function renderAll(){
   const c=counts();
