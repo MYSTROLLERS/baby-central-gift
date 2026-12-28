@@ -4779,7 +4779,7 @@ async function dailySummary(req: Request, b: any) {
       .select("amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
       .or(`paid_at.gte.${since},manual_claimed_at.gte.${since}`).limit(2000),
     db.from("gift_group_contributions")
-      .select("amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
+      .select("public_code,group_id,amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
       .or(`paid_at.gte.${since},manual_claimed_at.gte.${since}`).limit(2000),
   ]);
   logDbError("daily-summary-orders", ordersRes.error);
@@ -4798,9 +4798,15 @@ async function dailySummary(req: Request, b: any) {
     return { method: m, count: rows.length, giftCents: sum(rows, "amount_cents"),
       collectedCents: rows.reduce((t, r) => t + (Number(r.payment_amount_cents) || Number(r.amount_cents) || 0), 0) };
   });
+  // Mike's Dec 23 2026 test chip-ins (cancelled/expired groups, one
+  // still-open test group): never remind staff about these again.
+  const summaryTestChipCodes = new Set([
+    "GC-BJRHQ3", "GC-CK3RRE", "GC-NSY7QW", "GC-FAJQND", "GC-DA58TY",
+  ]);
   const pending = [
     ...(ordersRes.data ?? []).filter((r: any) => r.status === "manual_pending" && claimedToday(r)),
-    ...(contribsRes.data ?? []).filter((r: any) => r.status === "manual_pending" && claimedToday(r)),
+    ...(contribsRes.data ?? []).filter((r: any) => r.status === "manual_pending" && claimedToday(r) &&
+      !summaryTestChipCodes.has(r.public_code)),
   ];
   const refundFlagged = [
     ...(ordersRes.data ?? []).filter((r: any) => r.payment_method !== "group" && r.status === "refund_flagged" && paidToday(r)),
@@ -4813,7 +4819,7 @@ async function dailySummary(req: Request, b: any) {
       .or("status.eq.manual_pending,status.eq.needs_staff,text_status.eq.manual_pending,text_status.eq.failed,note_status.eq.failed")
       .is("archived_at", null).order("created_at", { ascending: true }).limit(200),
     db.from("gift_group_contributions")
-      .select("public_code,amount_cents,payment_method,status,manual_claimed_at,created_at")
+      .select("public_code,group_id,amount_cents,payment_method,status,manual_claimed_at,created_at")
       .eq("status", "manual_pending").order("created_at", { ascending: true }).limit(200),
     db.from("gift_groups").select("public_code,status,created_at,archived_at")
       .eq("status", "needs_staff").is("archived_at", null).limit(50),
@@ -4821,7 +4827,28 @@ async function dailySummary(req: Request, b: any) {
   logDbError("daily-unfinished-orders", oldOrdersRes.error);
   logDbError("daily-unfinished-chips", oldChipsRes.error);
   logDbError("daily-unfinished-groups", oldGroupsRes.error);
-  const oldOrders = oldOrdersRes.data ?? [], oldChips = oldChipsRes.data ?? [];
+  const oldOrders = oldOrdersRes.data ?? [];
+  // A manual_pending chip-in only needs staff while its group is
+  // still live: expired/cancelled/archived groups (and Mike's test
+  // codes above) must not keep appearing in the summary email.
+  const chipGroupIds = [...new Set((oldChipsRes.data ?? [])
+    .map((r: any) => r.group_id).filter(Boolean))];
+  let chipGroups: any[] | null = [];
+  if (chipGroupIds.length) {
+    const chipGroupsRes = await db.from("gift_groups")
+      .select("id,status,archived_at").in("id", chipGroupIds).limit(200);
+    logDbError("daily-unfinished-chip-groups", chipGroupsRes.error);
+    // Lookup failure: keep real pending chips visible (test codes
+    // are still excluded) rather than hiding money to check.
+    chipGroups = chipGroupsRes.error ? null : (chipGroupsRes.data ?? []);
+  }
+  const chipGroupById = new Map((chipGroups ?? []).map((g: any) => [g.id, g]));
+  const oldChips = (oldChipsRes.data ?? []).filter((r: any) => {
+    if (summaryTestChipCodes.has(r.public_code)) return false;
+    if (!chipGroups) return true;
+    const g = chipGroupById.get(r.group_id);
+    return !!g && !g.archived_at && !["expired", "cancelled"].includes(g.status);
+  });
   const unfinished = {
     pendingPayments: [
       ...oldOrders.filter((r: any) => r.status === "manual_pending")
