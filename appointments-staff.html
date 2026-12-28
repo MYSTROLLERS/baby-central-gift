@@ -73,6 +73,9 @@ details.card.type-blocked[open]{background:#f2f2f2}
 .minchaSettings summary{font-weight:700;cursor:pointer}
 .minchaSettings label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
 .minchaSettings input{margin:0}
+.bufferPresets{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 2px}
+.bufferPresets button{margin:0;background:#fff;color:#333;border:2px solid #ddd;border-radius:999px;padding:10px 18px}
+.bufferPresets button.sel{background:#e7548c;color:#fff;border-color:#e7548c}
 .when{font-weight:700;font-size:17px}.muted{color:#666;font-size:14px}
 .badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;background:#fdecec;color:#b03a2e}
 .badge.done{background:#e7f6ec;color:#1e7a45}
@@ -232,6 +235,24 @@ Hide a type instead of deleting it, so old bookings still show right.</p>
 <button class="pink wide" id="tfSave" type="button">Save appointment type</button>
 <button class="grey wide" id="tfCancel" type="button">Cancel</button>
 </div>
+</details>
+
+<details class="setupBox blockedBox" id="bufferBox">
+<summary>⏱ Appointment buffer</summary>
+<p class="muted" id="bufferCurrent">Loading…</p>
+<p class="muted">Break after each appointment before the next one can start.
+Example: an appointment ends 1:00 PM — buffer 0, next can start 1:00 PM;
+buffer 15, next can start 1:15 PM. Applies to future bookings only.
+Existing bookings stay as booked.</p>
+<div class="bufferPresets" id="bufferPresets">
+<button type="button" data-buffer="0">0 min</button>
+<button type="button" data-buffer="5">5 min</button>
+<button type="button" data-buffer="10">10 min</button>
+<button type="button" data-buffer="15">15 min</button>
+</div>
+<label for="bufferCustom">Custom (minutes)</label>
+<input id="bufferCustom" type="number" min="0" max="240" step="1" inputmode="numeric">
+<button class="pink wide" id="bufferSave" type="button">Save buffer</button>
 </details>
 
 </div>
@@ -599,6 +620,7 @@ async function loadList(){
   renderMinchaBox(r.minchaBlocks||[],r.minchaSettings);
   renderBlockRules(r.blockRules||[],r.blockRulesError);
   renderTypes(r.appointmentTypes,r.appointmentTypesError);
+  renderBuffer(r.bufferSettings,r.bufferSettingsError);
   lastAppointments=r.appointments||[];
   renderAppointments();
 }
@@ -883,6 +905,39 @@ $("brSave").onclick=async()=>{
   show(x.ok?(editingBlockRuleId?"Blocked time saved.":"Blocked time added: "+
     blockRuleSummary(x.blockRule)):x.error,x.ok);
   if(x.ok)resetBlockForm();
+  loadList();
+};
+function renderBuffer(settings,error){
+  const cur=error||!settings?null:settings.bufferMinutes;
+  $("bufferCurrent").textContent=cur===null
+    ?"⚠️ Buffer could not load."
+    :"Current setting: "+cur+" minutes"+(cur===0?" — no break between appointments.":" break after each appointment.");
+  if(cur!==null)$("bufferCustom").value=cur;
+  $("bufferPresets").querySelectorAll("button").forEach(b=>
+    b.classList.toggle("sel",Number(b.dataset.buffer)===cur));
+}
+$("bufferPresets").querySelectorAll("button").forEach(b=>{
+  b.onclick=()=>{
+    $("bufferCustom").value=b.dataset.buffer;
+    $("bufferPresets").querySelectorAll("button").forEach(x=>
+      x.classList.toggle("sel",x===b));
+  };
+});
+$("bufferCustom").oninput=()=>{
+  const v=Number($("bufferCustom").value);
+  $("bufferPresets").querySelectorAll("button").forEach(b=>
+    b.classList.toggle("sel",Number(b.dataset.buffer)===v));
+};
+$("bufferSave").onclick=async()=>{
+  const bufferMinutes=Number($("bufferCustom").value);
+  if(!Number.isInteger(bufferMinutes)||bufferMinutes<0||bufferMinutes>240)
+    return show("Enter whole buffer minutes from 0 to 240.",false);
+  $("bufferSave").disabled=true;$("bufferSave").textContent="Saving…";
+  const x=await call({action:"staff-buffer-settings",staffToken:token,
+    bufferMinutes});
+  $("bufferSave").disabled=false;$("bufferSave").textContent="Save buffer";
+  show(x.ok?"Buffer saved: "+bufferMinutes+" minutes. Future bookings only — existing bookings stay as booked.":x.error,x.ok);
+  if(x.ok&&x.bufferSettings)renderBuffer(x.bufferSettings,false);
   loadList();
 };
 $("typeAddBtn").onclick=()=>openTypeForm(null);
