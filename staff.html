@@ -114,8 +114,8 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="tvList"></div></section>
 
 <section class="view" id="v-texts"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">💬 Text waiting</div><p class="vsub">Text the customer by hand. Then tap “Text sent”. Archived texts are hidden — turn on Show archived to bring one back with Unarchive.</p>
-<label class="check"><input type="checkbox" id="showArchivedTexts"> Show archived</label>
+<div class="vtitle">💬 Text waiting</div><p class="vsub">Text the customer by hand. Then tap “Text sent”. Sent and archived texts are hidden — turn on Show archived / sent to see them again and copy the message. Archived gifts can be brought back with Unarchive.</p>
+<label class="check"><input type="checkbox" id="showArchivedTexts"> Show archived / sent</label>
 <div id="textsList"></div></section>
 
 <section class="view" id="v-pay"><button class="back" onclick="go('home')">← All boxes</button>
@@ -216,7 +216,7 @@ function demoData(){
     {id:"6",code:"GM-DEMO06",status:"fulfilled",paymentMethod:"stripe",paymentAmount:"$126",fee:"$0",
      recipientName:"Gaby C.",recipientPhone:"9175556788",buyerName:"Debbie T.",buyerPhone:"7185556666",
      fromName:"Debbie T.",message:"Mabrook on your baby",amount:"$126",archived:false,noteStatus:"done",
-     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:""},
+     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:"Hi Gaby! You received a $126 gift at Baby Central from Debbie T. It is in your account."},
     {id:"2",code:"GM-DEMO02",status:"manual_pending",paymentMethod:"zelle",paymentAmount:"$100",fee:"$0",
      recipientName:"Allison Y.",recipientPhone:"9175554821",buyerName:"The Cohens",buyerPhone:"7185552222",
      fromName:"The Cohens",message:"",amount:"$100",archived:false,noteStatus:"pending",
@@ -224,7 +224,7 @@ function demoData(){
     {id:"3",code:"GM-DEMO03",status:"fulfilled",paymentMethod:"group",paymentAmount:"$75",fee:"$0",
      recipientName:"Muriel B.",recipientPhone:"9175552210",buyerName:"Michelle B.",buyerPhone:"7185553333",
      fromName:"Michelle and Zachary",message:"",amount:"$75",archived:false,noteStatus:"done",
-     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:""}],
+     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:"Hi Muriel! You received a $75 group gift at Baby Central. It is in your account."}],
    groups:[
     {id:"g1",code:"GG-DEMO01",status:"open",archived:false,finalOrderId:null,title:"Muriel's Baby Gift",
      recipientName:"Muriel B.",recipientPhone:"9175552210",organizerName:"Joyce B.",organizerPhone:"7185554444",
@@ -483,8 +483,14 @@ function payTasks(){
     if(c.status==="manual_pending")t.push({kind:"chip",g,c});
   return t;
 }
-const textWaitingArchived=(o)=>o.status==="fulfilled"&&!!o.archived&&
-  ["manual_pending","failed"].includes(o.textStatus);
+/* Mike Dec 28 2026: Show archived showed nothing after "Marked as
+   texted". Text sent sets textStatus manual_sent and does NOT archive;
+   archiving is blocked while a text is still pending, so the old
+   archived+pending filter could never match. History = sent texts
+   plus any archived fulfilled gift that had a text. */
+const textWaitingArchived=(o)=>o.status==="fulfilled"&&
+  (["manual_sent","sent"].includes(o.textStatus)||
+   (!!o.archived&&["manual_pending","failed","pending"].includes(o.textStatus)));
 function payTasksArchived(){
   const t=[];
   for(const o of DATA.orders)if(o.status==="manual_pending"&&o.archived)t.push({kind:"order",o});
@@ -649,7 +655,7 @@ function enteredLine(x){
     return '<span class="pos-badge">Entered in Baby Central POS</span> · '+esc(x.enteredLocation||"Brooklyn, NY");
   return x&&x.enteredLabel?esc(x.enteredLabel):"IP: not recorded";
 }
-function orderCard(o){
+function orderCard(o,opts){
   let h='<div class="card"><div class="row1"><span class="name">🎁 '+esc(o.recipientName)+
     '</span><span class="amt">'+esc(o.amount)+'</span></div>'+
     '<div class="meta">From: '+esc(o.fromName||o.buyerName)+' · '+esc(o.code)+' · '+esc(when(o.createdAt))+
@@ -663,11 +669,12 @@ function orderCard(o){
   const shownError=["sent","manual_sent"].includes(o.textStatus)
     ?String(o.error||"").split("Text waiting in staff queue (manual provider).").join(" ").trim():o.error;
   if(shownError)h+='<div class="note r">'+esc(shownError)+"</div>";
-  if(textWaiting(o))
+  const showText=textWaiting(o)||!!(opts&&opts.textHistory);
+  if(showText)
     h+='<img class="giftPreview" data-gift-preview="'+esc(o.id)+
       '" alt="Gift certificate image">'+
       '<div class="giftPreviewNote">Same picture as the customer preview. <b>For Ikeono:</b> tap <b>Download gift image</b>, then in Ikeono tap the attach / paperclip button and pick the downloaded picture. Then Copy message and paste that too. (Copy gift image + paste also works where paste is accepted.)</div>';
-  if(o.textPreview&&textWaiting(o))
+  if(o.textPreview&&showText)
     h+='<textarea rows="4" readonly>'+esc(o.textPreview)+"</textarea>";
   const a=[];
   if(o.status==="manual_pending"&&!o.archived){
@@ -676,12 +683,12 @@ function orderCard(o){
       " payment for "+esc(o.code)+'? Tap OK only if yes. Money will be added now.">Payment Seen ✓</button>');
     a.push('<button class="btn white" data-act="staff-manual-not-seen" data-id="'+esc(o.id)+'">Not seen</button>');
   }
-  if(textWaiting(o)){
+  if(showText){
     if(o.recipientPhone)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
     a.push('<button class="btn pinkb" data-gift-download="'+esc(o.id)+'">Download gift image</button>');
     a.push('<button class="btn pinkb" data-gift-image="'+esc(o.id)+'">Copy gift image</button>');
     if(o.textPreview)a.push(copyBtn("Copy message",o.textPreview,"Message copied. Paste it and send to "+o.recipientName+"."));
-    a.push('<button class="btn pinkb" data-act="staff-mark-text-sent" data-id="'+esc(o.id)+'">Text sent ✓</button>');
+    if(textWaiting(o))a.push('<button class="btn pinkb" data-act="staff-mark-text-sent" data-id="'+esc(o.id)+'">Text sent ✓</button>');
   }
   if(stuck(o))
     a.push('<button class="btn pinkb" data-act="staff-retry" data-id="'+esc(o.id)+
@@ -695,7 +702,7 @@ function orderCard(o){
     a.push('<button class="btn grey" data-act="staff-archive" data-id="'+esc(o.id)+
       '" data-confirm="Archive this gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
       'Money, note and text do not change. If it still needs staff action, it stays on the list.">Archive</button>');
-  if(o.recipientPhone&&!textWaiting(o))a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
+  if(o.recipientPhone&&!showText)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
   if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
   return h+"</div>";
 }
@@ -1108,9 +1115,9 @@ function renderAll(){
   $("pmList").innerHTML=pmRows.length?pmRows.map(pmCard).join(""):empty("No price match requests.");
   const tx=DATA.orders.filter(textWaiting);
   const txA=showArchivedTexts?DATA.orders.filter(textWaitingArchived):[];
-  $("textsList").innerHTML=(tx.length?tx.map(orderCard).join(""):empty("No texts waiting ✓"))+
-    (txA.length?'<div class="vtitle" style="font-size:19px">🗄 Archived ('+txA.length+')</div>'+txA.map(orderCard).join("")
-      :showArchivedTexts?empty("No archived texts."):" ");
+  $("textsList").innerHTML=(tx.length?tx.map(o=>orderCard(o)).join(""):empty("No texts waiting ✓"))+
+    (txA.length?'<div class="vtitle" style="font-size:19px">🗄 Archived / sent texts ('+txA.length+')</div>'+txA.map(o=>orderCard(o,{textHistory:true})).join("")
+      :showArchivedTexts?empty("No archived or sent texts."):" ");
   const pay=payTasks();
   const payA=showArchivedPay?payTasksArchived():[];
   $("payList").innerHTML=(pay.length?pay.map(payCard).join(""):empty("No payments to check ✓"))+
