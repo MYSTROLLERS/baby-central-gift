@@ -115,6 +115,23 @@ button:disabled{background:#ddd!important;color:#888;cursor:not-allowed}
 .showCancelled input{width:22px;height:22px;margin:0;accent-color:#1d7fb8}
 .logo{display:block;width:190px;max-width:60vw;height:auto;margin:4px auto 0}
 h1{text-align:center}
+.calBox{background:#fff;border:2px solid #f3c6da;border-radius:18px;padding:14px 14px 10px;margin:0 0 16px}
+.calHead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.calHead h2{margin:0;font-size:20px}
+.calNav{margin:0;padding:8px 16px;min-height:42px;border-radius:999px;background:#fff0f6;color:#9d174d;font-size:20px}
+.calGrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px}
+.calDow{text-align:center;font-weight:800;color:#888;font-size:13px;padding:4px 0}
+.calDay{margin:0;padding:7px 2px 5px;min-height:52px;background:#fff;color:#222;border:2px solid transparent;border-radius:14px;font-size:16px;font-weight:600}
+.calDay.today{border-color:#2563eb}
+.calDay.sel{background:#db2777;color:#fff}
+.calDay .dots{display:flex;justify-content:center;gap:3px;min-height:9px;margin-top:3px}
+.calDay .dot{width:8px;height:8px;border-radius:50%;background:#db2777}
+.calDay.sel .dot{background:#fff}
+.calDay .more{font-size:11px;font-weight:800;color:#db2777;line-height:9px}
+.calDay.sel .more{color:#fff}
+.calFoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
+.calFoot .muted{margin:0}
+#calClear{margin:0;padding:9px 16px;min-height:40px;border-radius:999px;background:#eee;color:#333}
 </style></head><body>
 <div class="stripes"></div>
 <div class="wrap">
@@ -135,6 +152,7 @@ h1{text-align:center}
 <div id="staffUI" style="display:none">
 <p class="muted"><span id="who"></span> · <a href="#" id="logout">Log out</a> · <a href="#" id="refresh">Refresh</a></p>
 <div id="reminderQueue"></div>
+<div id="calBox" class="calBox"></div>
 <h2 id="comingUpHeading">Coming up (next 14 days)</h2>
 <button class="grey wide" id="showAllBtn" type="button">Show all appointments</button>
 <label class="showCancelled" for="showCancelled"><input type="checkbox" id="showCancelled"> <span id="showCancelledLabel">Show cancelled appointments</span></label>
@@ -238,6 +256,68 @@ function show(t,ok){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok"
 // earlier try) once staff are in / the list loads (Mike Dec 25).
 function hideMsg(){const m=$("msg");m.textContent="";m.style.display="none";}
 let showAll=false; // false = next 14 days, true = all upcoming
+let calSelected=null; // "YYYY-MM-DD" (NY) or null = no date filter
+const nyParts=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"numeric",day:"numeric"});
+function nyKeyOf(d){const p={};nyParts.formatToParts(d).forEach(x=>p[x.type]=x.value);
+  return p.year+"-"+String(p.month).padStart(2,"0")+"-"+String(p.day).padStart(2,"0");}
+const nyTodayKey=()=>nyKeyOf(new Date());
+let calMonth=(()=>{const t=nyTodayKey().split("-").map(Number);return {y:t[0],m:t[1]-1};})();
+function calDateLabel(key){return new Date(key+"T12:00:00").toLocaleDateString("en-US",
+  {weekday:"short",month:"short",day:"numeric",year:"numeric"});}
+function renderCalendar(){
+  const box=$("calBox");if(!box)return;box.innerHTML="";
+  const counts={};
+  lastAppointments.forEach(a=>{
+    if(a.status==="blocked")return;
+    if(a.status==="cancelled"&&!$("showCancelled").checked)return;
+    const k=nyKeyOf(new Date(a.startsAt));counts[k]=(counts[k]||0)+1;});
+  const head=document.createElement("div");head.className="calHead";
+  const prev=document.createElement("button");prev.type="button";prev.className="calNav";
+  prev.textContent="‹";prev.setAttribute("aria-label","Previous month");
+  prev.onclick=()=>{calMonth.m--;if(calMonth.m<0){calMonth.m=11;calMonth.y--;}renderCalendar();};
+  const title=document.createElement("h2");
+  title.textContent=new Date(calMonth.y,calMonth.m,1).toLocaleDateString("en-US",{month:"long",year:"numeric"});
+  const next=document.createElement("button");next.type="button";next.className="calNav";
+  next.textContent="›";next.setAttribute("aria-label","Next month");
+  next.onclick=()=>{calMonth.m++;if(calMonth.m>11){calMonth.m=0;calMonth.y++;}renderCalendar();};
+  head.append(prev,title,next);box.appendChild(head);
+  const grid=document.createElement("div");grid.className="calGrid";
+  ["Su","Mo","Tu","We","Th","Fr","Sa"].forEach(d=>{
+    const e=document.createElement("div");e.className="calDow";e.textContent=d;grid.appendChild(e);});
+  const firstDow=new Date(calMonth.y,calMonth.m,1).getDay();
+  const daysInMonth=new Date(calMonth.y,calMonth.m+1,0).getDate();
+  for(let i=0;i<firstDow;i++)grid.appendChild(document.createElement("div"));
+  const today=nyTodayKey();
+  for(let day=1;day<=daysInMonth;day++){
+    const key=calMonth.y+"-"+String(calMonth.m+1).padStart(2,"0")+"-"+String(day).padStart(2,"0");
+    const n=counts[key]||0;
+    const b=document.createElement("button");b.type="button";
+    b.className="calDay"+(key===today?" today":"")+(key===calSelected?" sel":"");
+    b.setAttribute("aria-label",calDateLabel(key)+(n?", "+n+" appointment"+(n===1?"":"s"):""));
+    let dots="";
+    for(let i=0;i<Math.min(n,4);i++)dots+='<span class="dot"></span>';
+    if(n>4)dots+='<span class="more">+'+(n-4)+"</span>";
+    b.innerHTML=day+'<span class="dots">'+dots+"</span>";
+    b.onclick=()=>{
+      calSelected=(calSelected===key)?null:key;
+      renderAppointments();
+      if(calSelected)$("comingUpHeading").scrollIntoView({behavior:"smooth",block:"start"});
+    };
+    grid.appendChild(b);
+  }
+  box.appendChild(grid);
+  const foot=document.createElement("div");foot.className="calFoot";
+  const hint=document.createElement("p");hint.className="muted";
+  hint.textContent=calSelected?("Showing "+calDateLabel(calSelected)):"Pink dot = appointment · Tap a date";
+  foot.appendChild(hint);
+  if(calSelected){
+    const clear=document.createElement("button");clear.type="button";clear.id="calClear";
+    clear.textContent="Show all";
+    clear.onclick=()=>{calSelected=null;renderAppointments();};
+    foot.appendChild(clear);
+  }
+  box.appendChild(foot);
+}
 async function call(body,api){const r=await fetch(api||API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json();}
 const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;");
 // Copy that always gives feedback. Clipboard API can be blocked/hang in
@@ -482,7 +562,9 @@ async function loadList(){
   // (backend default). Far-future "to" — Mincha list stays capped
   // server-side at 31 days.
   const body={action:"staff-list",staffToken:token};
-  if(showAll)body.to=new Date(Date.now()+5*365*86400_000).toISOString();
+  // Always load all upcoming so calendar dots cover future months;
+  // the next-14-days view is filtered in renderAppointments.
+  body.to=new Date(Date.now()+5*365*86400_000).toISOString();
   const r=await call(body);
   if(!r.ok){show(r.error,false);if(r.error.includes("Log in"))logout();return;}
   hideMsg();
@@ -507,21 +589,30 @@ function cardTypeClass(a){
   return "";
 }
 function renderAppointments(){
+  renderCalendar();
+  $("comingUpHeading").textContent=calSelected
+    ?"Appointments — "+calDateLabel(calSelected)
+    :(showAll?"Coming up (all appointments)":"Coming up (next 14 days)");
   const box=$("list");box.innerHTML="";
   // Cancelled appointments are hidden unless staff check the box
   // (Mike Dec 24). The checkbox starts unchecked on every page load.
   const cancelledCount=lastAppointments.filter(a=>a.status==="cancelled").length;
   $("showCancelledLabel").textContent="Show cancelled appointments"+
     (cancelledCount?" ("+cancelledCount+")":"");
-  const visible=lastAppointments.filter(a=>
-    $("showCancelled").checked||a.status!=="cancelled");
+  const horizon=Date.now()+14*86400_000;
+  const visible=lastAppointments.filter(a=>{
+    if(!$("showCancelled").checked&&a.status==="cancelled")return false;
+    if(calSelected)return nyKeyOf(new Date(a.startsAt))===calSelected;
+    if(!showAll)return new Date(a.startsAt).getTime()<=horizon;
+    return true;});
   const items=visible.map(a=>({at:a.startsAt,a}))
     .sort((x,y)=>String(x.at).localeCompare(String(y.at)));
   if(!items.length){
     box.innerHTML='<p class="muted">'+
       (cancelledCount&&!$("showCancelled").checked
         ?"No upcoming appointments. Check “Show cancelled appointments” to see cancelled ones."
-        :(showAll?"No upcoming appointments.":"No appointments in the next 14 days."))+"</p>";
+        :(calSelected?"No appointments on "+calDateLabel(calSelected)+"."
+          :(showAll?"No upcoming appointments.":"No appointments in the next 14 days.")))+"</p>";
     return;
   }
   items.forEach(item=>{
