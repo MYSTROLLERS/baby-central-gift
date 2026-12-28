@@ -70,9 +70,22 @@ footer{text-align:center;color:#666;font-size:14px;padding:0 16px 30px}
   </div>
 </main>
 <footer>Baby Central, Brooklyn NY since 1999<br>Questions? Call/text 718-372-2229</footer>
+<script>
+/* Anonymous gift funnel: count Start taps (Mike Dec 28 2026). */
+(function(){var a=document.querySelector('a[href*="gift-certificate.html"]');if(!a)return;
+a.addEventListener("click",function(){try{
+  var sid=sessionStorage.getItem("bc_gift_funnel_sid")||"";
+  if(!sid){sid=(window.crypto&&crypto.randomUUID)?crypto.randomUUID()
+    :"s"+Date.now()+"-"+Math.random().toString(36).slice(2,12);
+    sessionStorage.setItem("bc_gift_funnel_sid",sid);}
+  var sent=JSON.parse(sessionStorage.getItem("bc_gift_funnel_sent")||"{}");
+  if(sent.started)return;sent.started=1;
+  sessionStorage.setItem("bc_gift_funnel_sent",JSON.stringify(sent));
+  fetch("https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money",
+    {method:"POST",keepalive:true,headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({action:"funnel-event",step:"started",sessionId:sid})})
+    .catch(function(){});
+}catch(e){}});})();
+</script>
 </body>
 </html>
-<script>document.querySelectorAll('a[href*="gift-certificate.html"]').forEach(function(a){a.href='https://gift.mystrollers.com/gift-certificate.html?v=20261227venmo4';});</script>
-<script>document.querySelectorAll('a[href*="gift-certificate.html"]').forEach(function(a){a.href='https://gift.mystrollers.com/gift-certificate.html?v=20261227venmo5';});</script>
-<script>document.querySelectorAll('a[href*="gift-certificate.html"]').forEach(function(a){a.href='https://gift.mystrollers.com/gift-certificate.html?v=20261227venmo6';});</script>
-<script>document.querySelectorAll('a[href*="gift-certificate.html"]').forEach(function(a){a.href='https://gift.mystrollers.com/gift-certificate.html?v=20261227venmo7';});</script>

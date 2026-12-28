@@ -345,6 +345,27 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     err.textContent=msg;err.classList.add("show");
     err.scrollIntoView({behavior:"smooth",block:"center"});
   }
+  // ---- anonymous gift funnel (Mike Dec 28 2026) ----
+  // Counts only, no names/cells/amounts: started -> searched ->
+  // found -> send -> checkout -> paid, once per browser session.
+  var funnelSid="",funnelSent={};
+  try{
+    funnelSid=sessionStorage.getItem("bc_gift_funnel_sid")||"";
+    if(!funnelSid){funnelSid=(window.crypto&&crypto.randomUUID)?crypto.randomUUID()
+      :"s"+Date.now()+"-"+Math.random().toString(36).slice(2,12);
+      sessionStorage.setItem("bc_gift_funnel_sid",funnelSid);}
+    funnelSent=JSON.parse(sessionStorage.getItem("bc_gift_funnel_sent")||"{}");
+  }catch(e){}
+  function funnel(step){
+    if(!funnelSid||funnelSent[step]||!CFG.apiBase)return;
+    funnelSent[step]=1;
+    try{sessionStorage.setItem("bc_gift_funnel_sent",JSON.stringify(funnelSent));}catch(e){}
+    try{fetch(CFG.apiBase,{method:"POST",keepalive:true,
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"funnel-event",step:step,sessionId:funnelSid})})
+      .catch(function(){});}catch(e){}
+  }
+  if(!/[?&](paid|mpaid|cancelled)=/.test(location.search))funnel("started");
   async function api(action,body){
     var r=await fetch(CFG.apiBase,{method:"POST",
       headers:{"Content-Type":"application/json"},
@@ -352,6 +373,16 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     var d=await r.json().catch(function(){return{}});
     if(!r.ok){var e=new Error(d.error||"Something went wrong. Please call Baby Central at 718-372-2229.");
       e.duplicateGroupWarning=!!d.duplicateGroupWarning;throw e;}
+    try{
+      if(action==="search-customer"){funnel("searched");
+        if((d.customers||[]).length)funnel("found");}
+      else if(["create-checkout","create-payment-intent","create-manual",
+        "create-multi-checkout","group-create"].includes(action))funnel("checkout");
+      else if(action==="gift-status"&&
+        ["paid","fulfilling","fulfilled","needs_staff"].includes(d.status))funnel("paid");
+      else if(action==="multi-status"&&(d.gifts||[]).length&&
+        d.gifts.every(function(g){return g.status==="fulfilled";}))funnel("paid");
+    }catch(e){}
     return d;
   }
   // ---- amount pills + live preview (approved design) ----
@@ -964,6 +995,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     }catch(e){showErr(e.message);btn.disabled=false;updatePayLabel();}
   }
   $("sendBtn").onclick=async function(){
+    funnel("send");
     showErr("");
     if(groupMode)return startGroup();
     if(payMethod==="card"&&cardIntent){

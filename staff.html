@@ -132,6 +132,15 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div class="vtitle">🧮 Today's gift total</div><p class="vsub">Single gift certificates paid on the chosen day (New York date). Pick a different date to search another day. Archived, cancelled and unpaid are not in the paid total.</p>
 <div id="todayList"></div></section>
 
+
+<section class="view" id="v-funnel"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">📊 Gift funnel</div><p class="vsub">“Send to a friend” — how many people started and how far they got. Counts only, no names until an order is created. Venmo/Zelle count as Paid only after staff confirm payment seen and the customer page shows it done, so Paid can read low for manual payments.</p>
+<div class="actions" style="margin:10px 0">
+<button class="btn pinkb" id="funnelTodayBtn">Today</button>
+<button class="btn white" id="funnelWeekBtn">This week</button>
+<button class="btn white" id="funnelRefreshBtn">↻ Refresh</button></div>
+<div id="funnelList"></div></section>
+
 <section class="view" id="v-balance"><button class="back" onclick="go('home')">← All boxes</button>
 <div class="vtitle">🔎 Check balance</div><p class="vsub">Last name OR phone number. No need for both.</p>
 <input id="balLast" placeholder="Last name, like Cohen" autocomplete="off">
@@ -293,6 +302,9 @@ function demoApi(action,body){
     if(String(body.username||"").toLowerCase()==="mike"&&body.password==="demo-admin")
       return Promise.resolve({ok:true,admin:true,employeeName:"Mike"});
     return Promise.reject(new Error("Wrong admin username or password."));}
+  if(action==="staff-funnel")return Promise.resolve({ok:true,
+    today:{started:42,searched:31,found:24,send:18,checkout:14,paid:11},
+    week:{started:210,searched:160,found:128,send:96,checkout:74,paid:58}});
   if(action==="staff-search"){
     const q=String(body.query||"").toLowerCase();
     const rows=D.orders.filter(o=>(body.archivedOnly?o.archived:(body.showArchived||!o.archived))&&(!q||
@@ -1083,6 +1095,7 @@ function renderAll(){
     box("pricematch","yel","🏷️","Price Match","Found it cheaper? Approve or decline",c.pm)+
     linkBox("appointments-staff.html","blue","📅","Appointments","See, add, move or cancel appointments")+
     box("today","mint","🧮","Today's gift total","Admin only — password needed",null)+
+    box("funnel","blue","📊","Gift funnel","Started vs completed — today / week",null)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
     box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
       DATA.regStats?DATA.regStats.registries:null)+
@@ -1143,11 +1156,49 @@ function renderAll(){
     :empty("No registries found.");
   paintGiftPreviews();
 }
+
+/* ---------- gift funnel (Mike Dec 28 2026) ---------- */
+let funnelRange="today",funnelData=null;
+const FUNNEL_LABELS=[["started","Started"],["searched","Searched"],
+  ["found","Found friend"],["send","Tapped Send"],["checkout","Checkout"],["paid","Paid ✓"]];
+async function loadFunnel(){
+  $("funnelList").innerHTML=empty("Loading…");
+  try{funnelData=await api("staff-funnel",{});renderFunnel();}
+  catch(e){$("funnelList").innerHTML='<div class="note y">⚠️ '+esc(e.message)+"</div>";}
+}
+function renderFunnel(){
+  if(!funnelData)return;
+  const c=funnelData[funnelRange]||{},started=c.started||0;
+  $("funnelTodayBtn").className="btn "+(funnelRange==="today"?"pinkb":"white");
+  $("funnelWeekBtn").className="btn "+(funnelRange==="week"?"pinkb":"white");
+  let prev=null,prevLabel="",biggest=null;
+  const rows=FUNNEL_LABELS.map(([k,label])=>{
+    const n=c[k]||0,pct=started?Math.round(100*n/started):0;
+    const drop=prev===null?null:prev-n;
+    if(drop!==null&&drop>0&&(!biggest||drop>biggest.drop))
+      biggest={drop,from:prevLabel,to:label};
+    prev=n;prevLabel=label;
+    return '<div class="card"><div class="top"><span>'+label+'</span><span class="amt">'+n+
+      '</span></div><div class="meta">'+pct+"% of started"+
+      (drop===null?"":drop>0?" · −"+drop+" people":drop<0?" · +"+(-drop):"")+"</div></div>";
+  }).join("");
+  const notDone=Math.max(0,started-(c.paid||0));
+  $("funnelList").innerHTML=rows+
+    '<div class="note">'+(funnelRange==="today"?"Today":"Last 7 days")+
+    " — Did not complete: <b>"+notDone+" of "+started+"</b>"+
+    (started?" ("+Math.round(100*notDone/started)+"%)":"")+
+    (biggest?". Biggest drop: "+biggest.from+" → "+biggest.to+" (−"+biggest.drop+" people).":".")+
+    "<br>Counts only — no names until an order is created.</div>";
+}
 function go(v){
   document.querySelectorAll(".view").forEach(s=>s.classList.remove("on"));
   $("v-"+v).classList.add("on");
   document.querySelectorAll(".bottomnav button").forEach(b=>b.classList.remove("on"));
   const n=$("nav-"+v);if(n)n.classList.add("on");
+  if(v==="funnel"){loadFunnel();
+    $("funnelTodayBtn").onclick=()=>{funnelRange="today";renderFunnel();};
+    $("funnelWeekBtn").onclick=()=>{funnelRange="week";renderFunnel();};
+    $("funnelRefreshBtn").onclick=loadFunnel;}
   window.scrollTo(0,0);
 }
 /* ---------- actions (same backend as staff.html) ---------- */
