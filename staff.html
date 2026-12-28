@@ -175,8 +175,8 @@ async function api(action,body){
   if(!r.ok||d.ok===false)throw new Error(d.error||("Something went wrong (HTTP "+r.status+")."));
   return d;
 }
-/* Appointments backend (same staff login token). 24 hours before an
-   appointment, its reminder also shows in Needs action (Mike Dec 24).
+/* Appointments backend (same staff login token). day before an
+   appointment, its reminder also shows in Needs action (Mike Dec 24/28).
    The staff reminder email is unchanged. */
 const APPT_API=String(CFG.apiBase||"").replace(/gift-money\/?$/,"appointments");
 async function apptApi(action,body){
@@ -268,7 +268,7 @@ function demoData(){
 }
 function demoApptApi(action,body){
   const D=demoData();
-  if(action==="staff-needs-action"){
+  if(action==="staff-needs-action"||action==="staff-list"){
     const rows=(D.appointments||[]).filter(apptNeedsAction);
     return Promise.resolve({ok:true,count:rows.length,appointments:rows});}
   if(action==="staff-mark-reminder-sent"){
@@ -451,13 +451,18 @@ const tvWaiting=(r)=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)==="waitin
 const textWaiting=(o)=>o.status==="fulfilled"&&!o.archived&&
   ["manual_pending","failed"].includes(o.textStatus);
 const stuck=(o)=>!o.archived&&o.paymentMethod!=="group"&&["needs_staff","paid"].includes(o.status);
-/* Appointment reminder joins Needs action exactly 24 hours before the
-   appointment (Mike Dec 24), until marked sent or customer confirms. */
+/* Appointment reminder joins Needs action on the day before (Mike
+   Dec 24; widened Dec 28 to match the Appointments reminder queue:
+   today or tomorrow), until marked sent or customer confirms.
+   Backend needsActionDue/reminderDue flag wins when present. */
 const apptNeedsAction=(a)=>{
   if(!a||a.status!=="booked"||a.confirmed)return false;
   if((a.reminderStatus||"pending")!=="pending")return false;
   const t=new Date(a.startsAt).getTime();
-  return !isNaN(t)&&t>Date.now()&&t<=Date.now()+24*3600e3;};
+  if(isNaN(t)||t<=Date.now())return false;
+  if(a.reminderDue)return true;
+  const ny=(ms)=>new Date(ms).toLocaleDateString("en-CA",{timeZone:"America/New_York"});
+  return ny(t)<=ny(Date.now()+24*3600e3);};
 function payTasks(){
   const t=[];
   for(const o of DATA.orders)if(o.status==="manual_pending"&&!o.archived)t.push({kind:"order",o});
@@ -482,7 +487,7 @@ async function loadAll(){
     ["births",api("staff-birth-list",{mode:"live"})],
     ["registries",api("staff-registries",{query:""})],
     ["priceMatch",api("staff-price-match-list",{})],
-    ["appointments",apptApi("staff-needs-action",{})],
+    ["appointments",apptApi("staff-list",{from:new Date(Date.now()-3600e3).toISOString(),to:new Date(Date.now()+2*86400e3).toISOString()})],
     ["tvBoard",fetch("https://raw.githubusercontent.com/Mystrollers/baby-central-tv/main/index.html").then(r=>r.text())],
     ["tvEdits",api("tv-babies",{})]];
   const res=await Promise.allSettled(jobs.map(j=>j[1]));
@@ -972,9 +977,9 @@ function apptCard(a){
   return '<div class="card"><div class="row1"><span class="name">📅 Appointment reminder — '+
     esc(a.name)+'</span></div><div class="meta">'+esc(a.label||"Appointment")+
     "<br>"+esc(a.when||when(a.startsAt))+
-    (phone?"<br>Cell: "+esc(phone):"<br><b>NO PHONE ON FILE</b> — open Appointments and add the cell number.")+
+    (phone?"<br>📱 Cell: <b>"+esc(phone.length===10?phone.slice(0,3)+"-"+phone.slice(3,6)+"-"+phone.slice(6):phone)+"</b>":"<br><b>NO PHONE ON FILE</b> — open Appointments and add the cell number.")+
     (a.reminderText?"<br>Text to send: "+esc(a.reminderText):"")+
-    '</div><span class="badge b-need">'+(phone?"TEXT REMINDER DUE — WITHIN 24 HOURS":"NO PHONE ON FILE")+
+    '</div><span class="badge b-need">'+(phone?"TEXT REMINDER DUE — DAY BEFORE":"NO PHONE ON FILE")+
     '</span><div class="actions">'+acts.join("")+"</div></div>";
 }
 /* ---------- render ---------- */

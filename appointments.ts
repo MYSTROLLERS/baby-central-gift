@@ -516,17 +516,20 @@ function addDaysStr(dateStr: string, days: number): string {
 }
 // Due the day before (NY date), and still due on the day itself if staff
 // missed it. Not due once sent, once the customer confirmed, or past.
-// Exact 24-hour window for the gift staff Needs action box (Mike
-// Dec 24): booked, reminder still pending, customer not confirmed,
-// starts in the future and within 24 hours. No-phone bookings are
-// included (flagged in the box) so they are not lost.
-const NEEDS_ACTION_WINDOW_MS = 24 * 3600_000;
+// Gift staff Needs action box (Mike Dec 24; widened Dec 28): same
+// day-before window as the Appointments staff reminder queue —
+// booked, reminder still pending, customer not confirmed, starts
+// in the future, NY date is today or tomorrow. (Exact-24h hid
+// tomorrow-morning appointments until mid-morning the day before.)
+// No-phone bookings are included (flagged in the box) so they are
+// not lost. Query bound only; needsActionDue does the exact check.
+const NEEDS_ACTION_QUERY_MS = 48 * 3600_000;
 function needsActionDue(row: any, nowMs = Date.now()): boolean {
   if (row.status !== "booked" || row.confirmed_at) return false;
   if ((row.reminder_status ?? "pending") !== "pending") return false;
   const startMs = new Date(row.starts_at).getTime();
   return !isNaN(startMs) && startMs > nowMs &&
-    startMs <= nowMs + NEEDS_ACTION_WINDOW_MS;
+    nyDateStr(startMs) <= addDaysStr(nyDateStr(nowMs), 1);
 }
 function reminderDue(row: any): boolean {
   if (row.status !== "booked" || !row.phone || row.confirmed_at) return false;
@@ -1205,8 +1208,8 @@ Deno.serve(async (req: Request) => {
         return json(req, { ok: true });
       }
       case "staff-needs-action": {
-        // Gift staff Needs action box: appointments starting within
-        // 24 hours whose reminder text is still pending and whose
+        // Gift staff Needs action box: day-before reminders (today
+        // or tomorrow, NY) whose reminder text is still pending and whose
         // customer has not confirmed (Mike Dec 24). Same staff login
         // token as the gift staff page. Email reminder unchanged.
         const staff = await staffAuth(b);
@@ -1216,7 +1219,7 @@ Deno.serve(async (req: Request) => {
           .eq("status", "booked").eq("reminder_status", "pending")
           .is("confirmed_at", null)
           .gt("starts_at", new Date(nowMs).toISOString())
-          .lte("starts_at", new Date(nowMs + NEEDS_ACTION_WINDOW_MS).toISOString())
+          .lte("starts_at", new Date(nowMs + NEEDS_ACTION_QUERY_MS).toISOString())
           .order("starts_at", { ascending: true }).limit(100);
         if (error) return fail(req, "Could not load appointment reminders.", 500);
         const rows = (data ?? []).filter((r: any) => needsActionDue(r, nowMs));
