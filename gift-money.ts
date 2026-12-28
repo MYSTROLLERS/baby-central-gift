@@ -3412,6 +3412,52 @@ async function staffAuth(b: any): Promise<{ name: string; username: string; role
   return { name: data.display_name, username: data.username, role: data.role };
 }
 
+
+// ---------- gift funnel counter (Mike Dec 28 2026) ----------
+// Anonymous counts only: how many people started "Send to a friend"
+// and how far they got. One row per browser session + step (unique
+// constraint), so retries/reloads never double-count a person. No
+// names, cells, amounts or IPs are stored in gift_funnel_events.
+const FUNNEL_STEPS = ["started", "searched", "found", "send", "checkout", "paid"];
+async function funnelEvent(req: Request, b: any, ip: string) {
+  const step = clean(b.step, 20);
+  const sessionId = clean(b.sessionId, 64);
+  if (!FUNNEL_STEPS.includes(step) || !/^[A-Za-z0-9-]{8,64}$/.test(sessionId))
+    return fail(req, GENERIC, 400);
+  if (await rateLimited(`gift-funnel:${ip}`, 600))
+    return json(req, { ok: true }); // silently stop counting floods
+  await audit("gift-funnel", `gift-funnel:${ip}`, { step });
+  const { error } = await db.from("gift_funnel_events")
+    .upsert({ session_id: sessionId, step },
+      { onConflict: "session_id,step", ignoreDuplicates: true });
+  logDbError("gift-funnel", error);
+  return json(req, { ok: true });
+}
+const nyDayOf = (v: string) => new Intl.DateTimeFormat("en-CA",
+  { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" })
+  .format(new Date(v));
+async function staffFunnel(req: Request, b: any) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const since = new Date(Date.now() - 8 * 86400_000).toISOString();
+  const { data, error } = await db.from("gift_funnel_events")
+    .select("session_id,step,created_at").gte("created_at", since)
+    .order("created_at", { ascending: true }).limit(20000);
+  if (error) { logDbError("staff-funnel", error);
+    return fail(req, "Gift funnel is not set up yet. Run the gift funnel SQL first.", 500); }
+  const today = nyDayOf(new Date().toISOString());
+  const weekStart = nyDayOf(new Date(Date.now() - 6 * 86400_000).toISOString());
+  const blank = () => Object.fromEntries(FUNNEL_STEPS.map((s) => [s, 0]));
+  const counts: any = { today: blank(), week: blank() };
+  for (const r of data ?? []) {
+    if (!FUNNEL_STEPS.includes(r.step)) continue;
+    const day = nyDayOf(r.created_at);
+    if (day === today) counts.today[r.step]++;
+    if (day >= weekStart && day <= today) counts.week[r.step]++;
+  }
+  return json(req, { ok: true, steps: FUNNEL_STEPS, today, weekStart, ...counts });
+}
+
 async function staffAdminVerify(req: Request, b: any, ip: string) {
   // Re-verify an admin username/password for sensitive staff views
   // (Today's gift total, Mike Dec 28 2026). Requires a live staff
@@ -7694,6 +7740,7 @@ Deno.serve(async (req: Request) => {
         enteredIpConfigured: true, enteredGeoConfigured: true, babyCentralPosIp: BABY_CENTRAL_POS_IP,
         staffCancelOrderConfigured: true, staffCancelCodeConfigured: true,
         singleLeanTextConfigured: true,
+        giftFunnelConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -7765,6 +7812,8 @@ Deno.serve(async (req: Request) => {
       case "staff-group-close": return await staffGroupAction(req, b, ip, b.action);
       case "staff-login": return await staffLogin(req, b, ip);
       case "staff-admin-verify": return await staffAdminVerify(req, b, ip);
+      case "funnel-event": return await funnelEvent(req, b, ip);
+      case "staff-funnel": return await staffFunnel(req, b);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
