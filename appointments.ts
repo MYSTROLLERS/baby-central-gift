@@ -391,11 +391,11 @@ async function customBlockRanges(dateStr: string):
 }
 
 // ---------- availability + seats ----------
-type BusyRow = { startMs: number; busyUntilMs: number; typeId: string;
+type BusyRow = { startMs: number; endsMs: number; busyUntilMs: number; typeId: string;
   status: string; seatGroup: SeatGroup | null };
 async function busyRows(fromMs: number, toMs: number, excludeId?: string):
     Promise<BusyRow[] | null> {
-  let q = db.from("appointments").select("id,type_id,status,starts_at,busy_until")
+  let q = db.from("appointments").select("id,type_id,status,starts_at,ends_at,busy_until")
     .in("status", ["booked", "blocked"])
     .lt("starts_at", new Date(toMs).toISOString())
     .gt("busy_until", new Date(fromMs).toISOString());
@@ -404,6 +404,7 @@ async function busyRows(fromMs: number, toMs: number, excludeId?: string):
   if (error) { console.error("appointments busy", error.code ?? ""); return null; }
   return (data ?? []).map((r: any) => ({
     startMs: new Date(r.starts_at).getTime(),
+    endsMs: new Date(r.ends_at).getTime(),
     busyUntilMs: new Date(r.busy_until).getTime(),
     typeId: r.type_id, status: r.status,
     seatGroup: TYPES[r.type_id]?.seatGroup ?? null }));
@@ -412,12 +413,12 @@ async function busyRows(fromMs: number, toMs: number, excludeId?: string):
 // inside [sMs, busyUntilMs). Staggered overlaps do not stack unless
 // they are actually simultaneous; touching at an endpoint is free.
 function maxConcurrent(rows: BusyRow[], seatGroup: SeatGroup,
-    sMs: number, busyUntilMs: number): number {
+    sMs: number, busyUntilMs: number, staffBackToBack = false): number {
   const events: [number, number][] = [];
   for (const r of rows) {
     if (r.status !== "booked" || r.seatGroup !== seatGroup) continue;
     const start = Math.max(r.startMs, sMs);
-    const end = Math.min(r.busyUntilMs, busyUntilMs);
+    const end = Math.min(staffBackToBack ? r.endsMs : r.busyUntilMs, busyUntilMs);
     if (start < end) events.push([start, 1], [end, -1]);
   }
   events.sort((a, b) => a[0] - b[0] || a[1] - b[1]); // ends before starts
@@ -429,7 +430,7 @@ function maxConcurrent(rows: BusyRow[], seatGroup: SeatGroup,
   return max;
 }
 function seatAvailability(rows: BusyRow[], typeId: string, sMs: number,
-    busyUntilMs: number, seats: SeatSettings) {
+    busyUntilMs: number, seats: SeatSettings, staffBackToBack = false) {
   const group = TYPES[typeId]?.seatGroup;
   if (!group) return { ok: false, seatsLeft: 0, seatsTotal: 0 };
   const seatsTotal = seats[group];
@@ -437,10 +438,11 @@ function seatAvailability(rows: BusyRow[], typeId: string, sMs: number,
   if (rows.some((r) => r.status === "blocked" &&
       sMs < r.busyUntilMs && busyUntilMs > r.startMs))
     return { ok: false, seatsLeft: 0, seatsTotal };
-  const seatsLeft = seatsTotal - maxConcurrent(rows, group, sMs, busyUntilMs);
+  const seatsLeft = seatsTotal - maxConcurrent(rows, group, sMs, busyUntilMs, staffBackToBack);
   return { ok: seatsLeft > 0, seatsLeft: Math.max(0, seatsLeft), seatsTotal };
 }
-async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
+async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
+    staffBackToBack = false) {
   const type = TYPES[typeId];
   if (!type || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -461,11 +463,16 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string) {
   const slots: any[] = [];
   for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
     const sMs = nyWallToUtc(dateStr, start);
-    const busyUntil = sMs + (type.minutes + BUFFER_MIN) * 60_000;
+    // Staff may book back-to-back (Mike Dec 28: Dec 30 Layette ends
+    // 1:00 PM, next 3 hr starts 1:00 PM). Online keeps the 15-min
+    // buffer. Staff check uses actual end; Mincha/custom blocks and
+    // seats then only block on real overlap, not buffer overlap.
+    const busyUntil = sMs + (type.minutes +
+      (staffBackToBack ? 0 : BUFFER_MIN)) * 60_000;
     if (sMs < now + MIN_NOTICE_MS) continue;
     if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
     if (blocked.some(([a, b]) => sMs < b && busyUntil > a)) continue;
-    const seat = seatAvailability(busy, typeId, sMs, busyUntil, settings.seats);
+    const seat = seatAvailability(busy, typeId, sMs, busyUntil, settings.seats, staffBackToBack);
     if (!seat.ok) continue;
     slots.push({ startsAt: new Date(sMs).toISOString(),
       seatsLeft: seat.seatsLeft, seatsTotal: seat.seatsTotal });
@@ -613,17 +620,20 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   // Mincha block applies to staff-add too (online already passed the
   // slot check, which includes Mincha; this is the direct guard).
   const busyUntilMs = sMs + (type.minutes + BUFFER_MIN) * 60_000;
+  const checkUntilMs = source === "staff"
+    ? sMs + type.minutes * 60_000 : busyUntilMs;
   const [settings, busy, custom] = await Promise.all([
     getMinchaSettings(), busyRows(sMs, busyUntilMs),
     customBlockRanges(nyDateStr(sMs))]);
   const mincha = settings ? await minchaRange(nyDateStr(sMs), settings) : null;
   if (!settings || !busy || !mincha || !custom)
     return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
-  if (overlapsMincha(sMs, busyUntilMs, mincha))
+  if (overlapsMincha(sMs, checkUntilMs, mincha))
     return fail(req, "That time is during Mincha. Pick another time.", 409);
-  if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
+  if (custom.some((range) => overlapsRange(sMs, checkUntilMs, range)))
     return fail(req, "That time is blocked. Pick another time.", 409);
-  if (!seatAvailability(busy, typeId, sMs, busyUntilMs, settings.seats).ok)
+  if (!seatAvailability(busy, typeId, sMs, checkUntilMs, settings.seats,
+      source === "staff").ok)
     return fail(req, "All seats for that time were just taken. Pick another time.", 409);
   const token = newToken();
   const row = {
@@ -955,6 +965,7 @@ Deno.serve(async (req: Request) => {
           minchaBlockConfigured: true, minchaStaffViewConfigured: true,
           minchaSettingsConfigured: true, blockedTimesConfigured: true,
           seatsConfigured: true, seatSettingsConfigured: true,
+          staffBackToBackConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config": {
         const settings = await getMinchaSettings();
@@ -972,8 +983,9 @@ Deno.serve(async (req: Request) => {
           const own = await rowByToken(b.excludeToken);
           if (own) excludeId = own.id;
         }
+        const staff = b.staffToken ? await staffAuth(b) : null;
         const res = await slotsFor(clean(b.date, 10), clean(b.typeId, 40),
-          excludeId);
+          excludeId, !!staff);
         if (!res) return fail(req, "Pick a type and date.");
         if ((res as any).dbError) return fail(req, "Times could not load. Please try again or call/text 718-372-2229.", 500);
         return json(req, { ok: true, ...res,
