@@ -14,7 +14,8 @@
 // Seats (Mike Dec 24): Layette has 1 seat; Gear, Registry, and
 // Furniture have 2 seats each. Staff can edit seats per service for
 // FUTURE bookings. A Postgres trigger (advisory-locked) enforces the
-// seat count on the actual appointment range (no buffer; Mike Dec 28), so two
+// seat count on the busy range (appointment + staff-set buffer,
+// default 0; Mike Dec 28), so two
 // people tapping the last seat cannot both win. Staff blocks remain
 // exclusive: no appointment may overlap a block.
 //
@@ -39,6 +40,8 @@
 //     syncs the types table seat groups)
 //   staff-type-save {staffToken, id?, label, minutes, seats,
 //     showToCustomers, blurb}  (add/edit appointment types)
+//   staff-buffer-settings {staffToken, bufferMinutes}
+//     (break after each appointment, default 0; future bookings)
 //   staff-block-rule-save {staffToken, id?, label, repeat, startDate,
 //     endDate, weekdays, startMinutes, endMinutes}  (once|daily|weekly)
 //   staff-block-rule-delete {staffToken, id}
@@ -50,7 +53,7 @@
 // Moving an appointment resets confirmed + reminder for the new date.
 // Change type/length (Mike Dec 24): staff AND customer can switch e.g.
 // Layette 1.5 hr -> 3 hr keeping the same start time. The new busy range
-// (actual length, no buffer) is conflict-checked against every other
+// (actual length + current buffer) is conflict-checked against every other
 // booked/blocked row first; on overlap NOTHING changes and the caller is
 // told to move first. The DB seat trigger is the final guard.
 // Needs action box (Mike Dec 24): 24 hours before the appointment it
@@ -83,7 +86,17 @@
 // future bookings/moves/length changes only and never move or cancel
 // existing appointments. Different services have separate seats, so
 // e.g. 2 Gear + 2 Registry can run at the same time, but a 3rd Gear
-// cannot. No buffer: back-to-back is allowed online and staff (Mike Dec 28).
+// cannot. Buffer (Mike Dec 28): staff set a break after each
+// appointment in the staff backend (appointment_settings
+// .buffer_minutes, presets 0/5/10/15 or custom, DEFAULT 0 =
+// back-to-back online and staff). Each new/moved/changed booking
+// snapshots busy_until = ends_at + buffer at that moment, so
+// changing the setting never moves or stretches existing bookings;
+// it applies to future bookings/moves/length changes only. The
+// seat trigger and availability check the busy range, so the next
+// same-seat appointment cannot start until the buffer is over, and
+// a new booking's buffer cannot run into the next appointment,
+// a staff block, or Mincha.
 // Appointment types (Mike Dec 28): staff add/edit name, duration,
 // seats, and show/hide in the staff backend (appointment_types table,
 // sql/appointments-types-fix.sql). Customer page, staff page,
@@ -166,7 +179,7 @@ const HOURS: Record<number, [number, number] | null> = {
 };
 const TZ = "America/New_York";
 const SLOT_STEP_MIN = 30;
-const BUFFER_MIN = 0;           // Mike Dec 28: no buffer, back-to-back all
+const BUFFER_DEFAULT_MIN = 0;   // Mike Dec 28: default no buffer
 const MIN_NOTICE_MS = 4 * 3600_000;   // book at least 4 hours ahead
 const MAX_AHEAD_DAYS = 60;
 // Mincha defaults: block sunset-20min for 40 minutes, every day
@@ -326,7 +339,9 @@ const fmtTime = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ
 // Mincha settings persist in appointment_settings (singleton id=1).
 // Cached briefly per isolate; staff-list and saves force a refresh.
 type MinchaSettings = { beforeMinutes: number; durationMinutes: number;
-  seats: SeatSettings };
+  seats: SeatSettings; bufferMinutes: number };
+const validBufferMinutes = (v: unknown) =>
+  Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 240;
 let minchaSettingsCache: { at: number; value: MinchaSettings } | null = null;
 const validMinchaSettings = (before: unknown, duration: unknown) =>
   Number.isInteger(before) && Number.isInteger(duration) &&
@@ -337,7 +352,7 @@ async function getMinchaSettings(force = false): Promise<MinchaSettings | null> 
       Date.now() - minchaSettingsCache.at < 10_000)
     return minchaSettingsCache.value;
   const { data, error } = await db.from("appointment_settings")
-    .select("mincha_before_min,mincha_minutes,layette_seats,gear_seats,registry_seats,furniture_seats")
+    .select("mincha_before_min,mincha_minutes,layette_seats,gear_seats,registry_seats,furniture_seats,buffer_minutes")
     .eq("id", 1).maybeSingle();
   if (error) {
     console.error("appointments mincha settings", error.code ?? "");
@@ -347,11 +362,14 @@ async function getMinchaSettings(force = false): Promise<MinchaSettings | null> 
     ? { beforeMinutes: data.mincha_before_min,
         durationMinutes: data.mincha_minutes,
         seats: { layette: data.layette_seats, gear: data.gear_seats,
-          registry: data.registry_seats, furniture: data.furniture_seats } }
+          registry: data.registry_seats, furniture: data.furniture_seats },
+        bufferMinutes: data.buffer_minutes ?? BUFFER_DEFAULT_MIN }
     : { beforeMinutes: MINCHA_DEFAULT_BEFORE_MIN,
-        durationMinutes: MINCHA_DEFAULT_MINUTES, seats: { ...SEAT_DEFAULTS } };
+        durationMinutes: MINCHA_DEFAULT_MINUTES, seats: { ...SEAT_DEFAULTS },
+        bufferMinutes: BUFFER_DEFAULT_MIN };
   if (!validMinchaSettings(value.beforeMinutes, value.durationMinutes) ||
-      !validSeatSettings(value.seats))
+      !validSeatSettings(value.seats) ||
+      !validBufferMinutes(value.bufferMinutes))
     return null;
   minchaSettingsCache = { at: Date.now(), value };
   return value;
@@ -480,7 +498,7 @@ async function busyRows(fromMs: number, toMs: number, excludeId?: string):
   let q = db.from("appointments").select("id,type_id,status,starts_at,ends_at,busy_until")
     .in("status", ["booked", "blocked"])
     .lt("starts_at", new Date(toMs).toISOString())
-    .gt("ends_at", new Date(fromMs).toISOString());
+    .gt("busy_until", new Date(fromMs).toISOString());
   if (excludeId) q = q.neq("id", excludeId);
   const { data, error } = await q;
   if (error) { console.error("appointments busy", error.code ?? ""); return null; }
@@ -490,7 +508,10 @@ async function busyRows(fromMs: number, toMs: number, excludeId?: string):
   return (data ?? []).map((r: any) => ({
     startMs: new Date(r.starts_at).getTime(),
     endsMs: new Date(r.ends_at).getTime(),
-    busyUntilMs: new Date(r.ends_at).getTime(), // ignore legacy +15 busy_until
+    // Busy = actual end + buffer snapshot taken at booking time.
+    // Rows booked at buffer 0 have busy_until = ends_at (back-to-back).
+    busyUntilMs: Math.max(new Date(r.ends_at).getTime(),
+      new Date(r.busy_until).getTime() || 0),
     typeId: r.type_id, status: r.status,
     seatGroup: byId.get(r.type_id)?.seatGroup ??
       DEFAULT_TYPES.find((t) => t.id === r.type_id)?.seatGroup ?? null }));
@@ -504,7 +525,7 @@ function maxConcurrent(rows: BusyRow[], seatGroup: string,
   for (const r of rows) {
     if (r.status !== "booked" || r.seatGroup !== seatGroup) continue;
     const start = Math.max(r.startMs, sMs);
-    const end = Math.min(r.endsMs, busyUntilMs); // no buffer for anyone
+    const end = Math.min(r.busyUntilMs, busyUntilMs); // seat held through buffer
     if (start < end) events.push([start, 1], [end, -1]);
   }
   events.sort((a, b) => a[0] - b[0] || a[1] - b[1]); // ends before starts
@@ -553,12 +574,23 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
   const blocked: [number, number][] = [mincha, ...custom];
   const now = Date.now();
   const slots: any[] = [];
-  for (let start = hours[0]; start + minutes <= hours[1]; start += SLOT_STEP_MIN) {
+  // Candidate starts: the 30-min grid, plus the exact moment an
+  // existing booking's buffer ends (ends 1:00 + 15 buffer -> a
+  // 1:15 PM start is offered, not only the next grid time 1:30).
+  const starts = new Set<number>();
+  for (let start = hours[0]; start + minutes <= hours[1]; start += SLOT_STEP_MIN)
+    starts.add(start);
+  for (const r of busy) {
+    if (r.status !== "booked" || r.busyUntilMs <= r.endsMs) continue;
+    const start = Math.round((r.busyUntilMs - nyWallToUtc(dateStr, 0)) / 60_000);
+    if (start >= hours[0] && start + minutes <= hours[1]) starts.add(start);
+  }
+  for (const start of [...starts].sort((a, b) => a - b)) {
     const sMs = nyWallToUtc(dateStr, start);
-    // Back-to-back for everyone (Mike Dec 28: Dec 30 Layette ends
-    // 1:00 PM, next 3 hr starts 1:00 PM, customer page too). No
-    // buffer; Mincha/custom blocks/seats block real overlap only.
-    const busyUntil = sMs + minutes * 60_000;
+    // Busy range = appointment + current buffer (default 0:
+    // back-to-back for everyone, Mike Dec 28 — Dec 30 Layette ends
+    // 1:00 PM, next 3 hr starts 1:00 PM, customer page too).
+    const busyUntil = sMs + (minutes + settings.bufferMinutes) * 60_000;
     if (sMs < now + MIN_NOTICE_MS) continue;
     if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
     if (blocked.some(([a, b]) => sMs < b && busyUntil > a)) continue;
@@ -717,19 +749,21 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   if (isNaN(sMs)) return fail(req, "Pick a time.");
   // Mincha block applies to staff-add too (online already passed the
   // slot check, which includes Mincha; this is the direct guard).
-  const busyUntilMs = sMs + (type.minutes + BUFFER_MIN) * 60_000;
-  const checkUntilMs = sMs + type.minutes * 60_000;
-  const [settings, busy, custom] = await Promise.all([
-    getMinchaSettings(), busyRows(sMs, busyUntilMs),
-    customBlockRanges(nyDateStr(sMs))]);
-  const mincha = settings ? await minchaRange(nyDateStr(sMs), settings) : null;
-  if (!settings || !busy || !mincha || !custom)
+  // Busy range includes the current buffer (default 0).
+  const settings = await getMinchaSettings();
+  if (!settings)
     return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
-  if (overlapsMincha(sMs, checkUntilMs, mincha))
+  const busyUntilMs = sMs + (type.minutes + settings.bufferMinutes) * 60_000;
+  const [busy, custom] = await Promise.all([
+    busyRows(sMs, busyUntilMs), customBlockRanges(nyDateStr(sMs))]);
+  const mincha = await minchaRange(nyDateStr(sMs), settings);
+  if (!busy || !mincha || !custom)
+    return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  if (overlapsMincha(sMs, busyUntilMs, mincha))
     return fail(req, "That time is during Mincha. Pick another time.", 409);
-  if (custom.some((range) => overlapsRange(sMs, checkUntilMs, range)))
+  if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
     return fail(req, "That time is blocked. Pick another time.", 409);
-  if (!seatAvailability(busy, type, sMs, checkUntilMs,
+  if (!seatAvailability(busy, type, sMs, busyUntilMs,
       source === "staff").ok)
     return fail(req, "All seats for that time were just taken. Pick another time.", 409);
   const token = newToken();
@@ -738,7 +772,7 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     status: "booked",
     starts_at: new Date(sMs).toISOString(),
     ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
-    busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
+    busy_until: new Date(busyUntilMs).toISOString(), // ends + buffer snapshot
     name, phone, note: note || null, source,
     manage_token: token,
     manage_token_hash: await sha256(token),
@@ -829,10 +863,15 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
       { allowHidden: true, durationMinutes: minutes })))
     return fail(req, "That time was just taken. Pick another time.", 409);
   const sMs = new Date(startsAt).getTime();
+  const settings = await getMinchaSettings();
+  if (!settings)
+    return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
   const { data, error } = await db.from("appointments")
     .update({ starts_at: new Date(sMs).toISOString(),
       ends_at: new Date(sMs + minutes * 60_000).toISOString(),
-      busy_until: new Date(sMs + (minutes + BUFFER_MIN) * 60_000).toISOString(),
+      // A move is a future booking: current buffer applies.
+      busy_until: new Date(sMs +
+        (minutes + settings.bufferMinutes) * 60_000).toISOString(),
       text_status: "manual_pending",
       confirmed_at: null, reminder_status: "pending", reminder_sent_at: null,
       staff_reminder_email_sent_at: null })
@@ -852,7 +891,7 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
 
 // Change appointment type/length keeping the same start (Mike Dec 24:
 // e.g. Layette 1.5 hr -> 3 hr). Conflict-checked BEFORE writing: the new
-// actual range (new length, no buffer) must not overlap any other booked or
+// busy range (new length + current buffer) must not overlap any other booked or
 // blocked row, and must still fit inside opening hours. On conflict
 // nothing is updated. Resets confirm/reminder/text like a move, because
 // the customer must re-confirm the new length/end time.
@@ -881,12 +920,13 @@ async function changeTypeRow(req: Request, row: any, newTypeId: string, by: stri
   if (!hours || startMin < hours[0] || startMin + type.minutes > hours[1])
     return fail(req, "That length does not fit that day. Move the appointment first, then change the length.", 409);
   const endsMs = sMs + type.minutes * 60_000;
-  const busyUntilMs = endsMs + BUFFER_MIN * 60_000;
-  const [busy, settings, custom] = await Promise.all([
-    busyRows(sMs, busyUntilMs, row.id), getMinchaSettings(),
-    customBlockRanges(dateStr)]);
-  const mincha = settings ? await minchaRange(dateStr, settings) : null;
-  if (!busy || !settings || !mincha || !custom) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  const settings = await getMinchaSettings();
+  if (!settings) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
+  const busyUntilMs = endsMs + settings.bufferMinutes * 60_000;
+  const [busy, custom] = await Promise.all([
+    busyRows(sMs, busyUntilMs, row.id), customBlockRanges(dateStr)]);
+  const mincha = await minchaRange(dateStr, settings);
+  if (!busy || !mincha || !custom) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
   if (overlapsMincha(sMs, busyUntilMs, mincha))
     return fail(req, "That length runs into the Mincha blocked time, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
   if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
@@ -1077,7 +1117,7 @@ Deno.serve(async (req: Request) => {
           minchaBlockConfigured: true, minchaStaffViewConfigured: true,
           minchaSettingsConfigured: true, blockedTimesConfigured: true,
           seatsConfigured: true, seatSettingsConfigured: true,
-          staffBackToBackConfigured: true, noBufferConfigured: true,
+          staffBackToBackConfigured: true, bufferControlConfigured: true,
           appointmentTypesConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config": {
@@ -1092,6 +1132,7 @@ Deno.serve(async (req: Request) => {
         return json(req, { ok: true,
           types: types.filter((t) => staff || t.showToCustomers).map(typeView),
           seatSettings: seats, seatsConfigured: !!settings,
+          bufferMinutes: settings?.bufferMinutes ?? BUFFER_DEFAULT_MIN,
           maxAheadDays: MAX_AHEAD_DAYS });
       }
       case "availability": {
@@ -1169,6 +1210,9 @@ Deno.serve(async (req: Request) => {
           minchaSettingsError: !minchaSettings,
           seatSettings: minchaSettings?.seats ?? { ...SEAT_DEFAULTS },
           seatSettingsError: !minchaSettings,
+          bufferSettings: { bufferMinutes:
+            minchaSettings?.bufferMinutes ?? BUFFER_DEFAULT_MIN },
+          bufferSettingsError: !minchaSettings,
           minchaBlocks: await minchaBlocksForRange(
             new Date(from).getTime(), new Date(to).getTime(), minchaSettings),
           blockRules: (blockRules ?? []).map(blockRuleView),
@@ -1197,6 +1241,29 @@ Deno.serve(async (req: Request) => {
           { by: staff.name, beforeMinutes, durationMinutes });
         return json(req, { ok: true,
           minchaSettings: { beforeMinutes, durationMinutes } });
+      }
+      case "staff-buffer-settings": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const bufferMinutes = Number(b.bufferMinutes);
+        if (!validBufferMinutes(bufferMinutes))
+          return fail(req, "Enter whole buffer minutes from 0 to 240.");
+        const { error } = await db.from("appointment_settings").upsert({
+          id: 1, buffer_minutes: bufferMinutes,
+          updated_at: new Date().toISOString(), updated_by: staff.name,
+        }, { onConflict: "id" });
+        if (error) {
+          console.error("appointments buffer settings save", error.code ?? "");
+          return fail(req, "Could not save buffer.", 500);
+        }
+        // Existing bookings keep their busy_until snapshot; the new
+        // buffer applies to future bookings/moves/length changes.
+        minchaSettingsCache = null;
+        const settings = await getMinchaSettings(true);
+        await audit("appt-buffer-settings", `appt-buffer:${ip}`,
+          { by: staff.name, bufferMinutes });
+        return json(req, { ok: true, bufferSettings: { bufferMinutes:
+          settings?.bufferMinutes ?? bufferMinutes } });
       }
       case "staff-seat-settings": {
         const staff = await staffAuth(b);
