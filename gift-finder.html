@@ -1,0 +1,17 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gift Finder — Baby Central Brooklyn</title>
+<style>body{margin:0;font-family:Arial,sans-serif;background:#fff;color:#222}.stripes{height:14px;background:linear-gradient(90deg,#ffb7d1 0 25%,#a8d8ff 25% 50%,#ffe78c 50% 75%,#b7ebcd 75%)}.wrap{max-width:720px;margin:0 auto;padding:28px 18px 50px}h1{text-align:center;font-size:40px;margin:10px 0 4px}.sub{text-align:center;color:#666;margin-bottom:28px}h2{font-size:22px;margin:26px 0 12px}.opts{display:flex;flex-wrap:wrap;gap:10px}button.opt{flex:1;min-width:150px;padding:16px 10px;border-radius:999px;border:2px solid #db2777;background:#fff0f6;color:#9d174d;font-size:17px;font-weight:bold;cursor:pointer}button.opt.sel{background:#db2777;color:#fff}#go{display:block;margin:36px auto 0;padding:18px 54px;border:0;border-radius:999px;background:#db2777;color:#fff;font-size:20px;font-weight:bold;cursor:pointer}#go:disabled{background:#ccc}.foot{text-align:center;color:#888;margin-top:36px;font-size:14px}</style></head>
+<body><div class="stripes"></div><div class="wrap">
+<h1>Gift Finder 🎁</h1><p class="sub">Answer 3 questions, we pick the gift — Baby Central Brooklyn</p>
+<h2>1. Who is it for?</h2><div class="opts" data-q="who">
+<button class="opt">Newborn</button><button class="opt">Baby shower</button><button class="opt">First birthday</button></div>
+<h2>2. Budget?</h2><div class="opts" data-q="budget">
+<button class="opt" data-url="https://www.mystrollers.com/shop-by-need/gifts-under-50/">Under $50</button>
+<button class="opt" data-url="https://www.mystrollers.com/shop-by-need/gifts-under-100/">Under $100</button>
+<button class="opt" data-url="https://www.mystrollers.com/shop-by-need/gifts-under-200/">Under $200</button></div>
+<h2>3. What kind?</h2><div class="opts" data-q="kind">
+<button class="opt">Toy</button><button class="opt">Sleep</button><button class="opt">Gear</button></div>
+<button id="go" disabled>Show my gifts</button>
+<p class="foot">Baby Central · 2436 McDonald Ave, Brooklyn · 718-372-2229</p></div>
+<script>var picks={};document.querySelectorAll('.opts').forEach(function(g){g.addEventListener('click',function(e){if(!e.target.classList.contains('opt'))return;g.querySelectorAll('.opt').forEach(function(b){b.classList.remove('sel')});e.target.classList.add('sel');picks[g.dataset.q]=e.target.dataset.url||e.target.textContent;document.getElementById('go').disabled=!(picks.who&&picks.budget&&picks.kind)})});document.getElementById('go').onclick=function(){location.href=picks.budget};</script>
+</body></html>
