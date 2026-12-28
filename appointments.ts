@@ -14,7 +14,7 @@
 // Seats (Mike Dec 24): Layette has 1 seat; Gear, Registry, and
 // Furniture have 2 seats each. Staff can edit seats per service for
 // FUTURE bookings. A Postgres trigger (advisory-locked) enforces the
-// seat count on the busy range (appointment + 15-min buffer), so two
+// seat count on the actual appointment range (no buffer; Mike Dec 28), so two
 // people tapping the last seat cannot both win. Staff blocks remain
 // exclusive: no appointment may overlap a block.
 //
@@ -47,7 +47,7 @@
 // Moving an appointment resets confirmed + reminder for the new date.
 // Change type/length (Mike Dec 24): staff AND customer can switch e.g.
 // Layette 1.5 hr -> 3 hr keeping the same start time. The new busy range
-// (length + 15-min buffer) is conflict-checked against every other
+// (actual length, no buffer) is conflict-checked against every other
 // booked/blocked row first; on overlap NOTHING changes and the caller is
 // told to move first. The DB seat trigger is the final guard.
 // Needs action box (Mike Dec 24): 24 hours before the appointment it
@@ -80,7 +80,7 @@
 // future bookings/moves/length changes only and never move or cancel
 // existing appointments. Different services have separate seats, so
 // e.g. 2 Gear + 2 Registry can run at the same time, but a 3rd Gear
-// cannot. The 15-minute buffer counts as busy for seat overlap.
+// cannot. No buffer: back-to-back is allowed online and staff (Mike Dec 28).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -147,7 +147,7 @@ const HOURS: Record<number, [number, number] | null> = {
 };
 const TZ = "America/New_York";
 const SLOT_STEP_MIN = 30;
-const BUFFER_MIN = 15;          // breathing room after each appointment
+const BUFFER_MIN = 0;           // Mike Dec 28: no buffer, back-to-back all
 const MIN_NOTICE_MS = 4 * 3600_000;   // book at least 4 hours ahead
 const MAX_AHEAD_DAYS = 60;
 // Mincha defaults: block sunset-20min for 40 minutes, every day
@@ -398,14 +398,14 @@ async function busyRows(fromMs: number, toMs: number, excludeId?: string):
   let q = db.from("appointments").select("id,type_id,status,starts_at,ends_at,busy_until")
     .in("status", ["booked", "blocked"])
     .lt("starts_at", new Date(toMs).toISOString())
-    .gt("busy_until", new Date(fromMs).toISOString());
+    .gt("ends_at", new Date(fromMs).toISOString());
   if (excludeId) q = q.neq("id", excludeId);
   const { data, error } = await q;
   if (error) { console.error("appointments busy", error.code ?? ""); return null; }
   return (data ?? []).map((r: any) => ({
     startMs: new Date(r.starts_at).getTime(),
     endsMs: new Date(r.ends_at).getTime(),
-    busyUntilMs: new Date(r.busy_until).getTime(),
+    busyUntilMs: new Date(r.ends_at).getTime(), // ignore legacy +15 busy_until
     typeId: r.type_id, status: r.status,
     seatGroup: TYPES[r.type_id]?.seatGroup ?? null }));
 }
@@ -418,7 +418,7 @@ function maxConcurrent(rows: BusyRow[], seatGroup: SeatGroup,
   for (const r of rows) {
     if (r.status !== "booked" || r.seatGroup !== seatGroup) continue;
     const start = Math.max(r.startMs, sMs);
-    const end = Math.min(staffBackToBack ? r.endsMs : r.busyUntilMs, busyUntilMs);
+    const end = Math.min(r.endsMs, busyUntilMs); // no buffer for anyone
     if (start < end) events.push([start, 1], [end, -1]);
   }
   events.sort((a, b) => a[0] - b[0] || a[1] - b[1]); // ends before starts
@@ -463,12 +463,10 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
   const slots: any[] = [];
   for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
     const sMs = nyWallToUtc(dateStr, start);
-    // Staff may book back-to-back (Mike Dec 28: Dec 30 Layette ends
-    // 1:00 PM, next 3 hr starts 1:00 PM). Online keeps the 15-min
-    // buffer. Staff check uses actual end; Mincha/custom blocks and
-    // seats then only block on real overlap, not buffer overlap.
-    const busyUntil = sMs + (type.minutes +
-      (staffBackToBack ? 0 : BUFFER_MIN)) * 60_000;
+    // Back-to-back for everyone (Mike Dec 28: Dec 30 Layette ends
+    // 1:00 PM, next 3 hr starts 1:00 PM, customer page too). No
+    // buffer; Mincha/custom blocks/seats block real overlap only.
+    const busyUntil = sMs + type.minutes * 60_000;
     if (sMs < now + MIN_NOTICE_MS) continue;
     if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
     if (blocked.some(([a, b]) => sMs < b && busyUntil > a)) continue;
@@ -620,8 +618,7 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   // Mincha block applies to staff-add too (online already passed the
   // slot check, which includes Mincha; this is the direct guard).
   const busyUntilMs = sMs + (type.minutes + BUFFER_MIN) * 60_000;
-  const checkUntilMs = source === "staff"
-    ? sMs + type.minutes * 60_000 : busyUntilMs;
+  const checkUntilMs = sMs + type.minutes * 60_000;
   const [settings, busy, custom] = await Promise.all([
     getMinchaSettings(), busyRows(sMs, busyUntilMs),
     customBlockRanges(nyDateStr(sMs))]);
@@ -747,7 +744,7 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
 
 // Change appointment type/length keeping the same start (Mike Dec 24:
 // e.g. Layette 1.5 hr -> 3 hr). Conflict-checked BEFORE writing: the new
-// busy range (new length + buffer) must not overlap any other booked or
+// actual range (new length, no buffer) must not overlap any other booked or
 // blocked row, and must still fit inside opening hours. On conflict
 // nothing is updated. Resets confirm/reminder/text like a move, because
 // the customer must re-confirm the new length/end time.
@@ -965,7 +962,7 @@ Deno.serve(async (req: Request) => {
           minchaBlockConfigured: true, minchaStaffViewConfigured: true,
           minchaSettingsConfigured: true, blockedTimesConfigured: true,
           seatsConfigured: true, seatSettingsConfigured: true,
-          staffBackToBackConfigured: true,
+          staffBackToBackConfigured: true, noBufferConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config": {
         const settings = await getMinchaSettings();
