@@ -128,6 +128,10 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <label class="check"><input type="checkbox" id="showArchivedPm"> Show archived</label>
 <div id="pmList"></div></section>
 
+<section class="view" id="v-today"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🧮 Today's gift total</div><p class="vsub">Single gift certificates paid today (New York date). Archived, cancelled and unpaid are not in the paid total.</p>
+<div id="todayList"></div></section>
+
 <section class="view" id="v-balance"><button class="back" onclick="go('home')">← All boxes</button>
 <div class="vtitle">🔎 Check balance</div><p class="vsub">Last name OR phone number. No need for both.</p>
 <input id="balLast" placeholder="Last name, like Cohen" autocomplete="off">
@@ -167,8 +171,8 @@ const moneyNum=(t)=>{const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));re
 const fmtDate=(v)=>{const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");};
 const fmtDatesInText=(v)=>String(v||"").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,"$2-$3-$1");
 const when=(v)=>v?new Date(v).toLocaleString("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
-function show(kind,text){const m=$("msg");m.className="msg "+kind;m.textContent=text||"";
-  m.style.display=text?"block":"none";if(text)m.scrollIntoView({behavior:"smooth",block:"center"});}
+function show(kind,text,stay){const m=$("msg");m.className="msg "+kind;m.textContent=text||"";
+  m.style.display=text?"block":"none";if(text&&!stay)m.scrollIntoView({behavior:"smooth",block:"center"});}
 async function api(action,body){
   if(DEMO)return demoApi(action,body||{});
   const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
@@ -199,7 +203,7 @@ function demoData(){
     {id:"1",code:"GM-DEMO01",status:"fulfilled",paymentMethod:"stripe",paymentAmount:"$52",fee:"$0",
      recipientName:"Cynthia L.",recipientPhone:"9175559034",buyerName:"Aunt Rosa",buyerPhone:"7185551111",
      fromName:"Aunt Rosa",message:"Mazel tov!",amount:"$52",archived:false,noteStatus:"done",
-     textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",createdAt:now,
+     paidAt:now,textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",createdAt:now,
      textPreview:"Hi Cynthia! You received a $52 gift at Baby Central from Aunt Rosa. It is in your account."},
     {id:"4",code:"GM-DEMO04",status:"pending_payment",paymentMethod:"stripe",paymentAmount:"$25",fee:"$0",
      recipientName:"Test Recipient",recipientPhone:"9175550004",buyerName:"Test Buyer",buyerPhone:"7185550004",
@@ -212,7 +216,7 @@ function demoData(){
     {id:"6",code:"GM-DEMO06",status:"fulfilled",paymentMethod:"stripe",paymentAmount:"$126",fee:"$0",
      recipientName:"Gaby C.",recipientPhone:"9175556788",buyerName:"Debbie T.",buyerPhone:"7185556666",
      fromName:"Debbie T.",message:"Mabrook on your baby",amount:"$126",archived:false,noteStatus:"done",
-     textStatus:"manual_sent",error:"",createdAt:now,textPreview:""},
+     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:""},
     {id:"2",code:"GM-DEMO02",status:"manual_pending",paymentMethod:"zelle",paymentAmount:"$100",fee:"$0",
      recipientName:"Allison Y.",recipientPhone:"9175554821",buyerName:"The Cohens",buyerPhone:"7185552222",
      fromName:"The Cohens",message:"",amount:"$100",archived:false,noteStatus:"pending",
@@ -220,7 +224,7 @@ function demoData(){
     {id:"3",code:"GM-DEMO03",status:"fulfilled",paymentMethod:"group",paymentAmount:"$75",fee:"$0",
      recipientName:"Muriel B.",recipientPhone:"9175552210",buyerName:"Michelle B.",buyerPhone:"7185553333",
      fromName:"Michelle and Zachary",message:"",amount:"$75",archived:false,noteStatus:"done",
-     textStatus:"manual_sent",error:"",createdAt:now,textPreview:""}],
+     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:""}],
    groups:[
     {id:"g1",code:"GG-DEMO01",status:"open",archived:false,finalOrderId:null,title:"Muriel's Baby Gift",
      recipientName:"Muriel B.",recipientPhone:"9175552210",organizerName:"Joyce B.",organizerPhone:"7185554444",
@@ -603,15 +607,15 @@ async function copyGiftImage(o,btn){
       await navigator.clipboard.write([new ClipboardItem({"image/png":blobP})]);
       btn.textContent="Image copied ✓";
       show("ok","Gift image copied. Paste it into the text to "+o.recipientName+
-        ", then tap Copy message and paste that too.");
+        ", then tap Copy message and paste that too.",true);
     }else{
       saveGiftBlob(await blobP,o);
       btn.textContent="Image downloaded ✓";
-      show("ok","This browser cannot copy images, so the gift image was downloaded. In Ikeono tap attach / paperclip and pick it from Downloads.");
+      show("ok","This browser cannot copy images, so the gift image was downloaded. In Ikeono tap attach / paperclip and pick it from Downloads.",true);
     }
   }catch(e){
     try{saveGiftBlob(await giftImageBlob(o),o);btn.textContent="Image downloaded ✓";
-      show("ok","Copy did not work here, so the gift image was downloaded instead. In Ikeono tap attach / paperclip and pick it from Downloads, then Copy message.");
+      show("ok","Copy did not work here, so the gift image was downloaded instead. In Ikeono tap attach / paperclip and pick it from Downloads, then Copy message.",true);
     }catch(e2){show("err","Could not copy or download the gift image. Right-click (or long-press) the picture above and Save image, then attach it in Ikeono.");}}
   setTimeout(()=>{btn.disabled=false;btn.textContent=old;},2500);}
 function paintGiftPreviews(){
@@ -632,7 +636,7 @@ function saveGiftBlob(blob,o){
 async function downloadGiftImage(o,btn){
   const old=btn.textContent;btn.disabled=true;btn.textContent="Making image…";
   try{saveGiftBlob(await giftImageBlob(o),o);btn.textContent="Image downloaded ✓";
-    show("ok","Gift image downloaded. In Ikeono, tap the attach / paperclip button and pick baby-central-gift-"+(o.code||"certificate")+".png from Downloads. Then tap Copy message and paste that too.");
+    show("ok","Gift image downloaded. In Ikeono, tap the attach / paperclip button and pick baby-central-gift-"+(o.code||"certificate")+".png from Downloads. Then tap Copy message and paste that too.",true);
   }catch(e){show("err","Could not make the gift image. Right-click (or long-press) the picture above and Save image, then attach it in Ikeono.");}
   setTimeout(()=>{btn.disabled=false;btn.textContent=old;},2500);}
 function enteredLine(x){
@@ -997,6 +1001,32 @@ function apptCard(a){
     '</span><div class="actions">'+acts.join("")+"</div></div>";
 }
 /* ---------- render ---------- */
+const nyDay=(v)=>v?new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(v)):"";
+function todayGift(){
+  const today=nyDay(new Date());
+  const paid=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
+    ["paid","fulfilling","fulfilled","needs_staff"].includes(o.status)&&nyDay(o.paidAt||o.fulfilledAt)===today);
+  const pending=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
+    o.status==="manual_pending"&&nyDay(o.manualClaimedAt||o.createdAt)===today);
+  const refund=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
+    o.status==="refund_flagged"&&nyDay(o.paidAt)===today);
+  const sum=(rows)=>rows.reduce((t,o)=>t+moneyNum(o.amount),0);
+  const by=(m)=>paid.filter(o=>(o.paymentMethod||"stripe")===m);
+  return {today,paid,pending,refund,total:sum(paid),
+    card:by("stripe"),venmo:by("venmo"),zelle:by("zelle"),sum};
+}
+function renderToday(){
+  const t=todayGift(),money=(n)=>"$"+n.toFixed(2).replace(/\.00$/,"");
+  const row=(label,rows)=>'<div class="card"><div class="top"><span>'+label+'</span><span class="amt">'+
+    money(t.sum(rows))+'</span></div><div class="meta">'+rows.length+' gift'+(rows.length===1?"":"s")+'</div></div>';
+  $("todayList").innerHTML=
+    '<div class="card"><div class="top"><span><b>Paid today — '+esc(t.today)+'</b></span><span class="amt">'+money(t.total)+'</span></div>'+
+    '<div class="meta">'+t.paid.length+' single gift'+(t.paid.length===1?"":"s")+' paid</div></div>'+
+    row("💳 Card",t.card)+row("Venmo",t.venmo)+row("Zelle",t.zelle)+
+    (t.pending.length?'<div class="note y">⏳ Not counted — waiting payment seen today: '+t.pending.length+' · '+money(t.sum(t.pending))+'</div>':"")+
+    (t.refund.length?'<div class="note y">⚠️ Not counted — refund flagged today: '+t.refund.length+' · '+money(t.sum(t.refund))+'</div>':"")+
+    '<div class="note">Group chip-ins are not in this total yet: staff data does not include each chip-in\'s paid date, so today\'s chip-ins cannot be separated from older ones. Archived and cancelled gifts are excluded.</div>';
+}
 function renderAll(){
   const c=counts();
   const box=(view,cls,ic,t,d,n)=>'<div class="box '+cls+'" onclick="go(\''+view+'\')">'+
@@ -1014,6 +1044,7 @@ function renderAll(){
     box("pay","pink","💵","Payment seen","Check Zelle / Venmo arrived",c.pay)+
     box("pricematch","yel","🏷️","Price Match","Found it cheaper? Approve or decline",c.pm)+
     linkBox("appointments-staff.html","blue","📅","Appointments","See, add, move or cancel appointments")+
+    box("today","mint","🧮","Today's gift total","Gift certificates paid today",todayGift().paid.length)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
     box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
       DATA.regStats?DATA.regStats.registries:null)+
@@ -1062,6 +1093,7 @@ function renderAll(){
   $("payList").innerHTML=(pay.length?pay.map(payCard).join(""):empty("No payments to check ✓"))+
     (payA.length?'<div class="vtitle" style="font-size:19px">🗄 Archived ('+payA.length+')</div>'+payA.map(payCard).join("")
       :showArchivedPay?empty("No archived payments."):" ");
+  renderToday();
   const regs=DATA.registries.filter(r=>!r.archived);
   $("registryList").innerHTML=regs.length?regs.map(r=>{
     const pct=r.wantedQty?Math.round(100*r.purchasedQty/r.wantedQty):0;
@@ -1141,11 +1173,14 @@ document.addEventListener("click",async(e)=>{
     if(o)copyGiftImage(o,giftImg);return;}
   const copy=e.target.closest("[data-copy]");
   if(copy){
+    e.preventDefault();
+    const y=window.scrollY;
     try{await navigator.clipboard.writeText(copy.dataset.copy);
       const old=copy.textContent;copy.textContent="Copied ✓";
       setTimeout(()=>{copy.textContent=old;},2000);}
     catch(err){prompt("Copy this:",copy.dataset.copy);}
-    show("ok",copy.dataset.ok||"Copied.");return;
+    if(window.scrollY!==y)window.scrollTo(0,y);
+    return;
   }
   const apptRem=e.target.closest("[data-appt-reminder]");
   if(apptRem){
