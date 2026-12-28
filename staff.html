@@ -296,7 +296,7 @@ function demoApi(action,body){
   if(action==="staff-search"){
     const q=String(body.query||"").toLowerCase();
     const rows=D.orders.filter(o=>(body.archivedOnly?o.archived:(body.showArchived||!o.archived))&&(!q||
-      (o.recipientName+" "+o.fromName+" "+o.code+" "+o.recipientPhone).toLowerCase().includes(q)));
+      (o.recipientName+" "+o.fromName+" "+o.buyerName+" "+o.code+" "+o.recipientPhone+" "+o.buyerPhone).toLowerCase().includes(q)));
     return Promise.resolve({ok:true,orders:rows});}
   if(action==="staff-groups")return Promise.resolve({ok:true,groups:D.groups});
   if(action==="staff-birth-list")
@@ -661,6 +661,7 @@ function orderCard(o,opts){
     '<div class="meta">From: '+esc(o.fromName||o.buyerName)+' · '+esc(o.code)+' · '+esc(when(o.createdAt))+
     '<br>'+esc(payLine(o.paymentMethod,o.paymentAmount,o.fee))+
     '<br>Recipient cell '+esc(o.recipientPhone)+' · note: '+esc(o.noteStatus)+' · text: '+esc(o.textStatus)+
+    '<br><b>Buyer (who did the gift): '+esc(o.buyerName||o.fromName||"")+' · Buyer cell '+esc(o.buyerPhone||"not recorded")+'</b>'+
     '<br>'+enteredLine(o)+
     (o.message?'<br>Message: '+esc(o.message):"")+
     (o.archived?'<br>Archived'+(o.archivedBy?" by "+esc(o.archivedBy):"")+
@@ -684,7 +685,7 @@ function orderCard(o,opts){
     a.push('<button class="btn white" data-act="staff-manual-not-seen" data-id="'+esc(o.id)+'">Not seen</button>');
   }
   if(showText){
-    if(o.recipientPhone)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
+    if(o.recipientPhone)a.push(copyBtn("Copy recipient cell",o.recipientPhone,"Recipient cell copied: "+o.recipientPhone));
     a.push('<button class="btn pinkb" data-gift-download="'+esc(o.id)+'">Download gift image</button>');
     a.push('<button class="btn pinkb" data-gift-image="'+esc(o.id)+'">Copy gift image</button>');
     if(o.textPreview)a.push(copyBtn("Copy message",o.textPreview,"Message copied. Paste it and send to "+o.recipientName+"."));
@@ -702,7 +703,8 @@ function orderCard(o,opts){
     a.push('<button class="btn grey" data-act="staff-archive" data-id="'+esc(o.id)+
       '" data-confirm="Archive this gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
       'Money, note and text do not change. If it still needs staff action, it stays on the list.">Archive</button>');
-  if(o.recipientPhone&&!showText)a.push(copyBtn("Copy phone",o.recipientPhone,"Phone copied: "+o.recipientPhone));
+  if(o.recipientPhone&&!showText)a.push(copyBtn("Copy recipient cell",o.recipientPhone,"Recipient cell copied: "+o.recipientPhone));
+  if(o.buyerPhone)a.push(copyBtn("Copy buyer cell",o.buyerPhone,"Buyer cell copied: "+o.buyerPhone));
   if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
   return h+"</div>";
 }
@@ -712,7 +714,7 @@ function groupCard(g){
     '</span><span class="amt">'+esc(g.collected)+" / "+esc(g.goal)+'</span></div>'+
     '<div class="progress"><i style="width:'+pct+'%"></i></div>'+
     '<div class="meta">'+esc(g.title)+' · '+esc(g.code)+
-    '<br>Organizer '+esc(g.organizerName)+" "+esc(g.organizerPhone)+
+    '<br>Organizer (who started group) '+esc(g.organizerName)+' · Organizer cell '+esc(g.organizerPhone)+
     '<br>'+enteredLine(g)+
     (g.deadlineAt?'<br>Finish by '+esc(fmtDate(g.deadlineAt)):"")+"</div>"+
     (g.status==="completed"?'<span class="badge b-ok">DONE — DEPOSITED ✓</span>'
@@ -721,7 +723,7 @@ function groupCard(g){
   if(g.error)h+='<div class="note r">'+esc(g.error)+"</div>";
   for(const c of g.contributions||[]){
     h+='<div class="meta" style="border-left:6px solid #f3d7e4;padding-left:10px;margin-top:10px"><b>'+
-      esc(c.amount)+"</b> from <b>"+esc(c.name)+"</b> · "+esc(c.code)+" · "+esc(c.phone)+
+      esc(c.amount)+"</b> from <b>"+esc(c.name)+"</b> · "+esc(c.code)+" · Contributor cell "+esc(c.phone)+
       "<br>"+esc(payLine(c.paymentMethod,c.paymentAmount,c.fee))+
       "<br>"+enteredLine(c)+
       (c.confirmedBy?" · confirmed by "+esc(c.confirmedBy):"")+"</div>"+badgeFor(c);
