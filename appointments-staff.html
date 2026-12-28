@@ -342,7 +342,7 @@ function copyText(value,label,btn){
 }
 async function loadSlots(date,typeId,box,onPick,excludeId){
   box.innerHTML=""; if(!date||!typeId)return;
-  const body={action:"availability",date,typeId};
+  const body={action:"availability",date,typeId,staffToken:token};
   if(excludeId)body.excludeId=excludeId;
   const r=await call(body);
   if(!r.ok){box.innerHTML='<p class="muted">'+esc(r.error)+"</p>";return;}
