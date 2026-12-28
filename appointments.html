@@ -227,7 +227,10 @@ async function loadSlots(dateEl,boxEl,onPick,excludeToken){
     boxEl.appendChild(b);});
 }
 async function initBook(){
+  // Config returns showing types only (staff hide/show, Mike Dec 28).
   const r=await call({action:"config"}); types=r.types||[];
+  if(!types.length)$("types").innerHTML=
+    '<p class="muted">No appointments available online right now. Call/text 718-372-2229.</p>';
   types.forEach(t=>{const b=document.createElement("button");b.className="type";
     b.innerHTML="<b></b><span></span>";b.querySelector("b").textContent=t.label;
     b.querySelector("span").textContent=t.blurb;
@@ -278,6 +281,11 @@ async function initManage(token){
   // Change type/length (keep same start, conflict-checked on server).
   const cfg=await call({action:"config"});types=cfg.types||[];
   const sel=$("changeTypeSelect");sel.innerHTML="";
+  // Current type may be hidden now — keep it as the current option so
+  // the customer can still confirm/move/cancel; they just cannot
+  // change INTO a hidden type.
+  if(!types.some(t=>t.id===r.typeId))
+    types=[{id:r.typeId,label:r.label},...types];
   types.forEach(t=>{const o=document.createElement("option");o.value=t.id;
     o.textContent=t.label+(t.id===r.typeId?" — current":"");
     if(t.id===r.typeId)o.selected=true;sel.appendChild(o);});

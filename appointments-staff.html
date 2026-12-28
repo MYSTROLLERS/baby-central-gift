@@ -207,13 +207,31 @@ h1{text-align:center}
 </div>
 </details>
 
-<details class="setupBox blockedBox" id="seatsBox">
-<summary>🪑 Appointment seats</summary>
-<p class="muted">How many customers can book the same time for each service.
-Layette 1 seat; Gear, Registry, and Furniture 2 seats each. Both Layette
-lengths share the Layette seats. Changes apply to future bookings only —
-existing appointments will not move.</p>
-<div id="seatsForm"><p class="muted">Loading…</p></div>
+<details class="setupBox blockedBox" id="typesBox">
+<summary>📋 Appointment types</summary>
+<p class="muted">Add or edit appointment names, duration, seats, and whether
+customers see them. Both Layette lengths share the Layette seats.
+Changes apply to future bookings only — existing bookings stay as booked.
+Hide a type instead of deleting it, so old bookings still show right.</p>
+<div id="typesList"><p class="muted">Loading…</p></div>
+<button class="pink wide" id="typeAddBtn" type="button">+ Add new appointment type</button>
+<div id="typeForm" style="display:none">
+<label for="tfLabel">Name</label>
+<input id="tfLabel" placeholder="e.g. Car Seat Check — 30 Min">
+<div class="row">
+<div><label for="tfMinutes">Duration (minutes)</label>
+<input id="tfMinutes" type="number" min="15" max="480" step="5" inputmode="numeric"></div>
+<div><label for="tfSeats">Seats</label>
+<input id="tfSeats" type="number" min="1" max="10" step="1" inputmode="numeric"></div>
+</div>
+<label for="tfShow">Show to customers</label>
+<select id="tfShow"><option value="yes">Yes — showing</option>
+<option value="no">No — hidden (staff only)</option></select>
+<label for="tfBlurb">Description customers see</label>
+<input id="tfBlurb" placeholder="In person at Baby Central…">
+<button class="pink wide" id="tfSave" type="button">Save appointment type</button>
+<button class="grey wide" id="tfCancel" type="button">Cancel</button>
+</div>
 </details>
 
 </div>
@@ -521,41 +539,46 @@ function renderBlockRules(rules,error){
     host.appendChild(row);
   });
 }
-function renderSeats(seats,error){
-  const host=$("seatsForm");host.innerHTML="";
-  if(error){host.innerHTML='<p class="muted">⚠️ Seats could not load.</p>';return;}
-  const cfg=seats||{layette:1,gear:2,registry:2,furniture:2};
-  const fields=[["layette","Layette seats"],["gear","Gear seats"],
-    ["registry","Registry seats"],["furniture","Furniture seats"]];
-  const row=document.createElement("div");row.className="row";
-  row.style.flexWrap="wrap";
-  fields.forEach(([key,label])=>{
-    const wrap=document.createElement("div");wrap.style.minWidth="120px";
-    const lab=document.createElement("label");lab.textContent=label;
-    lab.style.cssText="display:block;font-weight:700;font-size:14px;margin:10px 0 4px";
-    const inp=document.createElement("input");inp.type="number";
-    inp.min="1";inp.max="10";inp.step="1";inp.inputMode="numeric";
-    inp.id="seats-"+key;inp.value=cfg[key];inp.style.margin="0";
-    wrap.appendChild(lab);wrap.appendChild(inp);row.appendChild(wrap);
+let editingTypeId=null;
+function refreshTypeDropdown(){
+  const sel=$("aType");const cur=sel.value;
+  sel.innerHTML=types.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.label)+
+    (t.seats?" ("+t.seats+(t.seats===1?" seat":" seats")+")":"")+
+    (t.showToCustomers===false?" — hidden":"")+"</option>").join("");
+  if(types.some(t=>t.id===cur))sel.value=cur;
+}
+function openTypeForm(t){
+  editingTypeId=t?t.id:null;
+  $("typeForm").style.display="block";
+  $("tfLabel").value=t?t.label:"";
+  $("tfMinutes").value=t?t.minutes:60;
+  $("tfSeats").value=t?t.seats:1;
+  $("tfShow").value=t&&t.showToCustomers===false?"no":"yes";
+  $("tfBlurb").value=t?(t.blurb||""):"";
+  $("tfSave").textContent=t?"Save changes":"Add appointment type";
+  $("typesBox").open=true;
+  $("typeForm").scrollIntoView({behavior:"smooth"});
+}
+function closeTypeForm(){editingTypeId=null;$("typeForm").style.display="none";}
+function renderTypes(list,error){
+  const host=$("typesList");host.innerHTML="";
+  if(error||!list){host.innerHTML='<p class="muted">⚠️ Appointment types could not load.</p>';return;}
+  types=list;refreshTypeDropdown();
+  if(!list.length){host.innerHTML='<p class="muted">No appointment types yet.</p>';return;}
+  list.forEach(t=>{
+    const row=document.createElement("div");row.className="ruleRow";
+    const grow=document.createElement("div");grow.className="grow";
+    const shared=t.seatGroup==="layette"?" (shared Layette)":"";
+    grow.innerHTML="<b></b><div class=\"muted\"></div>";
+    grow.querySelector("b").textContent=t.label;
+    grow.querySelector(".muted").textContent=t.minutes+" min · Seats "+t.seats+shared+
+      " · Showing "+(t.showToCustomers===false?"OFF — hidden from customers":"ON");
+    row.appendChild(grow);
+    const edit=document.createElement("button");edit.type="button";
+    edit.className="grey";edit.textContent="Edit";
+    edit.onclick=()=>openTypeForm(t);row.appendChild(edit);
+    host.appendChild(row);
   });
-  host.appendChild(row);
-  const save=document.createElement("button");save.type="button";
-  save.className="pink wide";save.textContent="Save seats";
-  save.onclick=async()=>{
-    const body={action:"staff-seat-settings",staffToken:token,
-      layetteSeats:Number($("seats-layette").value),
-      gearSeats:Number($("seats-gear").value),
-      registrySeats:Number($("seats-registry").value),
-      furnitureSeats:Number($("seats-furniture").value)};
-    if([body.layetteSeats,body.gearSeats,body.registrySeats,body.furnitureSeats]
-        .some(v=>!Number.isInteger(v)||v<1||v>10))
-      return show("Enter whole seats from 1 to 10 for each service.",false);
-    save.disabled=true;save.textContent="Saving…";
-    const x=await call(body);
-    show(x.ok?"Seats saved. They apply to future bookings only.":x.error,x.ok);
-    loadList();
-  };
-  host.appendChild(save);
 }
 async function loadList(){
   // Show All = every upcoming appointment, not only the next 14 days
@@ -575,7 +598,7 @@ async function loadList(){
   // page, so staff do not see them every day (Mike Dec 24).
   renderMinchaBox(r.minchaBlocks||[],r.minchaSettings);
   renderBlockRules(r.blockRules||[],r.blockRulesError);
-  renderSeats(r.seatSettings,r.seatSettingsError);
+  renderTypes(r.appointmentTypes,r.appointmentTypesError);
   lastAppointments=r.appointments||[];
   renderAppointments();
 }
@@ -809,9 +832,9 @@ $("loginUI").onsubmit=async e=>{
 async function enter(){
   hideMsg();
   $("loginUI").style.display="none";$("staffUI").style.display="block";
-  const r=await call({action:"config"});types=r.types||[];
-  $("aType").innerHTML=types.map(t=>'<option value="'+t.id+'">'+esc(t.label)+
-    (t.seats?" ("+t.seats+(t.seats===1?" seat":" seats")+")":"")+"</option>").join("");
+  // Staff config returns every type, hidden included.
+  const r=await call({action:"config",staffToken:token});types=r.types||[];
+  refreshTypeDropdown();
   const upd=()=>{addSlot=null;loadSlots($("aDate").value,$("aType").value,$("aSlots"),s=>addSlot=s);};
   $("aDate").onchange=upd;$("aType").onchange=upd;
   $("brDays").innerHTML=DAY_NAMES.map((d,i)=>
@@ -860,6 +883,27 @@ $("brSave").onclick=async()=>{
   show(x.ok?(editingBlockRuleId?"Blocked time saved.":"Blocked time added: "+
     blockRuleSummary(x.blockRule)):x.error,x.ok);
   if(x.ok)resetBlockForm();
+  loadList();
+};
+$("typeAddBtn").onclick=()=>openTypeForm(null);
+$("tfCancel").onclick=closeTypeForm;
+$("tfSave").onclick=async()=>{
+  const label=$("tfLabel").value.trim();
+  const minutes=Number($("tfMinutes").value);
+  const seats=Number($("tfSeats").value);
+  if(!label)return show("Enter an appointment name.",false);
+  if(!Number.isInteger(minutes)||minutes<15||minutes>480||minutes%5!==0)
+    return show("Enter duration in minutes, 15 to 480 (steps of 5).",false);
+  if(!Number.isInteger(seats)||seats<1||seats>10)
+    return show("Enter whole seats from 1 to 10.",false);
+  $("tfSave").disabled=true;$("tfSave").textContent="Saving…";
+  const x=await call({action:"staff-type-save",staffToken:token,
+    id:editingTypeId||undefined,label,minutes,seats,
+    showToCustomers:$("tfShow").value==="yes",blurb:$("tfBlurb").value});
+  $("tfSave").disabled=false;
+  show(x.ok?(editingTypeId?"Appointment type saved. Existing bookings stay as booked."
+    :"Appointment type added: "+label):x.error,x.ok);
+  if(x.ok){closeTypeForm();if(x.appointmentTypes)renderTypes(x.appointmentTypes,false);}
   loadList();
 };
 if(token)enter();
