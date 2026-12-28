@@ -35,7 +35,10 @@
 //   staff-needs-action {staffToken}  (gift staff Needs action box)
 //   staff-mincha-settings {staffToken, beforeMinutes, durationMinutes}
 //   staff-seat-settings {staffToken, layetteSeats, gearSeats,
-//     registrySeats, furnitureSeats}  (future bookings only)
+//     registrySeats, furnitureSeats}  (future bookings only; legacy,
+//     syncs the types table seat groups)
+//   staff-type-save {staffToken, id?, label, minutes, seats,
+//     showToCustomers, blurb}  (add/edit appointment types)
 //   staff-block-rule-save {staffToken, id?, label, repeat, startDate,
 //     endDate, weekdays, startMinutes, endMinutes}  (once|daily|weekly)
 //   staff-block-rule-delete {staffToken, id}
@@ -81,6 +84,16 @@
 // existing appointments. Different services have separate seats, so
 // e.g. 2 Gear + 2 Registry can run at the same time, but a 3rd Gear
 // cannot. No buffer: back-to-back is allowed online and staff (Mike Dec 28).
+// Appointment types (Mike Dec 28): staff add/edit name, duration,
+// seats, and show/hide in the staff backend (appointment_types table,
+// sql/appointments-types-fix.sql). Customer page, staff page,
+// availability, booking, change-type, texts and staff emails all read
+// the same table. Existing bookings are unchanged: each row snapshots
+// type_label as booked and keeps its starts_at/ends_at (a move keeps
+// the booked length, even if the type duration was edited since).
+// Hidden types stop NEW customer bookings only; staff can still book
+// them and existing customers can still confirm/move/cancel. Types
+// are hidden, never deleted, so old bookings always resolve.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -112,22 +125,28 @@ const ALLOWED_ORIGINS = (env("APPT_ALLOWED_ORIGINS") ||
 
 // ---------- types & hours (Mike / Calendly setup Dec 24 2026) ----------
 // Layette: 1 hr 30 min for 1 gender, 3 hr for 2 genders (Mike Dec 24).
-type SeatGroup = "layette" | "gear" | "registry" | "furniture";
-const TYPES: Record<string, { label: string; minutes: number; blurb: string;
-    seatGroup: SeatGroup }> = {
-  "layette-90": { label: "Layette Clothing — 1 Hr 30 Min (1 gender)", minutes: 90,
-    seatGroup: "layette",
+// Types are staff-editable (Mike Dec 28) in appointment_types; these
+// defaults seed/fall back only if the table is empty (pre-SQL).
+type ApptType = { id: string; label: string; minutes: number; blurb: string;
+  seats: number; seatGroup: string; showToCustomers: boolean; sortOrder: number };
+const DEFAULT_TYPES: ApptType[] = [
+  { id: "layette-90", label: "Layette Clothing — 1 Hr 30 Min (1 gender)", minutes: 90,
+    seats: 1, seatGroup: "layette", showToCustomers: true, sortOrder: 10,
     blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
-  "layette-180": { label: "Layette Clothing — 3 Hr (2 genders)", minutes: 180,
-    seatGroup: "layette",
+  { id: "layette-180", label: "Layette Clothing — 3 Hr (2 genders)", minutes: 180,
+    seats: 1, seatGroup: "layette", showToCustomers: true, sortOrder: 20,
     blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
-  "gear": { label: "Gear Consult — 1 Hr", minutes: 60, seatGroup: "gear",
+  { id: "gear", label: "Gear Consult — 1 Hr", minutes: 60, seats: 2,
+    seatGroup: "gear", showToCustomers: true, sortOrder: 30,
     blurb: "Strollers, car seats and gear, in person at Baby Central." },
-  "registry": { label: "Registry Consult — 1 Hr", minutes: 60, seatGroup: "registry",
+  { id: "registry", label: "Registry Consult — 1 Hr", minutes: 60, seats: 2,
+    seatGroup: "registry", showToCustomers: true, sortOrder: 40,
     blurb: "Build your baby registry with us in person at Baby Central." },
-  "furniture": { label: "Furniture Consult — 1 Hr", minutes: 60, seatGroup: "furniture",
+  { id: "furniture", label: "Furniture Consult — 1 Hr", minutes: 60, seats: 2,
+    seatGroup: "furniture", showToCustomers: true, sortOrder: 50,
     blurb: "Nursery furniture, in person at Baby Central." },
-};
+];
+type SeatGroup = "layette" | "gear" | "registry" | "furniture";
 type SeatSettings = Record<SeatGroup, number>;
 const SEAT_DEFAULTS: SeatSettings = { layette: 1, gear: 2, registry: 2, furniture: 2 };
 const validSeatSettings = (seats: any) =>
@@ -177,6 +196,69 @@ const dbFetch = (input: any, init: any = {}) => {
 const db = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false }, global: { fetch: dbFetch },
 });
+const typeView = (t: ApptType) => ({ id: t.id, label: t.label,
+  minutes: t.minutes, blurb: t.blurb, seats: t.seats,
+  seatGroup: t.seatGroup, showToCustomers: t.showToCustomers,
+  sortOrder: t.sortOrder });
+const typeMap = (types: ApptType[]) =>
+  new Map(types.map((t) => [t.id, t]));
+// Name as booked first (snapshot), then current type name, then the
+// seed default, then the raw id. Renaming a type never renames an
+// existing booking's text/email/card.
+const labelFor = (row: any, types?: ApptType[] | null) =>
+  clean(row?.type_label, 80) ||
+  (types ? typeMap(types).get(row?.type_id)?.label : undefined) ||
+  DEFAULT_TYPES.find((t) => t.id === row?.type_id)?.label ||
+  row?.type_id || "Appointment";
+// Booked length from the row itself, so editing a type duration (or
+// moving a booking after an edit) never stretches/shrinks it.
+const bookedMinutes = (row: any, types?: ApptType[] | null) => {
+  const mins = Math.round((new Date(row?.ends_at).getTime() -
+    new Date(row?.starts_at).getTime()) / 60_000);
+  if (Number.isFinite(mins) && mins > 0) return mins;
+  return (types ? typeMap(types).get(row?.type_id)?.minutes : undefined) ??
+    DEFAULT_TYPES.find((t) => t.id === row?.type_id)?.minutes ?? null;
+};
+let typesCache: { at: number; value: ApptType[] } | null = null;
+// Editable types from appointment_types, cached briefly per isolate.
+// Returns null on DB error (callers fail closed for booking/slots,
+// same as Mincha settings). Empty table = pre-seed: use defaults
+// with the legacy seat numbers so deploy order cannot break booking.
+async function getTypes(force = false): Promise<ApptType[] | null> {
+  if (!force && typesCache && Date.now() - typesCache.at < 10_000)
+    return typesCache.value;
+  const { data, error } = await db.from("appointment_types")
+    .select("id,label,blurb,minutes,seats,seat_group,show_to_customers,sort_order")
+    .order("sort_order", { ascending: true })
+    .order("label", { ascending: true }).limit(100);
+  if (error) {
+    // Table not created yet (SQL not run): defaults keep the calendar
+    // working exactly as before; any other DB error fails closed.
+    if (/appointment_types/.test(error.message ?? "") &&
+        /does not exist|schema cache|Could not find/i.test(error.message ?? ""))
+      return DEFAULT_TYPES.map((t) => ({ ...t }));
+    console.error("appointments types", error.code ?? "");
+    return null;
+  }
+  let value: ApptType[];
+  if (!data?.length) {
+    const settings = await getMinchaSettings();
+    value = DEFAULT_TYPES.map((t) => ({ ...t,
+      seats: settings?.seats[t.seatGroup as SeatGroup] ?? t.seats }));
+  } else {
+    value = data.map((r: any) => ({ id: r.id, label: r.label,
+      minutes: r.minutes, blurb: r.blurb ?? "", seats: r.seats,
+      seatGroup: r.seat_group, showToCustomers: r.show_to_customers !== false,
+      sortOrder: r.sort_order ?? 100 }))
+      .filter((t: ApptType) => t.id && t.label &&
+        Number.isInteger(t.minutes) && t.minutes >= 15 && t.minutes <= 480 &&
+        Number.isInteger(t.seats) && t.seats >= 1 && t.seats <= 10 &&
+        !!t.seatGroup);
+    if (!value.length) return null;
+  }
+  typesCache = { at: Date.now(), value };
+  return value;
+}
 function cors(req: Request) {
   const origin = (req.headers.get("origin") ?? "").replace(/\/+$/, "");
   return {
@@ -392,7 +474,7 @@ async function customBlockRanges(dateStr: string):
 
 // ---------- availability + seats ----------
 type BusyRow = { startMs: number; endsMs: number; busyUntilMs: number; typeId: string;
-  status: string; seatGroup: SeatGroup | null };
+  status: string; seatGroup: string | null };
 async function busyRows(fromMs: number, toMs: number, excludeId?: string):
     Promise<BusyRow[] | null> {
   let q = db.from("appointments").select("id,type_id,status,starts_at,ends_at,busy_until")
@@ -402,17 +484,21 @@ async function busyRows(fromMs: number, toMs: number, excludeId?: string):
   if (excludeId) q = q.neq("id", excludeId);
   const { data, error } = await q;
   if (error) { console.error("appointments busy", error.code ?? ""); return null; }
+  const types = await getTypes();
+  if (!types) return null; // fail closed: seat groups unknown
+  const byId = typeMap(types);
   return (data ?? []).map((r: any) => ({
     startMs: new Date(r.starts_at).getTime(),
     endsMs: new Date(r.ends_at).getTime(),
     busyUntilMs: new Date(r.ends_at).getTime(), // ignore legacy +15 busy_until
     typeId: r.type_id, status: r.status,
-    seatGroup: TYPES[r.type_id]?.seatGroup ?? null }));
+    seatGroup: byId.get(r.type_id)?.seatGroup ??
+      DEFAULT_TYPES.find((t) => t.id === r.type_id)?.seatGroup ?? null }));
 }
 // Highest number of same-service appointments busy at any one moment
 // inside [sMs, busyUntilMs). Staggered overlaps do not stack unless
 // they are actually simultaneous; touching at an endpoint is free.
-function maxConcurrent(rows: BusyRow[], seatGroup: SeatGroup,
+function maxConcurrent(rows: BusyRow[], seatGroup: string,
     sMs: number, busyUntilMs: number, staffBackToBack = false): number {
   const events: [number, number][] = [];
   for (const r of rows) {
@@ -429,11 +515,10 @@ function maxConcurrent(rows: BusyRow[], seatGroup: SeatGroup,
   }
   return max;
 }
-function seatAvailability(rows: BusyRow[], typeId: string, sMs: number,
-    busyUntilMs: number, seats: SeatSettings, staffBackToBack = false) {
-  const group = TYPES[typeId]?.seatGroup;
-  if (!group) return { ok: false, seatsLeft: 0, seatsTotal: 0 };
-  const seatsTotal = seats[group];
+function seatAvailability(rows: BusyRow[], type: ApptType, sMs: number,
+    busyUntilMs: number, staffBackToBack = false) {
+  const group = type.seatGroup;
+  const seatsTotal = type.seats;
   // Staff block rows are exclusive for every service.
   if (rows.some((r) => r.status === "blocked" &&
       sMs < r.busyUntilMs && busyUntilMs > r.startMs))
@@ -442,9 +527,16 @@ function seatAvailability(rows: BusyRow[], typeId: string, sMs: number,
   return { ok: seatsLeft > 0, seatsLeft: Math.max(0, seatsLeft), seatsTotal };
 }
 async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
-    staffBackToBack = false) {
-  const type = TYPES[typeId];
+    staffBackToBack = false,
+    opts: { allowHidden?: boolean; durationMinutes?: number } = {}) {
+  const types = await getTypes();
+  const type = types ? typeMap(types).get(typeId) : undefined;
   if (!type || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  // Hidden types: no new customer slots. Staff, and a customer moving
+  // their own existing booking of that type, pass allowHidden.
+  if (!type.showToCustomers && !opts.allowHidden)
+    return { closed: false, slots: [] as any[] };
+  const minutes = opts.durationMinutes ?? type.minutes;
   const [y, m, d] = dateStr.split("-").map(Number);
   const dow = new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay();
   const hours = HOURS[dow];
@@ -461,26 +553,27 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
   const blocked: [number, number][] = [mincha, ...custom];
   const now = Date.now();
   const slots: any[] = [];
-  for (let start = hours[0]; start + type.minutes <= hours[1]; start += SLOT_STEP_MIN) {
+  for (let start = hours[0]; start + minutes <= hours[1]; start += SLOT_STEP_MIN) {
     const sMs = nyWallToUtc(dateStr, start);
     // Back-to-back for everyone (Mike Dec 28: Dec 30 Layette ends
     // 1:00 PM, next 3 hr starts 1:00 PM, customer page too). No
     // buffer; Mincha/custom blocks/seats block real overlap only.
-    const busyUntil = sMs + type.minutes * 60_000;
+    const busyUntil = sMs + minutes * 60_000;
     if (sMs < now + MIN_NOTICE_MS) continue;
     if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
     if (blocked.some(([a, b]) => sMs < b && busyUntil > a)) continue;
-    const seat = seatAvailability(busy, typeId, sMs, busyUntil, settings.seats, staffBackToBack);
+    const seat = seatAvailability(busy, type, sMs, busyUntil, staffBackToBack);
     if (!seat.ok) continue;
     slots.push({ startsAt: new Date(sMs).toISOString(),
       seatsLeft: seat.seatsLeft, seatsTotal: seat.seatsTotal });
   }
   return { closed: false, slots };
 }
-async function slotIsFree(typeId: string, startsAtIso: string, excludeId?: string) {
+async function slotIsFree(typeId: string, startsAtIso: string, excludeId?: string,
+    opts: { allowHidden?: boolean; durationMinutes?: number } = {}) {
   const sMs = new Date(startsAtIso).getTime();
-  if (!TYPES[typeId] || isNaN(sMs)) return false;
-  const res = await slotsFor(nyDateStr(sMs), typeId, excludeId);
+  if (isNaN(sMs)) return false;
+  const res = await slotsFor(nyDateStr(sMs), typeId, excludeId, false, opts);
   return !!res && res.slots.some((s: any) =>
     s.startsAt === new Date(sMs).toISOString());
 }
@@ -502,9 +595,10 @@ async function staffAuth(b: any) {
 // ---------- email to staff + text queue for customer ----------
 const manageUrl = (row: any) => row?.manage_token
   ? `${PAGE_URL}?v=20261224booked2&t=${encodeURIComponent(row.manage_token)}` : null;
-function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled" | "changed"): string {
+function customerText(row: any, kind: "booked" | "cancelled" | "rescheduled" | "changed",
+    types?: ApptType[] | null): string {
   const when = `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`;
-  const what = TYPES[row.type_id]?.label ?? row.type_id;
+  const what = labelFor(row, types);
   if (kind === "cancelled")
     return `Hi ${row.name}, this is Baby Central. Your appointment (${what}) on ${when} was cancelled. ` +
       `Questions? Call/text 718-372-2229.`;
@@ -543,9 +637,9 @@ function reminderDue(row: any): boolean {
   if (isNaN(startMs) || startMs <= Date.now()) return false;
   return nyDateStr(startMs) <= addDaysStr(nyDateStr(Date.now()), 1);
 }
-function reminderText(row: any): string {
+function reminderText(row: any, types?: ApptType[] | null): string {
   const when = `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`;
-  const what = TYPES[row.type_id]?.label ?? row.type_id;
+  const what = labelFor(row, types);
   const day = nyDateStr(new Date(row.starts_at).getTime()) === nyDateStr(Date.now())
     ? "today" : "tomorrow";
   const link = manageUrl(row);
@@ -554,11 +648,13 @@ function reminderText(row: any): string {
     (link ? `Please tap to confirm: ${link} Need to change or cancel? Same link.`
           : `Please reply to confirm. Need to change it? Call/text 718-372-2229.`);
 }
-async function emailStaff(row: any, headline: string): Promise<boolean> {
+async function emailStaff(row: any, headline: string,
+    types?: ApptType[] | null): Promise<boolean> {
   if (!RESEND_API_KEY || !NOTIFY_EMAILS.length) return false;
+  const what = labelFor(row, types ?? await getTypes());
   const rows: [string, string][] = [
     ["Appointment", row.public_code],
-    ["Type", TYPES[row.type_id]?.label ?? row.type_id],
+    ["Type", what],
     ["When", `${fmtWhen(row.starts_at)}–${fmtTime(row.ends_at)}`],
     ["Customer", row.name], ["Phone", row.phone],
     ["Note", row.note || "—"], ["Booked by", row.source],
@@ -571,7 +667,7 @@ async function emailStaff(row: any, headline: string): Promise<boolean> {
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         from: EMAIL_FROM, to: NOTIFY_EMAILS,
-        subject: `${headline}: ${TYPES[row.type_id]?.label ?? row.type_id} — ${fmtWhen(row.starts_at)} — ${clean(row.name, 60)}`,
+        subject: `${headline}: ${what} — ${fmtWhen(row.starts_at)} — ${clean(row.name, 60)}`,
         html: `<h2>${esc(headline)}</h2><table>` +
           rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
           `</table><p>Staff page: ${STAFF_PAGE_URL}</p>`,
@@ -603,12 +699,16 @@ const normPhone = (p: string) => p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "
 
 async function createBooking(req: Request, b: any, source: "online" | "staff") {
   const typeId = clean(b.typeId, 40);
-  const type = TYPES[typeId];
+  const types = await getTypes();
+  const type = types ? typeMap(types).get(typeId) : undefined;
   const name = clean(b.name, 80);
   const phone = normPhone(clean(b.phone, 30));
   const note = clean(b.note, 300);
   const startsAt = clean(b.startsAt, 40);
+  if (!types) return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
   if (!type) return fail(req, "Pick an appointment type.");
+  if (source === "online" && !type.showToCustomers)
+    return fail(req, "That appointment is not available online. Please call/text 718-372-2229.");
   if (!name) return fail(req, "Enter your name.");
   if (!validPhone(phone)) return fail(req, "Enter a 10-digit cell number.");
   if (source === "online" && !(await slotIsFree(typeId, startsAt)))
@@ -629,12 +729,13 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     return fail(req, "That time is during Mincha. Pick another time.", 409);
   if (custom.some((range) => overlapsRange(sMs, checkUntilMs, range)))
     return fail(req, "That time is blocked. Pick another time.", 409);
-  if (!seatAvailability(busy, typeId, sMs, checkUntilMs, settings.seats,
+  if (!seatAvailability(busy, type, sMs, checkUntilMs,
       source === "staff").ok)
     return fail(req, "All seats for that time were just taken. Pick another time.", 409);
   const token = newToken();
   const row = {
-    public_code: publicCode(), type_id: typeId, status: "booked",
+    public_code: publicCode(), type_id: typeId, type_label: type.label,
+    status: "booked",
     starts_at: new Date(sMs).toISOString(),
     ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
     busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
@@ -658,7 +759,7 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     label: type.label, startsAt: data.starts_at, endsAt: data.ends_at,
     when: `${fmtWhen(data.starts_at)}–${fmtTime(data.ends_at)}`,
     manageToken: token, manageUrl: manageUrl(data), staffEmailed: emailed,
-    text: customerText(data, "booked") });
+    text: customerText(data, "booked", types) });
 }
 
 async function rowByToken(token: string) {
@@ -668,21 +769,23 @@ async function rowByToken(token: string) {
     .eq("manage_token_hash", await sha256(t)).maybeSingle();
   return data ?? null;
 }
-const publicView = (r: any) => ({ code: r.public_code, typeId: r.type_id,
-  label: TYPES[r.type_id]?.label ?? r.type_id,
-  minutes: TYPES[r.type_id]?.minutes ?? null, status: r.status,
+const publicView = (r: any, types?: ApptType[] | null) =>
+  ({ code: r.public_code, typeId: r.type_id,
+  label: labelFor(r, types),
+  minutes: bookedMinutes(r, types), status: r.status,
   startsAt: r.starts_at, endsAt: r.ends_at, name: r.name,
   confirmed: !!r.confirmed_at, confirmedAt: r.confirmed_at ?? null,
   when: `${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` });
-const staffView = (r: any) => ({ ...publicView(r), id: r.id, phone: r.phone,
+const staffView = (r: any, types?: ApptType[] | null) =>
+  ({ ...publicView(r, types), id: r.id, phone: r.phone,
   note: r.note, source: r.source, textStatus: r.text_status,
   reminderStatus: r.reminder_status ?? "pending",
   reminderSentAt: r.reminder_sent_at ?? null,
   reminderDue: reminderDue(r),
   needsActionDue: needsActionDue(r),
-  reminderText: r.status === "booked" ? reminderText(r) : null,
+  reminderText: r.status === "booked" ? reminderText(r, types) : null,
   manageUrl: r.status === "booked" ? manageUrl(r) : null,
-  text: r.status === "booked" ? customerText(r, "booked") : null,
+  text: r.status === "booked" ? customerText(r, "booked", types) : null,
   createdAt: r.created_at });
 // Rows booked before the staff change-link box only stored a token hash,
 // so staff could not copy the link. On staff-list, mint + store a fresh
@@ -711,20 +814,25 @@ async function cancelRow(req: Request, row: any, by: string) {
   if (error || !data) return fail(req, "Already cancelled.", 409);
   await audit("appt-cancelled", `appt-cancel:${clientIp(req)}`,
     { code: data.public_code, by });
-  if (data.type_id !== "block") await emailStaff(data, "Appointment cancelled");
-  return json(req, { ok: true, ...publicView(data),
-    text: data.type_id !== "block" ? customerText(data, "cancelled") : null });
+  const types = await getTypes();
+  if (data.type_id !== "block") await emailStaff(data, "Appointment cancelled", types);
+  return json(req, { ok: true, ...publicView(data, types),
+    text: data.type_id !== "block" ? customerText(data, "cancelled", types) : null });
 }
 async function rescheduleRow(req: Request, row: any, startsAt: string, by: string) {
-  const type = TYPES[row.type_id];
+  const types = await getTypes();
+  const type = types ? typeMap(types).get(row.type_id) : undefined;
   if (!type || row.status !== "booked") return fail(req, "This appointment cannot be moved.");
-  if (!(await slotIsFree(row.type_id, startsAt, row.id)))
+  // Keep the booked length + allow its own type even if now hidden.
+  const minutes = bookedMinutes(row, types) ?? type.minutes;
+  if (!(await slotIsFree(row.type_id, startsAt, row.id,
+      { allowHidden: true, durationMinutes: minutes })))
     return fail(req, "That time was just taken. Pick another time.", 409);
   const sMs = new Date(startsAt).getTime();
   const { data, error } = await db.from("appointments")
     .update({ starts_at: new Date(sMs).toISOString(),
-      ends_at: new Date(sMs + type.minutes * 60_000).toISOString(),
-      busy_until: new Date(sMs + (type.minutes + BUFFER_MIN) * 60_000).toISOString(),
+      ends_at: new Date(sMs + minutes * 60_000).toISOString(),
+      busy_until: new Date(sMs + (minutes + BUFFER_MIN) * 60_000).toISOString(),
       text_status: "manual_pending",
       confirmed_at: null, reminder_status: "pending", reminder_sent_at: null,
       staff_reminder_email_sent_at: null })
@@ -736,10 +844,10 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
   }
   await audit("appt-rescheduled", `appt-resched:${clientIp(req)}`,
     { code: data.public_code, by, from: row.starts_at, to: data.starts_at });
-  await emailStaff(data, "Appointment moved");
+  await emailStaff(data, "Appointment moved", types);
   await ensureManageLinks([data]);
-  return json(req, { ok: true, ...publicView(data), manageUrl: manageUrl(data),
-    text: customerText(data, "rescheduled") });
+  return json(req, { ok: true, ...publicView(data, types), manageUrl: manageUrl(data),
+    text: customerText(data, "rescheduled", types) });
 }
 
 // Change appointment type/length keeping the same start (Mike Dec 24:
@@ -749,13 +857,18 @@ async function rescheduleRow(req: Request, row: any, startsAt: string, by: strin
 // nothing is updated. Resets confirm/reminder/text like a move, because
 // the customer must re-confirm the new length/end time.
 async function changeTypeRow(req: Request, row: any, newTypeId: string, by: string) {
-  const type = TYPES[newTypeId];
+  const types = await getTypes();
+  const byId = types ? typeMap(types) : new Map();
+  const type = byId.get(newTypeId);
   if (!type) return fail(req, "Pick an appointment type.");
-  if (row.status !== "booked" || !TYPES[row.type_id])
+  if (row.status !== "booked" || !byId.get(row.type_id))
     return fail(req, "This appointment cannot be changed.");
   if (newTypeId === row.type_id)
-    return json(req, { ok: true, unchanged: true, ...publicView(row),
+    return json(req, { ok: true, unchanged: true, ...publicView(row, types),
       manageUrl: manageUrl(row) });
+  // Customers can only change INTO a showing type; staff can use any.
+  if (by === "customer" && !type.showToCustomers)
+    return fail(req, "That appointment is not available online. Please call/text 718-372-2229.");
   const sMs = new Date(row.starts_at).getTime();
   if (isNaN(sMs)) return fail(req, "This appointment cannot be changed.");
   if (sMs <= Date.now())
@@ -778,10 +891,10 @@ async function changeTypeRow(req: Request, row: any, newTypeId: string, by: stri
     return fail(req, "That length runs into the Mincha blocked time, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
   if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
     return fail(req, "That length runs into a blocked time, so nothing was changed. Move this appointment first to a time with enough room, then change the length.", 409);
-  if (!seatAvailability(busy, newTypeId, sMs, busyUntilMs, settings.seats).ok)
+  if (!seatAvailability(busy, type, sMs, busyUntilMs).ok)
     return fail(req, "That change overlaps another appointment and all seats for that service are taken, so nothing was changed. Move this appointment first to a time with a free seat, then change the length.", 409);
   const { data, error } = await db.from("appointments")
-    .update({ type_id: newTypeId,
+    .update({ type_id: newTypeId, type_label: type.label,
       ends_at: new Date(endsMs).toISOString(),
       busy_until: new Date(busyUntilMs).toISOString(),
       text_status: "manual_pending",
@@ -796,15 +909,15 @@ async function changeTypeRow(req: Request, row: any, newTypeId: string, by: stri
   }
   await audit("appt-type-changed", `appt-type:${clientIp(req)}`,
     { code: data.public_code, by, from: row.type_id, to: newTypeId });
-  await emailStaff(data, "Appointment type / length changed");
+  await emailStaff(data, "Appointment type / length changed", types);
   await ensureManageLinks([data]);
-  return json(req, { ok: true, ...publicView(data), manageUrl: manageUrl(data),
-    text: customerText(data, "changed") });
+  return json(req, { ok: true, ...publicView(data, types), manageUrl: manageUrl(data),
+    text: customerText(data, "changed", types) });
 }
 
 async function confirmRow(req: Request, row: any) {
   if (row.status !== "booked") return fail(req, "This appointment is not booked.");
-  if (row.confirmed_at) return json(req, { ok: true, ...publicView(row) });
+  if (row.confirmed_at) return json(req, { ok: true, ...publicView(row, await getTypes()) });
   const { data, error } = await db.from("appointments")
     .update({ confirmed_at: new Date().toISOString() })
     .eq("id", row.id).eq("status", "booked").is("confirmed_at", null)
@@ -812,12 +925,13 @@ async function confirmRow(req: Request, row: any) {
   if (error || !data) {
     // Lost a race with a second tap: re-read, already confirmed is fine.
     const again = await rowByToken(row.manage_token ?? "");
-    if (again?.confirmed_at) return json(req, { ok: true, ...publicView(again) });
+    if (again?.confirmed_at) return json(req, { ok: true, ...publicView(again, await getTypes()) });
     return fail(req, "Could not confirm. Please call/text 718-372-2229.", 500);
   }
   await audit("appt-confirmed", `appt-confirm:${clientIp(req)}`, { code: data.public_code });
-  await emailStaff(data, "Appointment confirmed by customer");
-  return json(req, { ok: true, ...publicView(data) });
+  const types = await getTypes();
+  await emailStaff(data, "Appointment confirmed by customer", types);
+  return json(req, { ok: true, ...publicView(data, types) });
 }
 
 
@@ -901,10 +1015,11 @@ async function reminderEmailCheck(req: Request, b: any) {
     return json(req, { ok: true, emailed: 0 });
   }
   await ensureManageLinks(claimed);
+  const types = await getTypes();
   const lines = claimed.map((r: any) =>
-    `${r.name} — ${TYPES[r.type_id]?.label ?? r.type_id} — ${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` +
+    `${r.name} — ${labelFor(r, types)} — ${fmtWhen(r.starts_at)}–${fmtTime(r.ends_at)}` +
     (r.phone ? ` — ${r.phone}` : " — NO PHONE ON FILE, add it on the staff page") +
-    `\nText to send:\n${reminderText(r)}`);
+    `\nText to send:\n${reminderText(r, types)}`);
   let sent = false;
   try {
     const r = await fetchTimeout("https://api.resend.com/emails", {
@@ -915,10 +1030,10 @@ async function reminderEmailCheck(req: Request, b: any) {
         subject: `⏰ Text reminder due: ${claimed.length} appointment${claimed.length === 1 ? "" : "s"} in the next 24 hours`,
         html: `<h2>⏰ Please text these customers their appointment reminder</h2>` +
           claimed.map((row: any) =>
-            `<p><b>${esc(row.name)}</b> — ${esc(TYPES[row.type_id]?.label ?? row.type_id)} — ` +
+            `<p><b>${esc(row.name)}</b> — ${esc(labelFor(row, types))} — ` +
             `${esc(fmtWhen(row.starts_at))}–${esc(fmtTime(row.ends_at))}` +
             (row.phone ? ` — ${esc(row.phone)}` : ` — <b>NO PHONE ON FILE</b>, add it on the staff page`) +
-            `<br>Text to send:<br>${esc(reminderText(row))}</p>`).join("") +
+            `<br>Text to send:<br>${esc(reminderText(row, types))}</p>`).join("") +
           `<p>Send from the staff page (Text reminder / Copy reminder text), then Mark reminder sent:<br>${STAFF_PAGE_URL}</p>`,
         text: `Please text these customers their appointment reminder:\n\n` +
           lines.join("\n\n") +
@@ -963,12 +1078,19 @@ Deno.serve(async (req: Request) => {
           minchaSettingsConfigured: true, blockedTimesConfigured: true,
           seatsConfigured: true, seatSettingsConfigured: true,
           staffBackToBackConfigured: true, noBufferConfigured: true,
+          appointmentTypesConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config": {
-        const settings = await getMinchaSettings();
+        // Customers see showing types only. Staff (valid staffToken)
+        // see every type, hidden included, for add/change/types box.
+        const staff = b.staffToken ? await staffAuth(b) : null;
+        const [settings, types] = await Promise.all([
+          getMinchaSettings(), getTypes(!!staff)]);
+        if (!types)
+          return fail(req, "Times could not load. Please try again or call/text 718-372-2229.", 500);
         const seats = settings?.seats ?? SEAT_DEFAULTS;
-        return json(req, { ok: true, types: Object.entries(TYPES)
-          .map(([id, t]) => ({ id, ...t, seats: seats[t.seatGroup] })),
+        return json(req, { ok: true,
+          types: types.filter((t) => staff || t.showToCustomers).map(typeView),
           seatSettings: seats, seatsConfigured: !!settings,
           maxAheadDays: MAX_AHEAD_DAYS });
       }
@@ -976,13 +1098,17 @@ Deno.serve(async (req: Request) => {
         // Customer move/change slots must not block on their OWN row:
         // excludeToken resolves server-side to that appointment only.
         let excludeId = clean(b.excludeId, 40) || undefined;
-        if (b.excludeToken) {
-          const own = await rowByToken(b.excludeToken);
-          if (own) excludeId = own.id;
-        }
+        const ownRow = b.excludeToken ? await rowByToken(b.excludeToken) : null;
+        if (ownRow) excludeId = ownRow.id;
         const staff = b.staffToken ? await staffAuth(b) : null;
+        // Own-row move: allow that booking's type even if hidden now,
+        // at its booked length. Staff: any type.
         const res = await slotsFor(clean(b.date, 10), clean(b.typeId, 40),
-          excludeId, !!staff);
+          excludeId, !!staff, {
+            allowHidden: !!staff ||
+              (!!ownRow && ownRow.type_id === clean(b.typeId, 40)),
+            durationMinutes: ownRow && ownRow.type_id === clean(b.typeId, 40)
+              ? (bookedMinutes(ownRow) ?? undefined) : undefined });
         if (!res) return fail(req, "Pick a type and date.");
         if ((res as any).dbError) return fail(req, "Times could not load. Please try again or call/text 718-372-2229.", 500);
         return json(req, { ok: true, ...res,
@@ -998,7 +1124,7 @@ Deno.serve(async (req: Request) => {
       case "manage": {
         const row = await rowByToken(b.token);
         if (!row) return fail(req, "Appointment not found.", 404);
-        return json(req, { ok: true, ...publicView(row) });
+        return json(req, { ok: true, ...publicView(row, await getTypes()) });
       }
       case "manage-confirm": {
         const row = await rowByToken(b.token);
@@ -1030,10 +1156,13 @@ Deno.serve(async (req: Request) => {
           .gte("starts_at", from).lt("starts_at", to)
           .order("starts_at", { ascending: true }).limit(500);
         if (error) return fail(req, "Could not load appointments.", 500);
-        const [minchaSettings, blockRules] = await Promise.all([
-          getMinchaSettings(true), listBlockRules()]);
+        const [minchaSettings, blockRules, types] = await Promise.all([
+          getMinchaSettings(true), listBlockRules(), getTypes(true)]);
         return json(req, { ok: true, staff: staff.name,
-          appointments: (await ensureManageLinks(data ?? [])).map(staffView),
+          appointmentTypes: (types ?? []).map(typeView),
+          appointmentTypesError: !types,
+          appointments: (await ensureManageLinks(data ?? []))
+            .map((r: any) => staffView(r, types)),
           minchaSettings: minchaSettings ?? {
             beforeMinutes: MINCHA_DEFAULT_BEFORE_MIN,
             durationMinutes: MINCHA_DEFAULT_MINUTES },
@@ -1086,6 +1215,13 @@ Deno.serve(async (req: Request) => {
           console.error("appointments seat settings save", error.code ?? "");
           return fail(req, "Could not save seats.", 500);
         }
+        // Keep the types table seat groups in sync (legacy action;
+        // the types box is the main seats editor now).
+        for (const g of ["layette", "gear", "registry", "furniture"] as SeatGroup[])
+          await db.from("appointment_types").update({
+            seats: seats[g], updated_at: new Date().toISOString(),
+            updated_by: staff.name }).eq("seat_group", g);
+        typesCache = null;
         // Refresh the whole settings cache so Mincha + seats stay in sync.
         minchaSettingsCache = null;
         const settings = await getMinchaSettings(true);
@@ -1093,6 +1229,79 @@ Deno.serve(async (req: Request) => {
           { by: staff.name, seats });
         return json(req, { ok: true,
           seatSettings: settings?.seats ?? seats });
+      }
+      case "staff-type-save": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const id = clean(b.id, 40);
+        const label = clean(b.label, 80);
+        const blurb = clean(b.blurb, 300);
+        const minutes = Number(b.minutes);
+        const seats = Number(b.seats);
+        const showToCustomers = b.showToCustomers !== false;
+        if (!label) return fail(req, "Enter an appointment name.");
+        if (!Number.isInteger(minutes) || minutes < 15 || minutes > 480 ||
+            minutes % 5 !== 0)
+          return fail(req, "Enter duration in minutes, 15 to 480 (steps of 5).");
+        if (!Number.isInteger(seats) || seats < 1 || seats > 10)
+          return fail(req, "Enter whole seats from 1 to 10.");
+        const existing = await getTypes(true);
+        if (!existing) return fail(req, "Could not load appointment types.", 500);
+        const nowIso = new Date().toISOString();
+        let saved: any = null;
+        if (id) {
+          const cur = typeMap(existing).get(id);
+          if (!cur) return fail(req, "Appointment type not found.", 404);
+          // Seat group never changes on edit (both Layette lengths
+          // keep sharing); seats update the whole group together.
+          const { data, error } = await db.from("appointment_types")
+            .update({ label, blurb, minutes, seats,
+              show_to_customers: showToCustomers,
+              updated_at: nowIso, updated_by: staff.name })
+            .eq("id", id).select("*").single();
+          if (error || !data) {
+            console.error("appointments type save", error?.code ?? "");
+            return fail(req, "Could not save appointment type.", 500);
+          }
+          saved = data;
+          await db.from("appointment_types").update({ seats,
+            updated_at: nowIso, updated_by: staff.name })
+            .eq("seat_group", cur.seatGroup).neq("id", id);
+          // Keep legacy seat settings in sync for the 4 seed groups.
+          if ((["layette", "gear", "registry", "furniture"] as string[])
+              .includes(cur.seatGroup))
+            await db.from("appointment_settings").upsert({ id: 1,
+              [`${cur.seatGroup}_seats`]: seats, updated_at: nowIso,
+              updated_by: staff.name }, { onConflict: "id" });
+        } else {
+          // New type: own seat group, slug id from the name.
+          const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "").slice(0, 32) || "appointment";
+          let newId = base, n = 2;
+          while (typeMap(existing).has(newId) || newId === "block")
+            newId = `${base}-${n++}`;
+          const sortOrder = Math.max(0, ...existing.map((t) => t.sortOrder)) + 10;
+          const { data, error } = await db.from("appointment_types")
+            .insert({ id: newId, label,
+              blurb: blurb || "In person at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223.",
+              minutes, seats, seat_group: newId,
+              show_to_customers: showToCustomers, sort_order: sortOrder,
+              created_by: staff.name, updated_by: staff.name })
+            .select("*").single();
+          if (error || !data) {
+            console.error("appointments type add", error?.code ?? "");
+            return fail(req, "Could not add appointment type.", 500);
+          }
+          saved = data;
+        }
+        typesCache = null; minchaSettingsCache = null;
+        const types = await getTypes(true);
+        await audit(id ? "appt-type-edited" : "appt-type-added",
+          `appt-type-save:${ip}`, { by: staff.name, id: saved.id,
+            label, minutes, seats, showToCustomers });
+        return json(req, { ok: true,
+          appointmentTypes: (types ?? []).map(typeView),
+          type: types ? typeView(typeMap(types).get(saved.id)!) : null });
       }
       case "staff-block-rule-save": {
         const staff = await staffAuth(b);
@@ -1182,7 +1391,7 @@ Deno.serve(async (req: Request) => {
           return fail(req, "Could not save block.", 500);
         }
         await audit("appt-blocked", `appt-block:${ip}`, { by: staff.name });
-        return json(req, { ok: true, ...staffView(data) });
+        return json(req, { ok: true, ...staffView(data, await getTypes()) });
       }
       case "staff-cancel": {
         const staff = await staffAuth(b);
@@ -1232,8 +1441,10 @@ Deno.serve(async (req: Request) => {
           .order("starts_at", { ascending: true }).limit(100);
         if (error) return fail(req, "Could not load appointment reminders.", 500);
         const rows = (data ?? []).filter((r: any) => needsActionDue(r, nowMs));
+        const types = await getTypes();
         return json(req, { ok: true, count: rows.length,
-          appointments: (await ensureManageLinks(rows)).map(staffView) });
+          appointments: (await ensureManageLinks(rows))
+            .map((r: any) => staffView(r, types)) });
       }
       case "staff-mark-reminder-sent": {
         const staff = await staffAuth(b);
