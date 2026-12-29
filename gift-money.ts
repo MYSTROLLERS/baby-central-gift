@@ -7094,7 +7094,7 @@ async function txWebhook(req: Request, url: URL) {
 // under the price on product pages). Staff get an email at
 // GIFT_NOTIFY_EMAILS (orders1@mystrollers.com) and the customer gets a
 // confirmation email. Staff approve/decline in the staff boxes Price
-// Match box; decline needs 1 of 12 reasons. Customer is emailed the
+// Match box; decline needs 1 of 13 reasons. Customer is emailed the
 // result: approve = AUTOMATED item-only discount: a Lightspeed eCom
 // discount code PM-XXXXXX for the difference (our - matched), locked
 // to this product only, 1 use, good 7 days (Dec 24 2026; replaced
@@ -7113,6 +7113,7 @@ const PM_DECLINE_REASONS = [
   "That sale already ended.",
   "That is a bundle or free-gift deal, not the same offer.",
   "We could not verify it — the link or photo was unclear. Please send it again.",
+  "We are out of stock.",
 ];
 const pmCode = (prefix: string) => {
   const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -7641,7 +7642,7 @@ async function staffPriceMatchDecide(req: Request, b: any, ip: string, approve: 
   } else {
     const idx = Number(b.reasonIndex);
     if (!Number.isInteger(idx) || idx < 1 || idx > PM_DECLINE_REASONS.length)
-      return fail(req, "Pick 1 of the 12 decline reasons first.");
+      return fail(req, "Pick 1 of the 13 decline reasons first.");
     const reason = PM_DECLINE_REASONS[idx - 1];
     const note = cleanMessage(b.declineNote, 500);
     update = { status: "declined", decline_reason: reason,
