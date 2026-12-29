@@ -667,7 +667,7 @@ async function searchCustomer(req: Request, b: any, ip: string) {
   const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=100&`;
   const unavailable = () => fail(req,
     "Customer search is not working right now. Please try again in a minute, or call Baby Central at 718-372-2229.", 502);
-  let matches: any[] = [], kind = "";
+  let matches: any[] = [], kind = "", cap = 8;
   let fetched: CustomerFetch = { customers: [], pages: 0, failures: 0, truncated: false };
   if (cell.length === 10) {
     kind = "cell";
@@ -714,28 +714,56 @@ async function searchCustomer(req: Request, b: any, ip: string) {
       `${base}firstName=${likeValue(last)}&lastName=${likeValue(first)}`,
       `${base}company=${likeValue(last)}`,
     ];
-    fetched = await fetchCustomerPages(urls, 5, (rows) => verified(rows).length >= 8);
+    cap = 20; // name search shows every same-name account (masked)
+    fetched = await fetchCustomerPages(urls, 5, (rows) => verified(rows).length >= cap);
     matches = verified(fetched.customers);
-    if (!matches.length && (fetched.failures || fetched.truncated)) {
-      // Combined-field query may be rejected; fall back to the
-      // original single-field name queries, paginated.
-      const single = [last, first].flatMap((t) =>
-        ["lastName", "firstName"].map((f) => `${base}${f}=${likeValue(t)}`));
-      const got = await fetchCustomerPages(single, 5, (rows) => verified(rows).length >= 8);
-      matches = verified(got.customers);
-      fetched = { customers: got.customers, pages: fetched.pages + got.pages,
-        failures: got.failures, truncated: got.truncated };
+    if (matches.length < cap) {
+      // Dec 29 2026 (Mike, Ruthy Levy): an account can carry the whole
+      // name in ONE field with the other field empty, e.g. firstName
+      // "Ruthy Levy- PEER HATORAH TEACHER" and no lastName. The
+      // firstName+lastName queries above can never fetch that account,
+      // so it was missing while 3 other Ruthy Levys showed. Always
+      // sweep each name part against each single field (first page of
+      // 100 each, bounded) and merge; every typed part is still
+      // verified against first+last+company, so no wrong account can
+      // slip in. Sweep truncation/failures do not poison a true
+      // no-match: the unavailable decision below stays based on the
+      // combined queries, as before.
+      const sweep = [...new Set([
+        `${base}firstName=${likeValue(first)}`,
+        `${base}lastName=${likeValue(last)}`,
+        `${base}company=${likeValue(first)}`,
+        `${base}company=${likeValue(last)}`,
+        `${base}firstName=${likeValue(last)}`,
+        `${base}lastName=${likeValue(first)}`,
+      ])];
+      const got = await fetchCustomerPages(sweep, 1,
+        (rows) => verified(rows).length >= cap);
+      const byId = new Map<string, any>();
+      for (const c of [...fetched.customers, ...got.customers])
+        if (c.customerID) byId.set(String(c.customerID), c);
+      fetched = { customers: [...byId.values()],
+        pages: fetched.pages + got.pages,
+        failures: fetched.failures, truncated: fetched.truncated };
+      matches = verified(fetched.customers);
+      // Plain exact name first, then shortest (least extra wording).
+      const exactName = tokens.join(" ");
+      matches.sort((a, b) => {
+        const na = searchableName(a), nb = searchableName(b);
+        return (na === exactName ? 0 : 1) - (nb === exactName ? 0 : 1) ||
+          na.length - nb.length;
+      });
     }
   } else {
     return fail(req, "Enter the customer's 10-digit cell number. Or tap “Search by name instead” and enter first and last name.");
   }
   await audit("gift-search", `gift-search:${ip}`, {
-    kind, results: Math.min(matches.length, 8),
+    kind, results: Math.min(matches.length, cap),
     candidates: fetched.customers.length, pages: fetched.pages,
     failures: fetched.failures, truncated: fetched.truncated,
   });
   if (!matches.length && (fetched.failures || fetched.truncated)) return unavailable();
-  matches = matches.slice(0, 8);
+  matches = matches.slice(0, cap);
   const customers = [];
   for (const c of matches)
     customers.push({ ...maskedCustomer(c), selectionToken: await mintSearchToken(c) });
