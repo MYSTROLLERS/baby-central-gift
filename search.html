@@ -41,6 +41,7 @@ footer{color:#777;font-size:13px;text-align:center;margin-top:34px;line-height:1
 <header><h1>BABY <span>CENTRAL</span></h1><p class="sub">Search 2159 products · Brooklyn, NY · 718-372-2229</p></header>
 <div class="searchbox">
 <input id="q" type="search" autocomplete="off" placeholder="Search strollers, car seats, cribs…" aria-label="Search products">
+<input id="bc-hp" type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
 <button class="go" id="go" aria-label="Search">⌕</button>
 <div id="suggest"></div></div>
 <div class="chips" id="chips"></div>
@@ -160,8 +161,18 @@ $('go').onclick=()=>{hideSug();render()};
 // Analytics beacon: anonymous counts only (term, result count, clicked
 // product). No names/emails/IPs. Fire-and-forget, never blocks search.
 const BC_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
-function bcLog(body){try{fetch(BC_API,{method:"POST",headers:{"Content-Type":"application/json"},
- body:JSON.stringify({action:"search-event",...body}),keepalive:true}).catch(()=>{})}catch(e){}}
+// Client throttle (Dec 29 2026 IP auto-block): max 30 beacons/min
+// from this browser, repeat clicks deduped, honeypot sent empty.
+// Server enforces the real limit (>60/min or >300/hr per IP = block).
+let bcSent=[];
+function bcLog(body){try{
+ const now=Date.now();bcSent=bcSent.filter(t=>now-t<60000);
+ if(bcSent.length>=30)return;bcSent.push(now);
+ fetch(BC_API,{method:"POST",headers:{"Content-Type":"application/json"},
+ body:JSON.stringify({action:"search-event",hp:($('bc-hp')||{}).value||"",...body}),keepalive:true})
+ .then(r=>{if(r.status===429){const n=$('note');n.style.display='block';
+  n.textContent='Too many searches — please slow down and try again in a little while, or call us at 718-372-2229.'}})
+ .catch(()=>{})}catch(e){}}
 let bcTimer,bcLast="";
 function bcLogSearch(){clearTimeout(bcTimer);bcTimer=setTimeout(()=>{
  const q=$('q').value.trim().toLowerCase();
@@ -171,7 +182,11 @@ $('q').addEventListener('input',bcLogSearch);
 document.addEventListener('click',e=>{
  const a=e.target.closest('a[href*="mystrollers.com"]');if(!a)return;
  const card=a.closest('.card,.sug');const name=card?(card.querySelector('.name,b')||{}).textContent||"":"";
+ const key=a.href+'|'+$('q').value.trim().toLowerCase();
+ if(window._bcLastClick===key)return;window._bcLastClick=key;
  bcLog({kind:"click",term:$('q').value.trim().toLowerCase(),productName:name.trim(),productUrl:a.href});
 });
+const _q0=new URLSearchParams(location.search).get('q');
+if(_q0){$('q').value=_q0}
 render();
 </script></body></html>

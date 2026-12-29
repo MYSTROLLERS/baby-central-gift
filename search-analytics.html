@@ -24,11 +24,15 @@ a{color:#d96c00;font-weight:700}</style></head><body><div class="wrap">
 <div class="card"><b id="total">–</b><small>Total searches</small></div>
 <div class="card"><b id="clicks">–</b><small>Product clicks</small></div>
 <div class="card"><b id="zero">–</b><small>No-result searches</small></div>
+<div class="card"><b id="blockedCount">–</b><small>Blocked IPs (auto)</small></div>
 </div>
 <h2>Top 20 search terms</h2><table id="terms"></table>
 <h2>No-result terms (customers found nothing)</h2><table id="noresults"></table>
 <h2>Top clicked products</h2><table id="products"></table>
 <h2>Searches per day</h2><table id="perday"></table>
+<h2>Blocked IPs — auto-blocked for abuse</h2>
+<p class="sub">Hashed ID only, no raw IP shown. Blocked automatically at &gt;60 searches in 1 minute or &gt;300 in 1 hour (24 hours; repeat abuse 7 days).</p>
+<table id="blocked"></table>
 <p class="sub" id="sampleNote" style="display:none"><b>SAMPLE demo data</b> — not real customer searches.</p>
 </div>
 <script>
@@ -36,17 +40,29 @@ const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
 let range="today", DATA=null;
 function session(){try{return JSON.parse(localStorage.getItem("bc_gift_staff_session_v1")||"null")}catch(e){return null}}
 function showMsg(t){const m=document.getElementById("msg");m.style.display="block";m.innerHTML=t}
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function rows(el,list,fmt){document.getElementById(el).innerHTML=list.length?list.map(fmt).join(""):'<tr><td>No data yet</td></tr>'}
 function render(){
  if(!DATA)return; const d=DATA[range]||{total:0,clicks:0,zero:0,terms:[],noResults:[],products:[],perDay:[]};
  total.textContent=d.total; clicks.textContent=d.clicks; zero.textContent=d.zero;
  const max=Math.max(1,...d.perDay.map(x=>x.count));
- rows("terms",d.terms,x=>`<tr><td>${x.term}</td><td><b>${x.count}</b></td></tr>`);
- rows("noresults",d.noResults,x=>`<tr><td>${x.term}</td><td><b>${x.count}</b></td></tr>`);
- rows("products",d.products,x=>`<tr><td><a href="${x.url}">${x.name}</a></td><td><b>${x.count}</b></td></tr>`);
+ rows("terms",d.terms,x=>`<tr><td>${esc(x.term)}</td><td><b>${x.count}</b></td></tr>`);
+ rows("noresults",d.noResults,x=>`<tr><td>${esc(x.term)}</td><td><b>${x.count}</b></td></tr>`);
+ rows("products",d.products,x=>`<tr><td><a href="${esc(x.url)}">${esc(x.name)}</a></td><td><b>${x.count}</b></td></tr>`);
+ const bl=DATA.blocked||[];document.getElementById("blockedCount").textContent=DATA.blockedCount??bl.length;
+ rows("blocked",bl,x=>`<tr><td><b>${esc(x.id)}…</b><br><small>${esc(x.reason)} · ${x.hits} hits · block #${x.blockCount}</small></td><td>until<br><b>${esc(new Date(x.blockedUntil).toLocaleString())}</b></td><td><button class="tab" onclick="unblock('${esc(x.ipHash)}')">Unblock</button></td></tr>`);
  rows("perday",d.perDay,x=>`<tr><td>${x.day}</td><td style="width:55%"><div class="bar" style="width:${Math.round(x.count/max*100)}%"></div></td><td><b>${x.count}</b></td></tr>`);
 }
 document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.remove("on"));b.classList.add("on");range=b.dataset.range;render()});
+async function unblock(ipHash){
+ const s=session();if(!s||!s.staffToken)return;
+ if(!confirm("Unblock this IP? It can search again right away."))return;
+ try{const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({action:"staff-search-unblock",staffToken:s.staffToken,ipHash})});
+  const d=await r.json();
+  if(d.ok){showMsg("Unblocked ✓");load()}else showMsg(esc(d.error||d.message||"Unblock failed."))
+ }catch(e){showMsg("Could not unblock. Check connection.")}
+}
 async function load(){
  const s=session();
  if(!s||!s.staffToken){showMsg('Staff sign-in needed. <a href="staff.html">Log in on Staff page</a> first, then come back here.');return}
@@ -54,7 +70,7 @@ async function load(){
   const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({action:"staff-search-analytics",staffToken:s.staffToken})});
   const d=await r.json();
-  if(!d.ok){showMsg((d.message||"Analytics not set up yet.")+" Backend SQL/deploy may still be pending.");return}
+  if(!d.ok){showMsg(esc(d.error||d.message||"Analytics not set up yet.")+" Backend SQL/deploy may still be pending.");return}
   DATA=d; render();
  }catch(e){showMsg("Could not load analytics. Check connection and try again.")}
 }
@@ -65,6 +81,7 @@ if(new URLSearchParams(location.search).get("sample")==="1"){
   noResults:[{term:"nuna triv",count:6},{term:"diapers",count:3}],
   products:[{name:"Vista V3 Stroller",url:"https://www.mystrollers.com/",count:18},{name:"Doona X",url:"https://www.mystrollers.com/",count:12}],
   perDay:[{day:"Mon",count:80},{day:"Tue",count:96},{day:"Wed",count:74}]});
- DATA={today:mk(96,41,9),week:mk(612,260,54),month:mk(2400,1010,210)}; render();
+ DATA={today:mk(96,41,9),week:mk(612,260,54),month:mk(2400,1010,210),
+ blockedCount:1,blocked:[{id:"a1b2c3d4e5",ipHash:"a1b2c3d4e5",reason:">60 search events in 1 minute",hits:412,blockCount:1,blockedUntil:new Date(Date.now()+86400000).toISOString()}]}; render();
 } else load();
 </script></body></html>

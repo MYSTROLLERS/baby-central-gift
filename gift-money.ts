@@ -3457,16 +3457,93 @@ async function staffFunnel(req: Request, b: any) {
   return json(req, { ok: true, steps: FUNNEL_STEPS, today, weekStart, ...counts });
 }
 
-// ---------- own search analytics (Mike Dec 29 2026) ----------
-// Anonymous counts only: term, result count, clicked product, time.
-// No names, emails, IPs or session ids stored in search_events.
+// ---------- own search analytics + IP abuse auto-block ----------
+// Mike Dec 29 2026: "hackers that try to use page a lot. Can u block
+// ip automatically" — yes, backend side. Anonymous counts only in
+// search_events. Abuse tracking stores an HMAC-SHA256 hash of the IP
+// (keyed with the service key, never stored raw, never shown raw).
+// Thresholds: >60 search/click events in 1 minute OR >300 in 1 hour
+// from one IP hash => auto-block 24h. Repeat abuse (a prior block on
+// record) => 7 days. Blocked: 429, event NOT inserted, other
+// shoppers unaffected. Staff can unblock from Search Analytics.
+// Honest limit: search.html is a static GitHub Pages file, so no
+// server can stop a blocked IP from loading that HTML/catalog (it
+// is public feed data anyway). This protects the analytics/backend
+// and the future mystrollers.com header plug-in beacon path.
+const SEARCH_ABUSE_PER_MIN = 60;
+const SEARCH_ABUSE_PER_HOUR = 300;
+const SEARCH_BLOCK_MS = 24 * 3600_000;
+const SEARCH_BLOCK_REPEAT_MS = 7 * 24 * 3600_000;
+async function searchIpHash(ip: string) {
+  return await hmacHex(SERVICE_KEY || "baby-central-search", `search-ip:${ip}`);
+}
+// Pure decision, unit-tested in tests/search-ip-block.test.mjs
+// (mirrored there): counts include the current event.
+function searchAbuseDecision(perMin: number, perHour: number, priorBlocks: number) {
+  if (perMin > SEARCH_ABUSE_PER_MIN)
+    return { block: true, reason: `>${SEARCH_ABUSE_PER_MIN} search events in 1 minute`,
+      ms: priorBlocks > 0 ? SEARCH_BLOCK_REPEAT_MS : SEARCH_BLOCK_MS };
+  if (perHour > SEARCH_ABUSE_PER_HOUR)
+    return { block: true, reason: `>${SEARCH_ABUSE_PER_HOUR} search events in 1 hour`,
+      ms: priorBlocks > 0 ? SEARCH_BLOCK_REPEAT_MS : SEARCH_BLOCK_MS };
+  return { block: false, reason: "", ms: 0 };
+}
 async function searchEvent(req: Request, b: any, ip: string) {
   const kind = clean(b.kind, 10);
   const term = clean(b.term, 80).toLowerCase();
   if (!["search", "click"].includes(kind)) return fail(req, GENERIC, 400);
   if (kind === "search" && term.length < 2) return json(req, { ok: true });
-  if (await rateLimited(`search-event:${ip}`, 600))
-    return json(req, { ok: true });
+  const ipHash = await searchIpHash(ip || "unknown");
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  // 1) Already blocked? 429, no event, no hit row (block does not
+  //    extend itself), just bump counters for the staff list.
+  const { data: blockRow, error: blockErr } = await db.from("search_ip_blocks")
+    .select("*").eq("ip_hash", ipHash).maybeSingle();
+  if (blockErr) logDbError("search-ip-block-lookup", blockErr); // fail open for shoppers if SQL not run yet
+  if (blockRow?.blocked_until && new Date(blockRow.blocked_until).getTime() > now) {
+    await db.from("search_ip_blocks").update({
+      hit_count: (blockRow.hit_count ?? 0) + 1, last_seen: nowIso,
+    }).eq("ip_hash", ipHash);
+    return fail(req, "Too many searches. Please slow down and try again later.", 429);
+  }
+  // 2) Honeypot: real page sends hp:"" — a filled hp is a bot form-fill.
+  const honeypot = clean(b.hp, 80);
+  // 3) Record hit, then count last minute / last hour (incl. current).
+  const { error: hitErr } = await db.from("search_ip_hits").insert({ ip_hash: ipHash });
+  if (hitErr) logDbError("search-ip-hit", hitErr);
+  let perMin = 0, perHour = 0;
+  if (!hitErr) {
+    const [m, h] = await Promise.all([
+      db.from("search_ip_hits").select("id", { count: "exact", head: true })
+        .eq("ip_hash", ipHash).gte("created_at", new Date(now - 60_000).toISOString()),
+      db.from("search_ip_hits").select("id", { count: "exact", head: true })
+        .eq("ip_hash", ipHash).gte("created_at", new Date(now - 3600_000).toISOString()),
+    ]);
+    perMin = m.count ?? 0; perHour = h.count ?? 0;
+    // Opportunistic prune: hits older than 2 hours are useless.
+    if (Math.random() < 0.02)
+      await db.from("search_ip_hits").delete()
+        .lt("created_at", new Date(now - 2 * 3600_000).toISOString());
+  }
+  const priorBlocks = blockRow?.block_count ?? 0;
+  const decision = honeypot
+    ? { block: true, reason: "honeypot field filled (bot)",
+        ms: priorBlocks > 0 ? SEARCH_BLOCK_REPEAT_MS : SEARCH_BLOCK_MS }
+    : searchAbuseDecision(perMin, perHour, priorBlocks);
+  if (decision.block) {
+    const { error } = await db.from("search_ip_blocks").upsert({
+      ip_hash: ipHash,
+      blocked_until: new Date(now + decision.ms).toISOString(),
+      reason: decision.reason,
+      hit_count: (blockRow?.hit_count ?? 0) + Math.max(perHour, 1),
+      block_count: priorBlocks + 1,
+      first_seen: blockRow?.first_seen ?? nowIso,
+      last_seen: nowIso, unblocked_at: null, unblocked_by: null,
+    }, { onConflict: "ip_hash" });
+    logDbError("search-ip-block", error);
+    return fail(req, "Too many searches. Please slow down and try again later.", 429);
+  }
   const rc = Number.isFinite(b.resultCount) ? Math.max(0, Math.min(100000, Math.floor(b.resultCount))) : null;
   const { error } = await db.from("search_events").insert({
     kind, term, result_count: kind === "search" ? rc : null,
@@ -3509,7 +3586,37 @@ async function staffSearchAnalytics(req: Request, b: any) {
       perDay: tally(searches, (r: any) => nyDayOf(r.created_at)).sort().map(([day, count]) => ({ day, count })),
     };
   }
+  // Blocked IPs (hashed short id only, never raw IP). Missing table
+  // (SQL not run yet) => empty list, analytics still work.
+  const { data: blocks, error: blocksErr } = await db.from("search_ip_blocks")
+    .select("ip_hash,blocked_until,reason,hit_count,block_count,first_seen,last_seen")
+    .gt("blocked_until", new Date().toISOString())
+    .order("last_seen", { ascending: false }).limit(100);
+  if (blocksErr) logDbError("staff-search-blocks", blocksErr);
+  out.blocked = (blocks ?? []).map((r: any) => ({
+    id: String(r.ip_hash).slice(0, 10), ipHash: r.ip_hash,
+    blockedUntil: r.blocked_until, reason: r.reason,
+    hits: r.hit_count, blockCount: r.block_count,
+    firstSeen: r.first_seen, lastSeen: r.last_seen,
+  }));
+  out.blockedCount = out.blocked.length;
   return json(req, out);
+}
+async function staffSearchUnblock(req: Request, b: any) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const ipHash = clean(b.ipHash, 128).toLowerCase();
+  if (!/^[a-f0-9]{16,128}$/.test(ipHash)) return fail(req, GENERIC, 400);
+  const nowIso = new Date().toISOString();
+  const { data, error } = await db.from("search_ip_blocks")
+    .update({ blocked_until: nowIso, unblocked_at: nowIso, unblocked_by: staff.name })
+    .eq("ip_hash", ipHash).select("ip_hash").maybeSingle();
+  if (error) { logDbError("staff-search-unblock", error);
+    return fail(req, "Unblock failed. Run the search IP block SQL first.", 500); }
+  if (!data) return fail(req, "That blocked entry was not found.", 404);
+  // Clear its hit window so a normal shopper is not instantly re-blocked.
+  await db.from("search_ip_hits").delete().eq("ip_hash", ipHash);
+  return json(req, { ok: true, unblocked: ipHash.slice(0, 10) });
 }
 
 async function staffAdminVerify(req: Request, b: any, ip: string) {
@@ -7897,6 +8004,7 @@ Deno.serve(async (req: Request) => {
       case "staff-funnel": return await staffFunnel(req, b);
       case "search-event": return await searchEvent(req, b, ip);
       case "staff-search-analytics": return await staffSearchAnalytics(req, b);
+      case "staff-search-unblock": return await staffSearchUnblock(req, b);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
