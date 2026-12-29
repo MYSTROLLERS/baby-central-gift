@@ -3727,17 +3727,38 @@ async function searchRulesAll() {
   if (error) { logDbError("search-rules", error); return null; }
   return data ?? [];
 }
+async function searchStockRow() {
+  const { data, error } = await db.from("search_stock")
+    .select("stock,product_count,variant_count,in_count,backorder_count,out_count,updated_at,updated_by,last_error,last_error_at")
+    .eq("id", 1).maybeSingle();
+  if (error) { logDbError("search-stock", error); return null; }
+  return data ?? null;
+}
+const stockMeta = (row: any) => row ? {
+  stockUpdatedAt: row.updated_at ?? null, stockBy: row.updated_by ?? null,
+  stockProducts: row.product_count ?? null, stockVariants: row.variant_count ?? null,
+  stockIn: row.in_count ?? null, stockBackorder: row.backorder_count ?? null,
+  stockOut: row.out_count ?? null,
+  stockError: row.last_error ?? null, stockErrorAt: row.last_error_at ?? null,
+} : { stockUpdatedAt: null, stockBy: null, stockProducts: null,
+  stockVariants: null, stockIn: null, stockBackorder: null, stockOut: null,
+  stockError: null, stockErrorAt: null };
 async function searchConfig(req: Request, b: any) {
   const rules = await searchRulesAll();
   const { data: cat } = await db.from("search_catalog")
     .select("products,product_count,updated_at").eq("id", 1).maybeSingle();
+  const stockRow = await searchStockRow();
   const builtAt = Date.parse(clean(b.builtAt, 40)) || 0;
   const catAt = cat?.updated_at ? Date.parse(cat.updated_at) : 0;
   return json(req, { ok: true, rules: rules ?? [],
     catalogUpdatedAt: cat?.updated_at ?? null,
     catalogCount: cat?.product_count ?? null,
     // Only ship the big catalog when it beats the baked-in one.
-    catalog: (cat && catAt > builtAt) ? cat.products : null });
+    catalog: (cat && catAt > builtAt) ? cat.products : null,
+    // True stock always ships (compact slug/variant map): it can be
+    // newer than either catalog. No row/SQL yet => null, page falls
+    // back to feed availability and says so in staff, never fakes.
+    stock: stockRow?.stock ?? null, ...stockMeta(stockRow) });
 }
 async function staffSearchRules(req: Request, b: any) {
   const staff = await staffAuth(b);
@@ -3746,10 +3767,11 @@ async function staffSearchRules(req: Request, b: any) {
   if (!rules) return fail(req, "Search control is not set up yet. Run the search rules SQL first.", 500);
   const { data: cat } = await db.from("search_catalog")
     .select("product_count,updated_at,updated_by").eq("id", 1).maybeSingle();
+  const stockRow = await searchStockRow();
   return json(req, { ok: true, rules,
     catalogUpdatedAt: cat?.updated_at ?? null,
     catalogCount: cat?.product_count ?? null,
-    catalogBy: cat?.updated_by ?? null });
+    catalogBy: cat?.updated_by ?? null, ...stockMeta(stockRow) });
 }
 async function staffSearchRulesSave(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
@@ -3833,6 +3855,137 @@ function parseSearchFeed(xml: string) {
   }
   return products;
 }
+
+// True inventory (Mike Dec 29 2026): Lightspeed eCom API key limit
+// is 3 and all 3 are in use (Price Match Discounts, AdVision
+// replacement, ZD #1643867), so REUSE the existing Price Match key
+// already in Supabase secrets (LIGHTSPEED_ECOM_API_KEY/SECRET).
+// No new key, nothing deleted. Read-only GETs only:
+//   products.json?limit=250&page=N&fields=id,url,title
+//   variants.json?limit=250&page=N&fields=id,title,stockLevel,stockTracking,product
+// Variant stockTracking: disabled=no tracking, enabled=tracking no
+// backorders, indicator=tracking allow backorders (Lightspeed docs).
+// Product status: any qty>0 or untracked = in store; else any
+// indicator = backorder; else out. Permission failure (key may be
+// discounts-only) is stored + shown in staff, old stock kept.
+async function ecomStockApi(path: string): Promise<any> {
+  if (!ECOM_API_KEY || !ECOM_API_SECRET)
+    throw new Error("Lightspeed eCom key/secret not in Supabase secrets (LIGHTSPEED_ECOM_API_KEY/SECRET).");
+  const r = await fetchTimeout(`${ECOM_API_BASE}/${path}`, {
+    headers: { Accept: "application/json",
+      Authorization: "Basic " + btoa(`${ECOM_API_KEY}:${ECOM_API_SECRET}`) },
+  }, 30000).catch(() => null);
+  const data = r ? await r.json().catch(() => null) : null;
+  if (!r || !r.ok) {
+    const msg = clean(data?.error?.message ?? data?.message ??
+      (typeof data?.error === "string" ? data.error : ""), 240);
+    throw new Error(`Lightspeed inventory read failed${r ? " (" + r.status + ")" : ""}${msg ? ": " + msg : ""}` +
+      (r && (r.status === 401 || r.status === 403)
+        ? " — the Price Match key may not have Products/Variants read permission. In eCom Settings > Developers > API keys, edit 'Price Match Discounts' and add read permission (no new key needed)."
+        : ""));
+  }
+  return data;
+}
+async function ecomStockPages(resource: string, fields: string): Promise<any[]> {
+  const out: any[] = [];
+  for (let page = 1; page <= 60; page++) {
+    const data = await ecomStockApi(
+      `${resource}.json?limit=250&page=${page}&fields=${fields}`);
+    const items = asArray(data?.[resource] ?? data?.[resource.replace(/s$/, "")]);
+    out.push(...items);
+    if (items.length < 250) break;
+    if (page === 60) throw new Error(`Lightspeed ${resource} list too large (>${out.length}); stock kept as-is.`);
+  }
+  return out;
+}
+const stockSlug = (url: unknown) => clean(url, 500).toLowerCase()
+  .split("?")[0].split("/").filter(Boolean).pop()?.replace(/\.html$/i, "") ?? "";
+// code: 2=in store, 1=backorder, 0=out, 3=untracked (treat as in)
+function variantStockCode(v: any): [number, number] {
+  const qty = Math.floor(Number(v?.stockLevel) || 0);
+  const tracking = clean(v?.stockTracking, 20).toLowerCase();
+  if (tracking === "disabled" || tracking === "false") return [3, qty];
+  if (qty > 0) return [2, qty];
+  if (tracking === "indicator") return [1, qty];
+  return [0, qty];
+}
+async function fetchTrueStock() {
+  const [products, variants] = await Promise.all([
+    ecomStockPages("products", "id,url,title"),
+    ecomStockPages("variants", "id,title,stockLevel,stockTracking,product"),
+  ]);
+  if (products.length < 1000 || variants.length < 1000)
+    throw new Error(`Lightspeed inventory looked wrong (${products.length} products, ${variants.length} variants); stock kept as-is.`);
+  const slugById = new Map<string, string>();
+  for (const prod of products) {
+    const slug = stockSlug(prod?.url);
+    if (prod?.id && slug) slugById.set(String(prod.id), slug);
+  }
+  const bySlug: Record<string, [number, number]> = {};
+  const byVariant: Record<string, [number, number]> = {};
+  const agg = new Map<string, { code: number; qty: number }>();
+  for (const v of variants) {
+    if (!v?.id) continue;
+    const [code, qty] = variantStockCode(v);
+    byVariant[String(v.id)] = [code, qty];
+    const pid = String(v?.product?.resource?.id ?? v?.product?.id ??
+      (typeof v?.product === "string" ? v.product.split("/").pop() : "") ?? "");
+    const slug = slugById.get(pid);
+    if (!slug) continue;
+    const cur = agg.get(slug) ?? { code: 0, qty: 0 };
+    cur.qty += Math.max(0, qty);
+    // in/untracked beats backorder beats out
+    const rank = (c: number) => c === 1 ? 1 : c === 0 ? 0 : 2;
+    if (rank(code) > rank(cur.code)) cur.code = code;
+    agg.set(slug, cur);
+  }
+  let inCount = 0, backCount = 0, outCount = 0;
+  for (const [slug, a] of agg) {
+    bySlug[slug] = [a.code, a.qty];
+    if (a.code === 1) backCount++; else if (a.code === 0) outCount++; else inCount++;
+  }
+  if (agg.size < 1000)
+    throw new Error(`Lightspeed inventory matched only ${agg.size} products; stock kept as-is.`);
+  return { stock: { p: bySlug, v: byVariant },
+    productCount: agg.size, variantCount: Object.keys(byVariant).length,
+    inCount, backCount, outCount };
+}
+async function saveTrueStock(staffName: string) {
+  try {
+    const s = await fetchTrueStock();
+    const nowIso = new Date().toISOString();
+    const { error } = await db.from("search_stock").upsert({
+      id: 1, stock: s.stock, product_count: s.productCount,
+      variant_count: s.variantCount, in_count: s.inCount,
+      backorder_count: s.backCount, out_count: s.outCount,
+      updated_at: nowIso, updated_by: staffName,
+      last_error: null, last_error_at: null }, { onConflict: "id" });
+    if (error) throw new Error("Stock save failed. Run the search stock SQL first.");
+    return { ok: true as const, stockUpdatedAt: nowIso, stockBy: staffName,
+      stockProducts: s.productCount, stockVariants: s.variantCount,
+      stockIn: s.inCount, stockBackorder: s.backCount, stockOut: s.outCount,
+      stockError: null, stockErrorAt: null };
+  } catch (e: any) {
+    const msg = clean(e?.message ?? e, 400) || "Inventory update failed.";
+    const nowIso = new Date().toISOString();
+    // Record the error for staff; keep last good stock untouched.
+    // If the table itself is missing this update just no-ops.
+    await db.from("search_stock").update(
+      { last_error: msg, last_error_at: nowIso }).eq("id", 1);
+    return { ok: false as const, stockError: msg, stockErrorAt: nowIso };
+  }
+}
+async function staffSearchStockUpdate(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`search-stock:${ip}`, 6))
+    return fail(req, "Too many inventory updates. Please wait a bit.", 429);
+  const r = await saveTrueStock(staff.name);
+  await audit("staff-search-stock-update", `search-stock:${ip}`,
+    { by: staff.name, ok: r.ok, products: r.ok ? r.stockProducts : null });
+  if (!r.ok) return fail(req, r.stockError, 502);
+  return json(req, r);
+}
 async function staffSearchUpdateNow(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -3851,10 +4004,15 @@ async function staffSearchUpdateNow(req: Request, b: any, ip: string) {
     updated_at: nowIso, updated_by: staff.name }, { onConflict: "id" });
   if (error) { logDbError("search-update-now", error);
     return fail(req, "Update failed. Run the search rules SQL first.", 500); }
+  // Update Now also refreshes true inventory (same reused key).
+  // Inventory failure never blocks the catalog update; the error is
+  // returned + stored so staff sees exactly what to fix.
+  const stock = await saveTrueStock(staff.name);
   await audit("staff-search-update-now", `search-update:${ip}`,
-    { by: staff.name, products: products.length });
+    { by: staff.name, products: products.length, stockOk: stock.ok });
   return json(req, { ok: true, catalogCount: products.length,
-    catalogUpdatedAt: nowIso, catalogBy: staff.name });
+    catalogUpdatedAt: nowIso, catalogBy: staff.name, ...stock,
+    ...(stock.ok ? {} : { stockWarning: stock.stockError }) });
 }
 
 async function staffAdminVerify(req: Request, b: any, ip: string) {
@@ -8248,6 +8406,7 @@ Deno.serve(async (req: Request) => {
       case "staff-search-rules": return await staffSearchRules(req, b);
       case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
       case "staff-search-update-now": return await staffSearchUpdateNow(req, b, ip);
+      case "staff-search-stock-update": return await staffSearchStockUpdate(req, b, ip);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
