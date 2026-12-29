@@ -3539,8 +3539,10 @@ async function staffFunnel(req: Request, b: any) {
 // ---------- own search analytics + IP abuse auto-block ----------
 // Mike Dec 29 2026: "hackers that try to use page a lot. Can u block
 // ip automatically" — yes, backend side. Anonymous counts only in
-// search_events. Abuse tracking stores an HMAC-SHA256 hash of the IP
-// (keyed with the service key, never stored raw, never shown raw).
+// search_events. Abuse tracking keys on an HMAC-SHA256 hash of the
+// IP; the plain IP is also stored on the block/allowed row only so
+// staff can see which IP it is (Mike Dec 29 2026: "Not showing the
+// ip blocked") — shown in staff Search Analytics only, never public.
 // Thresholds: >60 search/click events in 1 minute OR >300 in 1 hour
 // from one IP hash => auto-block 24h. Repeat abuse (a prior block on
 // record) => 7 days. Blocked: 429, event NOT inserted, other
@@ -3569,8 +3571,9 @@ function searchAbuseDecision(perMin: number, perHour: number, priorBlocks: numbe
 }
 // Manual IP block (Mike Dec 29 2026: "block that" IP in own search
 // too). Staff type an IP in Search Analytics -> Blocked IPs; it is
-// hashed server-side exactly like auto-block (raw IP never stored
-// or shown) and blocked PERMANENTLY (blocked_until year 9999,
+// hashed server-side exactly like auto-block, the plain IP is kept
+// in ip_plain so the staff list shows it, and it is blocked
+// PERMANENTLY (blocked_until year 9999,
 // reason "Manual block by <staff>") until staff Unblocks it.
 // Auto-block can never shorten it: blocked check returns 429
 // before any auto-block upsert. No SQL migration needed.
@@ -3596,21 +3599,37 @@ function searchBlockEdit(duration: unknown, note: unknown,
   return { blocked_until: until, reason, duration: d };
 }
 // Pure, unit-tested: normalize like clientIp() so the manual hash
-// matches the event hash, validate v4/v6, refuse store/private IPs
-// (blocking the POS or a LAN address would block the store itself).
-function validManualBlockIp(raw: unknown): string {
+// matches the event hash, validate v4/v6 shape.
+function validIpAddress(raw: unknown): string {
   const ip = normalizeIp(clean(raw, 80));
-  if (!ip || ip === "unknown" || ip === BABY_CENTRAL_POS_IP) return "";
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
-    const parts = ip.split(".").map(Number);
-    if (parts.some((n) => n > 255)) return "";
-    return isPublicIp(ip) ? ip : "";
-  }
+  if (!ip || ip === "unknown") return "";
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip))
+    return ip.split(".").map(Number).some((n) => n > 255) ? "" : ip;
   if (ip.includes(":") && /^[0-9a-f:]+$/.test(ip) &&
       ip.split("::").length <= 2 &&
       ip.split(":").every((g) => g === "" || /^[0-9a-f]{1,4}$/.test(g)))
-    return isPublicIp(ip) ? ip : "";
+    return ip;
   return "";
+}
+// Manual block additionally refuses store/private IPs (blocking the
+// POS or a LAN address would block the store itself).
+function validManualBlockIp(raw: unknown): string {
+  const ip = validIpAddress(raw);
+  if (!ip || ip === BABY_CENTRAL_POS_IP) return "";
+  return isPublicIp(ip) ? ip : "";
+}
+// Always allowed IPs (Mike Dec 29 2026: "make always allowed ip
+// section so it doesnt block"): staff list in Search Analytics.
+// An allowed IP is NEVER blocked — auto-block, honeypot and manual
+// block all skip/refuse it, and adding it clears any current block.
+// Store/private IPs are allowed here on purpose (that is the point).
+// Table search_ip_allowed (search-ip-allowed-migration.sql); if the
+// SQL has not run yet the check fails open (normal blocking).
+async function searchIpAllowed(ipHash: string): Promise<boolean> {
+  const { data, error } = await db.from("search_ip_allowed")
+    .select("ip_hash").eq("ip_hash", ipHash).maybeSingle();
+  if (error) { logDbError("search-ip-allowed-lookup", error); return false; }
+  return !!data;
 }
 async function searchEvent(req: Request, b: any, ip: string) {
   const kind = clean(b.kind, 10);
@@ -3620,24 +3639,30 @@ async function searchEvent(req: Request, b: any, ip: string) {
   const ipHash = await searchIpHash(ip || "unknown");
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
+  const plainIp = validIpAddress(ip);
+  // 0) Always allowed? Never blocked, no hit counting — straight to
+  //    recording the event below.
+  const allowed = await searchIpAllowed(ipHash);
   // 1) Already blocked? 429, no event, no hit row (block does not
   //    extend itself), just bump counters for the staff list.
   const { data: blockRow, error: blockErr } = await db.from("search_ip_blocks")
     .select("*").eq("ip_hash", ipHash).maybeSingle();
   if (blockErr) logDbError("search-ip-block-lookup", blockErr); // fail open for shoppers if SQL not run yet
-  if (blockRow?.blocked_until && new Date(blockRow.blocked_until).getTime() > now) {
+  if (!allowed && blockRow?.blocked_until && new Date(blockRow.blocked_until).getTime() > now) {
     await db.from("search_ip_blocks").update({
       hit_count: (blockRow.hit_count ?? 0) + 1, last_seen: nowIso,
+      ...(plainIp && !blockRow.ip_plain ? { ip_plain: plainIp } : {}),
     }).eq("ip_hash", ipHash);
     return fail(req, "Too many searches. Please slow down and try again later.", 429);
   }
   // 2) Honeypot: real page sends hp:"" — a filled hp is a bot form-fill.
   const honeypot = clean(b.hp, 80);
   // 3) Record hit, then count last minute / last hour (incl. current).
-  const { error: hitErr } = await db.from("search_ip_hits").insert({ ip_hash: ipHash });
+  const { error: hitErr } = allowed ? { error: null }
+    : await db.from("search_ip_hits").insert({ ip_hash: ipHash });
   if (hitErr) logDbError("search-ip-hit", hitErr);
   let perMin = 0, perHour = 0;
-  if (!hitErr) {
+  if (!hitErr && !allowed) {
     const [m, h] = await Promise.all([
       db.from("search_ip_hits").select("id", { count: "exact", head: true })
         .eq("ip_hash", ipHash).gte("created_at", new Date(now - 60_000).toISOString()),
@@ -3651,13 +3676,15 @@ async function searchEvent(req: Request, b: any, ip: string) {
         .lt("created_at", new Date(now - 2 * 3600_000).toISOString());
   }
   const priorBlocks = blockRow?.block_count ?? 0;
-  const decision = honeypot
-    ? { block: true, reason: "honeypot field filled (bot)",
-        ms: priorBlocks > 0 ? SEARCH_BLOCK_REPEAT_MS : SEARCH_BLOCK_MS }
-    : searchAbuseDecision(perMin, perHour, priorBlocks);
+  const decision = allowed
+    ? { block: false, reason: "", ms: 0 }
+    : honeypot
+      ? { block: true, reason: "honeypot field filled (bot)",
+          ms: priorBlocks > 0 ? SEARCH_BLOCK_REPEAT_MS : SEARCH_BLOCK_MS }
+      : searchAbuseDecision(perMin, perHour, priorBlocks);
   if (decision.block) {
     const { error } = await db.from("search_ip_blocks").upsert({
-      ip_hash: ipHash,
+      ip_hash: ipHash, ip_plain: plainIp || blockRow?.ip_plain || null,
       blocked_until: new Date(now + decision.ms).toISOString(),
       reason: decision.reason,
       hit_count: (blockRow?.hit_count ?? 0) + Math.max(perHour, 1),
@@ -3808,15 +3835,18 @@ async function staffSearchAnalytics(req: Request, b: any) {
       perDay: tally(searches, (r: any) => nyDayOf(r.created_at)).sort().map(([day, count]) => ({ day, count })),
     };
   }
-  // Blocked IPs (hashed short id only, never raw IP). Missing table
-  // (SQL not run yet) => empty list, analytics still work.
+  // Blocked IPs with plain IP for staff (older rows made before
+  // ip_plain existed show the short id until the IP is re-entered
+  // or hits again). Missing table/column (SQL not run yet) =>
+  // empty list, analytics still work.
   const { data: blocks, error: blocksErr } = await db.from("search_ip_blocks")
-    .select("ip_hash,blocked_until,reason,hit_count,block_count,first_seen,last_seen")
+    .select("ip_hash,ip_plain,blocked_until,reason,hit_count,block_count,first_seen,last_seen")
     .gt("blocked_until", new Date().toISOString())
     .order("last_seen", { ascending: false }).limit(100);
   if (blocksErr) logDbError("staff-search-blocks", blocksErr);
   out.blocked = (blocks ?? []).map((r: any) => ({
     id: String(r.ip_hash).slice(0, 10), ipHash: r.ip_hash,
+    ip: r.ip_plain ?? "",
     manual: isManualSearchBlock(r.reason),
     permanent: new Date(r.blocked_until).getFullYear() > 9000,
     blockedUntil: r.blocked_until, reason: r.reason,
@@ -3824,6 +3854,16 @@ async function staffSearchAnalytics(req: Request, b: any) {
     firstSeen: r.first_seen, lastSeen: r.last_seen,
   }));
   out.blockedCount = out.blocked.length;
+  const { data: allowedRows, error: allowedErr } = await db.from("search_ip_allowed")
+    .select("ip_hash,ip_plain,note,added_by,created_at")
+    .order("created_at", { ascending: true }).limit(100);
+  if (allowedErr) logDbError("staff-search-allowed", allowedErr);
+  out.allowed = (allowedRows ?? []).map((r: any) => ({
+    id: String(r.ip_hash).slice(0, 10), ipHash: r.ip_hash,
+    ip: r.ip_plain ?? "", note: r.note ?? "",
+    addedBy: r.added_by ?? "", createdAt: r.created_at,
+  }));
+  out.allowedCount = out.allowed.length;
   return json(req, out);
 }
 async function staffSearchUnblock(req: Request, b: any) {
@@ -3851,11 +3891,13 @@ async function staffSearchBlockIp(req: Request, b: any, ip: string) {
   if (await rateLimited(`staff-search-block:${ip}`, 60))
     return fail(req, "Too many tries. Please slow down.", 429);
   const ipHash = await searchIpHash(target);
+  if (await searchIpAllowed(ipHash))
+    return fail(req, "That IP is in Always allowed, so it cannot be blocked. Remove it from Always allowed first.", 400);
   const nowIso = new Date().toISOString();
   const { data: existing } = await db.from("search_ip_blocks")
     .select("*").eq("ip_hash", ipHash).maybeSingle();
   const { error } = await db.from("search_ip_blocks").upsert({
-    ip_hash: ipHash,
+    ip_hash: ipHash, ip_plain: target,
     blocked_until: SEARCH_MANUAL_BLOCK_UNTIL,
     reason: `Manual block by ${clean(staff.name, 60) || "staff"}`,
     hit_count: existing?.hit_count ?? 0,
@@ -3865,10 +3907,9 @@ async function staffSearchBlockIp(req: Request, b: any, ip: string) {
   }, { onConflict: "ip_hash" });
   if (error) { logDbError("staff-search-block-ip", error);
     return fail(req, "Block failed. Run the search IP block SQL first.", 500); }
-  // Audit hashed id only — raw IP never stored/logged.
   await audit("staff-search-block-ip", `staff-search-block:${ip}`,
-    { by: staff.name, id: ipHash.slice(0, 10) });
-  return json(req, { ok: true, blocked: ipHash.slice(0, 10), manual: true });
+    { by: staff.name, id: ipHash.slice(0, 10), ip: target });
+  return json(req, { ok: true, blocked: target, manual: true });
 }
 
 async function staffSearchBlockEdit(req: Request, b: any, ip: string) {
@@ -3893,6 +3934,50 @@ async function staffSearchBlockEdit(req: Request, b: any, ip: string) {
     { by: staff.name, id: ipHash.slice(0, 10), duration: edit.duration });
   return json(req, { ok: true, edited: ipHash.slice(0, 10),
     blockedUntil: data.blocked_until, reason: data.reason });
+}
+
+async function staffSearchAllowIp(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const target = validIpAddress(b.ip);
+  if (!target) return fail(req, "Enter a valid IP address.", 400);
+  if (await rateLimited(`staff-search-allow:${ip}`, 60))
+    return fail(req, "Too many tries. Please slow down.", 429);
+  const ipHash = await searchIpHash(target);
+  const { error } = await db.from("search_ip_allowed").upsert({
+    ip_hash: ipHash, ip_plain: target,
+    note: clean(b.note, 80).replace(/\s+/g, " "),
+    added_by: clean(staff.name, 60) || "staff",
+  }, { onConflict: "ip_hash" });
+  if (error) { logDbError("staff-search-allow-ip", error);
+    return fail(req, "Allow failed. Run the search IP allowed SQL first.", 500); }
+  // Never blocked means right now too: clear any current block +
+  // hit window for this IP.
+  const nowIso = new Date().toISOString();
+  await db.from("search_ip_blocks")
+    .update({ blocked_until: nowIso, unblocked_at: nowIso,
+      unblocked_by: staff.name, ip_plain: target })
+    .eq("ip_hash", ipHash);
+  await db.from("search_ip_hits").delete().eq("ip_hash", ipHash);
+  await audit("staff-search-allow-ip", `staff-search-allow:${ip}`,
+    { by: staff.name, id: ipHash.slice(0, 10), ip: target });
+  return json(req, { ok: true, allowed: target });
+}
+async function staffSearchAllowRemove(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const ipHash = clean(b.ipHash, 128).toLowerCase();
+  if (!/^[a-f0-9]{16,128}$/.test(ipHash)) return fail(req, GENERIC, 400);
+  if (await rateLimited(`staff-search-allow:${ip}`, 60))
+    return fail(req, "Too many tries. Please slow down.", 429);
+  const { data, error } = await db.from("search_ip_allowed")
+    .delete().eq("ip_hash", ipHash).select("ip_hash,ip_plain").maybeSingle();
+  if (error) { logDbError("staff-search-allow-remove", error);
+    return fail(req, "Remove failed. Run the search IP allowed SQL first.", 500); }
+  if (!data) return fail(req, "That allowed entry was not found.", 404);
+  await audit("staff-search-allow-remove", `staff-search-allow:${ip}`,
+    { by: staff.name, id: ipHash.slice(0, 10), ip: data.ip_plain ?? "" });
+  return json(req, { ok: true, removed: data.ip_plain ?? ipHash.slice(0, 10) });
 }
 
 // ---------- staff search control (Mike Dec 29 2026) ----------
@@ -9008,6 +9093,8 @@ Deno.serve(async (req: Request) => {
       case "staff-search-unblock": return await staffSearchUnblock(req, b);
       case "staff-search-block-ip": return await staffSearchBlockIp(req, b, ip);
       case "staff-search-block-edit": return await staffSearchBlockEdit(req, b, ip);
+      case "staff-search-allow-ip": return await staffSearchAllowIp(req, b, ip);
+      case "staff-search-allow-remove": return await staffSearchAllowRemove(req, b, ip);
       case "search-config": return await searchConfig(req, b);
       case "staff-search-rules": return await staffSearchRules(req, b);
       case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
