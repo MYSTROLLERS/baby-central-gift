@@ -71,9 +71,10 @@
 .sug img{width:54px;height:54px;object-fit:contain;background:#fafafa;border-radius:8px}
 .sug b{display:block;font-size:15px;line-height:1.25}.sug small{color:#777}.sug .p{margin-left:auto;font-weight:800;color:#d96c00;white-space:nowrap}
 .chips{text-align:center;margin:18px 0 10px}.chip{border:1px solid #f3b6cb;background:#fff0f5;border-radius:999px;padding:7px 12px;margin:3px;cursor:pointer;font-size:14px;vertical-align:middle}
-/* Brand logos in search (Mike Dec 29 2026): card logo DOUBLE
-   28->56px; shortcut ROW + chip 50% bigger than original live
-   (row 34->51px, chip 26->39px), not double. */
+/* Brand logos in search (Mike Dec 29 2026): card logo doubled
+   again 56->112px (Mike Dec 29 9:56 AM screenshot); shortcut ROW
+   + chip 50% bigger than original live (row 34->51px, chip
+   26->39px), not double. */
 .chip-logo{background:#fff;padding:5px 14px}.chip-logo img{height:39px;width:auto;max-width:min(165px,70vw);object-fit:contain;display:block}
 .brandlogos{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:10px 0 6px}
 .brandlogos button{border:1px solid #eee;background:#fff;border-radius:16px;padding:10px 16px;cursor:pointer;max-width:100%}
@@ -117,10 +118,13 @@
 @media(max-width:640px){.wrap{padding:0 14px 36px}.grid{gap:26px 14px}}
 @media(max-width:480px){.grid{grid-template-columns:1fr}}
 /* Product card (Mike screenshot Dec 29 2026): light grey image
-   area, + circle bottom-left, blue brand name + brand logo (56px,
-   kept), name 2 lines, red price, View/Add to Registry buttons,
+   area, + circle bottom-left, brand logo doubled to 112px with
+   blue brand name aligned under it, name 2 lines, red price,
+   View/Add to Registry buttons,
    Mike Dec 29 9:52 AM: Variations row directly UNDER big image,
    hover thumbnail swaps main + shows color when reliably known.
+   Mike Dec 29 9:56 AM: click/tap thumbnail goes straight to
+   that item's product page.
    Feed additional_image_link used as variation images (1,310
    products); feed has no variant/color fields and filenames are
    generic imageN.jpg, so only main-image color from product name
@@ -144,20 +148,25 @@
    now .cardimglink only, and + is fixed square at every breakpoint. */
 .cardimg>.plusbtn{position:absolute;left:10px;bottom:10px;top:auto;right:auto;width:38px;height:38px;min-width:38px;min-height:38px;max-width:38px;max-height:38px;aspect-ratio:1/1;flex:none;box-sizing:border-box;padding:0;border-radius:50%;background:#fff;color:#222;text-decoration:none;font-size:26px;line-height:1;display:flex;align-items:center;justify-content:center;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.18);font-weight:400;z-index:3}
 /* Variations UNDER big image (Mike Dec 29 9:52 AM): thumbnails
-   from feed additional_image_link, hover/focus swaps main image.
+   from feed additional_image_link, hover/focus swaps main image,
+   click/tap goes to product page (Mike Dec 29 9:56 AM).
    Color tooltip only when reliably extracted from product name
    (main image); feed filenames are generic imageN.jpg and feed has
    no variant/color fields, so extra thumbs get no fake color. */
 .variations{display:flex;gap:8px;align-items:center;padding:8px 2px 0;min-height:54px;overflow-x:auto;scrollbar-width:none}
 .variations::-webkit-scrollbar{display:none}
-.varthumb{position:relative;flex:none;width:52px;height:52px;min-width:52px;min-height:52px;max-width:52px;max-height:52px;aspect-ratio:1/1;padding:3px;border:1px solid #ddd;border-radius:8px;background:#f7f7f7;cursor:pointer;box-sizing:border-box}
+.varthumb{display:block;position:relative;flex:none;width:52px;height:52px;min-width:52px;min-height:52px;max-width:52px;max-height:52px;aspect-ratio:1/1;padding:3px;border:1px solid #ddd;border-radius:8px;background:#f7f7f7;cursor:pointer;box-sizing:border-box;text-decoration:none}
 .varthumb img{width:100%;height:100%;object-fit:contain;display:block}
 .varthumb:hover,.varthumb:focus-visible,.varthumb.active{border-color:#222;outline:2px solid #222;outline-offset:-2px}
 .varthumb[data-color]:hover::after,.varthumb[data-color]:focus-visible::after{content:attr(data-color);position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%);background:rgba(20,20,20,.88);color:#fff;font-size:12px;font-weight:700;line-height:1.2;padding:6px 9px;border-radius:999px;white-space:nowrap;z-index:5;pointer-events:none}
 .body{padding:8px 2px 0;display:flex;flex-direction:column;gap:5px;flex:1}
-.brandrow{display:flex;align-items:center;gap:10px;min-height:56px}
-.brand{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#888;font-weight:700;display:flex;align-items:center}
-.brand img{height:56px;width:auto;max-width:min(190px,58%);object-fit:contain;object-position:left center;display:block}
+/* Card brand logo DOUBLE 56->112px (Mike Dec 29 9:56 AM): logo
+   on its own line at 112px tall (wide logos capped to card width,
+   never cropped/overflowing), blue brand name aligned left under
+   it so logo + name never collide at any card width. */
+.brandrow{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:112px}
+.brand{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#888;font-weight:700;display:flex;align-items:center;max-width:100%}
+.brand img{height:112px;width:auto;max-width:100%;object-fit:contain;object-position:left center;display:block}
 .brandname{color:#1a5fb4;font-weight:800;font-size:16px;line-height:1.2}
 .sug .sugbrand img{height:40px;width:auto;max-width:min(180px,45vw);object-fit:contain;display:block;margin-top:3px}
 .name{font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.7em}
@@ -298,8 +307,9 @@ const brandLogo=b=>BRAND_LOGOS[brandKey(b)]||'';
 function brandMark(b){const u=brandLogo(b);
  return u?`<img src="${u}" alt="${esc(b)}" title="${esc(b)}" loading="lazy" onerror="this.parentNode.textContent=this.alt">`:esc(b||'Baby Central')}
 // Variations under big image (Mike Dec 29 9:52 AM): main image +
-// feed additional_image_link thumbs (p[7], up to 5). Hover/focus/
-// tap swaps main image. Color label ONLY for main image when a
+// feed additional_image_link thumbs (p[7], up to 5). Hover/focus
+// swaps main image; click/tap goes straight to product page p[2]
+// (Mike Dec 29 9:56 AM). Color label ONLY for main image when a
 // color is reliably in the product name (specific "In X"/"- X"
 // suffix containing a color word, else COLOR_DEFS). Extra images:
 // no color field/filename in feed, so no invented color name.
@@ -313,7 +323,7 @@ function variationsRow(p){const extras=(p[7]||[]).filter(u=>u&&u!==p[3]).slice(0
  const color=mainColor(p), imgs=[p[3],...extras];
  return `<div class="variations" aria-label="Variations">${imgs.map((u,i)=>{
   const label=i===0?color:'';
-  return `<button type="button" class="varthumb${i===0?' active':''}" data-full="${esc(u)}"${label?` data-color="${esc(label)}" title="${esc(label)}"`:''} aria-label="${label?esc(label)+' variation':'View variation image '+(i+1)}"><img src="${esc(u)}" alt="" loading="lazy"></button>`}).join('')}</div>`}
+  return `<a class="varthumb${i===0?' active':''}" href="${esc(p[2])}" data-full="${esc(u)}"${label?` data-color="${esc(label)}" title="${esc(label)}"`:''} aria-label="${label?esc(label)+' variation — view product':'View product — variation image '+(i+1)}"><img src="${esc(u)}" alt="" loading="lazy"></a>`}).join('')}</div>`}
 // Price filter is a Min/Max scroll slider (quadratic scale for
 // fine low-price drag) and keeps its result count. Availability
 // shows only In stock, NO counts (Mike Dec 29 9:49 AM).
@@ -400,14 +410,15 @@ function render(){
   <div class="btns"><a class="btn view" href="${p[2]}">View Product</a><a class="btn reg" href="${p[2]}">Add to Registry</a></div></div></article>`}).join('')
   :'<div class="empty"><h2>No matches</h2><p>Try Vista, car seat, crib, or call us at 718-372-2229.</p></div>';
 }
-// Hover/focus/tap a variation thumb: swap big image, mark active.
+// Hover/focus a variation thumb: swap big image, mark active.
+// Click/tap: thumbnail is a link to the product page (p[2]), so
+// it navigates straight there — no click handler intercepting it.
 // Tooltip color is CSS ::after from data-color (only when known).
-function showVariation(btn){if(!btn)return;const card=btn.closest('.card');if(!card)return;
- const main=card.querySelector('img.main');if(main&&btn.dataset.full)main.src=btn.dataset.full;
- card.querySelectorAll('.varthumb').forEach(x=>x.classList.toggle('active',x===btn))}
+function showVariation(el){if(!el)return;const card=el.closest('.card');if(!card)return;
+ const main=card.querySelector('img.main');if(main&&el.dataset.full)main.src=el.dataset.full;
+ card.querySelectorAll('.varthumb').forEach(x=>x.classList.toggle('active',x===el))}
 $('grid').addEventListener('mouseover',e=>showVariation(e.target.closest('.varthumb')));
 $('grid').addEventListener('focusin',e=>showVariation(e.target.closest('.varthumb')));
-$('grid').addEventListener('click',e=>{const b=e.target.closest('.varthumb');if(b){e.preventDefault();showVariation(b)}});
 let timer;
 function syncUrl(q){try{history.replaceState(null,'',q?location.pathname+'?q='+encodeURIComponent(q):location.pathname)}catch(e){}}
 // Header search is the ONLY search box: typing updates results in
