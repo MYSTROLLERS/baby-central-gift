@@ -3457,6 +3457,61 @@ async function staffFunnel(req: Request, b: any) {
   return json(req, { ok: true, steps: FUNNEL_STEPS, today, weekStart, ...counts });
 }
 
+// ---------- own search analytics (Mike Dec 29 2026) ----------
+// Anonymous counts only: term, result count, clicked product, time.
+// No names, emails, IPs or session ids stored in search_events.
+async function searchEvent(req: Request, b: any, ip: string) {
+  const kind = clean(b.kind, 10);
+  const term = clean(b.term, 80).toLowerCase();
+  if (!["search", "click"].includes(kind)) return fail(req, GENERIC, 400);
+  if (kind === "search" && term.length < 2) return json(req, { ok: true });
+  if (await rateLimited(`search-event:${ip}`, 600))
+    return json(req, { ok: true });
+  const rc = Number.isFinite(b.resultCount) ? Math.max(0, Math.min(100000, Math.floor(b.resultCount))) : null;
+  const { error } = await db.from("search_events").insert({
+    kind, term, result_count: kind === "search" ? rc : null,
+    product_name: kind === "click" ? clean(b.productName, 200) || null : null,
+    product_url: kind === "click" ? clean(b.productUrl, 500) || null : null,
+  });
+  logDbError("search-event", error);
+  return json(req, { ok: true });
+}
+async function staffSearchAnalytics(req: Request, b: any) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const since = new Date(Date.now() - 31 * 86400_000).toISOString();
+  const { data, error } = await db.from("search_events")
+    .select("kind,term,result_count,product_name,product_url,created_at")
+    .gte("created_at", since).order("created_at", { ascending: true }).limit(50000);
+  if (error) { logDbError("staff-search-analytics", error);
+    return fail(req, "Search analytics is not set up yet. Run the search events SQL first.", 500); }
+  const today = nyDayOf(new Date().toISOString());
+  const starts: any = { today, week: nyDayOf(new Date(Date.now() - 6 * 86400_000).toISOString()),
+    month: nyDayOf(new Date(Date.now() - 29 * 86400_000).toISOString()) };
+  const out: any = { ok: true };
+  for (const range of ["today", "week", "month"]) {
+    const rows = (data ?? []).filter((r: any) => nyDayOf(r.created_at) >= starts[range]);
+    const searches = rows.filter((r: any) => r.kind === "search");
+    const clicks = rows.filter((r: any) => r.kind === "click");
+    const tally = (list: any[], key: (r: any) => string) => {
+      const m = new Map<string, number>();
+      for (const r of list) { const k = key(r); if (k) m.set(k, (m.get(k) ?? 0) + 1); }
+      return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    };
+    out[range] = {
+      total: searches.length, clicks: clicks.length,
+      zero: searches.filter((r: any) => r.result_count === 0).length,
+      terms: tally(searches, (r: any) => r.term).slice(0, 20).map(([term, count]) => ({ term, count })),
+      noResults: tally(searches.filter((r: any) => r.result_count === 0), (r: any) => r.term)
+        .slice(0, 20).map(([term, count]) => ({ term, count })),
+      products: tally(clicks, (r: any) => r.product_name).slice(0, 20).map(([name, count]) => ({
+        name, count, url: clicks.find((r: any) => r.product_name === name)?.product_url ?? "" })),
+      perDay: tally(searches, (r: any) => nyDayOf(r.created_at)).sort().map(([day, count]) => ({ day, count })),
+    };
+  }
+  return json(req, out);
+}
+
 async function staffAdminVerify(req: Request, b: any, ip: string) {
   // Re-verify an admin username/password for sensitive staff views
   // (Today's gift total, Mike Dec 28 2026). Requires a live staff
@@ -7840,6 +7895,8 @@ Deno.serve(async (req: Request) => {
       case "staff-admin-verify": return await staffAdminVerify(req, b, ip);
       case "funnel-event": return await funnelEvent(req, b, ip);
       case "staff-funnel": return await staffFunnel(req, b);
+      case "search-event": return await searchEvent(req, b, ip);
+      case "staff-search-analytics": return await staffSearchAnalytics(req, b);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);

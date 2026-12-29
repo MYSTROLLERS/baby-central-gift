@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Central Search Analytics — Staff</title>
+<style>*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#222;background:repeating-linear-gradient(90deg,#ffd6e7 0 26px,#cfe8ff 26px 52px,#fff3b0 52px 78px,#d8f3dc 78px 104px)}
+.wrap{max-width:900px;margin:0 auto;background:#fff;min-height:100vh;padding:20px 16px 40px;box-shadow:0 0 24px rgba(0,0,0,.15)}
+h1{margin:0 0 4px;font-size:28px}h1 span{color:#e75480}.sub{color:#555}
+.tabs{display:flex;gap:8px;margin:18px 0}.tab{border:2px solid #f3b6cb;background:#fff0f5;border-radius:999px;padding:9px 16px;font-weight:700;cursor:pointer}
+.tab.on{background:#f18500;border-color:#f18500;color:#fff}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
+.card{border:1px solid #eee;border-radius:16px;padding:14px}.card b{font-size:30px;display:block}.card small{color:#777}
+h2{margin:26px 0 8px;font-size:19px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #f0f0f0;text-align:left}
+.bar{height:14px;background:#f18500;border-radius:7px;min-width:2px}
+#msg{background:#fff8db;border:1px solid #f0d36b;border-radius:12px;padding:12px;display:none}
+a{color:#d96c00;font-weight:700}</style></head><body><div class="wrap">
+<h1>Search <span>Analytics</span></h1>
+<p class="sub">What customers search on Baby Central. Counts only — no names, emails or IPs stored.</p>
+<div id="msg"></div>
+<div class="tabs">
+<button class="tab on" data-range="today">Today</button>
+<button class="tab" data-range="week">This week</button>
+<button class="tab" data-range="month">This month</button>
+</div>
+<div class="cards">
+<div class="card"><b id="total">–</b><small>Total searches</small></div>
+<div class="card"><b id="clicks">–</b><small>Product clicks</small></div>
+<div class="card"><b id="zero">–</b><small>No-result searches</small></div>
+</div>
+<h2>Top 20 search terms</h2><table id="terms"></table>
+<h2>No-result terms (customers found nothing)</h2><table id="noresults"></table>
+<h2>Top clicked products</h2><table id="products"></table>
+<h2>Searches per day</h2><table id="perday"></table>
+<p class="sub" id="sampleNote" style="display:none"><b>SAMPLE demo data</b> — not real customer searches.</p>
+</div>
+<script>
+const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
+let range="today", DATA=null;
+function session(){try{return JSON.parse(localStorage.getItem("bc_gift_staff_session_v1")||"null")}catch(e){return null}}
+function showMsg(t){const m=document.getElementById("msg");m.style.display="block";m.innerHTML=t}
+function rows(el,list,fmt){document.getElementById(el).innerHTML=list.length?list.map(fmt).join(""):'<tr><td>No data yet</td></tr>'}
+function render(){
+ if(!DATA)return; const d=DATA[range]||{total:0,clicks:0,zero:0,terms:[],noResults:[],products:[],perDay:[]};
+ total.textContent=d.total; clicks.textContent=d.clicks; zero.textContent=d.zero;
+ const max=Math.max(1,...d.perDay.map(x=>x.count));
+ rows("terms",d.terms,x=>`<tr><td>${x.term}</td><td><b>${x.count}</b></td></tr>`);
+ rows("noresults",d.noResults,x=>`<tr><td>${x.term}</td><td><b>${x.count}</b></td></tr>`);
+ rows("products",d.products,x=>`<tr><td><a href="${x.url}">${x.name}</a></td><td><b>${x.count}</b></td></tr>`);
+ rows("perday",d.perDay,x=>`<tr><td>${x.day}</td><td style="width:55%"><div class="bar" style="width:${Math.round(x.count/max*100)}%"></div></td><td><b>${x.count}</b></td></tr>`);
+}
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.remove("on"));b.classList.add("on");range=b.dataset.range;render()});
+async function load(){
+ const s=session();
+ if(!s||!s.staffToken){showMsg('Staff sign-in needed. <a href="staff.html">Log in on Staff page</a> first, then come back here.');return}
+ try{
+  const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({action:"staff-search-analytics",staffToken:s.staffToken})});
+  const d=await r.json();
+  if(!d.ok){showMsg((d.message||"Analytics not set up yet.")+" Backend SQL/deploy may still be pending.");return}
+  DATA=d; render();
+ }catch(e){showMsg("Could not load analytics. Check connection and try again.")}
+}
+if(new URLSearchParams(location.search).get("sample")==="1"){
+ document.getElementById("sampleNote").style.display="block";
+ const mk=(t,c,z)=>({total:t,clicks:c,zero:z,
+  terms:[{term:"vista",count:42},{term:"car seat",count:31},{term:"crib",count:24}],
+  noResults:[{term:"nuna triv",count:6},{term:"diapers",count:3}],
+  products:[{name:"Vista V3 Stroller",url:"https://www.mystrollers.com/",count:18},{name:"Doona X",url:"https://www.mystrollers.com/",count:12}],
+  perDay:[{day:"Mon",count:80},{day:"Tue",count:96},{day:"Wed",count:74}]});
+ DATA={today:mk(96,41,9),week:mk(612,260,54),month:mk(2400,1010,210)}; render();
+} else load();
+</script></body></html>
