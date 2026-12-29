@@ -82,7 +82,8 @@
 /* Brand logo row (Mike Dec 29 11:39 AM): ONE row, NO scroll —
    only logos that fully fit the page width show, overflow hidden
    by fitBrandLogos(); staff order decides which come first. */
-.brandlogos{display:flex;flex-wrap:nowrap;justify-content:flex-start;gap:10px;margin:10px 0 6px;overflow:hidden;padding:2px 2px 10px}
+#brandlogos.brandlogos{display:flex;flex-wrap:nowrap;justify-content:flex-start;gap:10px;margin:10px 0 6px;overflow:hidden!important;overflow-x:hidden!important;overflow-y:hidden!important;scrollbar-width:none;-ms-overflow-style:none;max-width:100%;box-sizing:border-box;padding:2px 2px 10px}
+#brandlogos::-webkit-scrollbar{display:none!important;width:0;height:0}
 .brandlogos button{flex:0 0 auto;border:1px solid #eee;background:#fff;border-radius:16px;padding:10px 16px;cursor:pointer;max-width:100%}
 .brandlogos button:hover{border-color:#f3b6cb;box-shadow:0 4px 14px rgba(0,0,0,.08)}
 .brandlogos img{height:51px;width:auto;max-width:min(210px,72vw);object-fit:contain;display:block}
@@ -639,13 +640,15 @@ function renderBrandLogos(){
  box.querySelectorAll('img').forEach(im=>{if(!im.complete)im.addEventListener('load',fitBrandLogos,{once:true})});}
 function fitBrandLogos(){
  const box=$('brandlogos');if(!box||!box.children.length)return;
- const gap=10,avail=box.clientWidth;if(!avail)return;
+ const gap=10,cs=getComputedStyle(box),avail=box.clientWidth-(parseFloat(cs.paddingLeft)||0)-(parseFloat(cs.paddingRight)||0);if(avail<=0)return;
  let used=0;
  [...box.children].forEach((b,i)=>{b.style.display='';
   const w=b.offsetWidth;const need=(i?gap:0)+w;
   if(used+need>avail){b.style.display='none'}else used+=need});}
 let bcFitTimer=null;
 window.addEventListener('resize',()=>{clearTimeout(bcFitTimer);bcFitTimer=setTimeout(fitBrandLogos,80)});
+window.addEventListener('load',fitBrandLogos);
+if(window.requestAnimationFrame)requestAnimationFrame(fitBrandLogos);
 renderBrandLogos();
 function hideSug(){$('suggest').style.display='none'}
 function stockBadgeHtml(p){const s=stockFor(p);if(!s)return '';

@@ -4088,6 +4088,31 @@ async function staffSearchStockUpdate(req: Request, b: any, ip: string) {
   if (!r.ok) return fail(req, r.stockError, 502);
   return json(req, r);
 }
+// Hourly true-inventory auto-refresh (Mike Dec 29 2026: "How often
+// will this update?"): Supabase pg_cron job search-stock-hourly
+// (own-search-sample-dec29/search-stock-cron.sql) POSTs this action
+// every hour, same cadence as the hourly feed rebuild. Gated by the
+// EXISTING cron secret (x-gift-cron-secret header vs
+// GIFT_DAILY_SUMMARY_SECRET, Vault gift_daily_summary_secret) --
+// no new secret, never exposed. Blackout fail-closed inside, same
+// as daily-summary/return-alert: on Shabbat/Yom Tov (or hebcal
+// unreachable) it skips and the next hourly run after havdalah
+// refreshes. Silent on success/skip; failure keeps last good stock
+// and is recorded in search_stock.last_error for staff.
+async function searchStockCron(req: Request) {
+  const given = req.headers.get("x-gift-cron-secret") ?? "";
+  if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
+    return fail(req, GENERIC, 403);
+  let blackout = true; // fail closed
+  try { blackout = await dailySummaryBlackout(new Date()); }
+  catch (e) { console.error("gift-money search-stock-cron blackout check failed", String(e).slice(0, 160)); }
+  if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout" });
+  const r = await saveTrueStock("auto hourly");
+  await audit("search-stock-cron", "search-stock-cron",
+    { ok: r.ok, products: r.ok ? r.stockProducts : null });
+  if (!r.ok) return fail(req, r.stockError, 502);
+  return json(req, r);
+}
 async function staffSearchUpdateNow(req: Request, b: any, ip: string) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -8510,6 +8535,7 @@ Deno.serve(async (req: Request) => {
       case "staff-search-brandrow-save": return await staffSearchBrandRowSave(req, b, ip);
       case "staff-search-update-now": return await staffSearchUpdateNow(req, b, ip);
       case "staff-search-stock-update": return await staffSearchStockUpdate(req, b, ip);
+      case "search-stock-cron": return await searchStockCron(req);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
