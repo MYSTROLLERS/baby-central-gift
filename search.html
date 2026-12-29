@@ -5,7 +5,7 @@
 <meta name="description" content="Search Baby Central Brooklyn products.">
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#222;background:#fff}
-.wrap{max-width:1280px;margin:0 auto;background:#fff;min-height:100vh;padding:0 24px 40px}
+.wrap{max-width:1520px;margin:0 auto;background:#fff;min-height:100vh;padding:0 28px 40px}
 /* EXACT mystrollers.com header copy (Mike screenshot Dec 29 2026):
    white top row logo/Search Here sage button/USD flag/My account/
    Wish List/orange cart; light-grey nav sage All Categories, tan
@@ -84,7 +84,7 @@
 /* Left Filter sidebar (Mike screenshot Dec 29 2026): expandable
    Product Type / Shop By Brand / Model / Price / On Sale / Color /
    Availability / Open Box Product. Mobile: Filter button toggles. */
-.layout{display:grid;grid-template-columns:260px 1fr;gap:26px;align-items:start}
+.layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:30px;align-items:start}
 .sidebar{border-top:1px solid #ddd;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;padding-right:6px}
 .sidebar h2{font-size:22px;margin:14px 0 6px}
 .clearall{border:0;background:none;color:#1a5fb4;font-weight:700;cursor:pointer;padding:4px 0 10px;font-size:14px}
@@ -107,22 +107,38 @@
 .pricebox label{display:flex;align-items:center;gap:8px;font-size:12px;color:#555}
 .pricebox input[type=range]{flex:1;accent-color:#f18500;height:22px;cursor:pointer;margin:0;min-width:0}
 #count{font-weight:700}#note{display:none;background:#fff8db;border:1px solid #f0d36b;padding:12px;border-radius:12px;margin:12px 0}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px 14px}
-@media(min-width:1200px){.grid{grid-template-columns:repeat(3,1fr)}}
+/* Results grid (Mike Dec 29 9:45 AM screenshot): 3 ACROSS on
+   desktop beside the left Filter sidebar, nice LARGE pics filling
+   the card. Tablet 2 across, small phone 1 across (big pic). */
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px 26px}
+@media(max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:860px){.layout{grid-template-columns:1fr}.filterbtn{display:block}
  .sidebar{display:none;position:static;max-height:none;border:1px solid #ddd;border-radius:14px;padding:0 16px 10px}
  .sidebar.open{display:block}}
-@media(max-width:520px){.grid{grid-template-columns:1fr 1fr;gap:14px 10px}}
+@media(max-width:640px){.wrap{padding:0 14px 36px}.grid{gap:26px 14px}}
+@media(max-width:480px){.grid{grid-template-columns:1fr}}
 /* Product card (Mike screenshot Dec 29 2026): light grey image
-   area, + circle bottom-left, thumbnail row, blue brand name +
-   brand logo (56px, kept), name 2 lines, red price. No stars /
-   strikethrough: feed has no rating or original-price data. */
+   area, + circle bottom-left, blue brand name + brand logo (56px,
+   kept), name 2 lines, red price, View/Add to Registry buttons,
+   then Variations thumbnail row at the very BOTTOM of the card
+   (Mike Dec 29 9:44 AM: leave Add to Registry, variations bottom).
+   No stars / strikethrough: feed has no rating/original price. */
 .card{display:flex;flex-direction:column;background:#fff;min-width:0}
-.cardimg{position:relative;background:#f1f1f1;border-radius:8px;overflow:hidden}
-.cardimg>a{display:block}
-.cardimg img.main{width:100%;height:230px;object-fit:contain;background:#f1f1f1;padding:12px;display:block}
+.cardimg{position:relative;background:#f7f7f7;border-radius:8px;overflow:hidden;aspect-ratio:6/5}
+.cardimg>a{display:block;height:100%}
+.cardimg img.main{width:100%;height:100%;object-fit:contain;background:#f7f7f7;padding:10px;display:block;transition:transform .25s ease}
+.cardimg:hover img.main,.cardimg:focus-within img.main{transform:scale(1.03)}
+/* Hover LEARN MORE (Mike Dec 29 9:45 AM): centered pill over the
+   pic on hover/focus, click goes to the product page (the whole
+   image is the link; pill itself lets clicks pass through).
+   Touch: no hover, tap on pic still opens the product. */
+.learnmore{position:absolute;left:50%;top:50%;transform:translate(-50%,-42%);background:rgba(20,20,20,.82);color:#fff;font-size:14px;font-weight:800;letter-spacing:.14em;padding:14px 30px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;white-space:nowrap;z-index:2}
+.cardimg:hover .learnmore,.cardimg:focus-within .learnmore{opacity:1;transform:translate(-50%,-50%)}
+@media(hover:none){.learnmore{display:none}}
 .plusbtn{position:absolute;left:10px;bottom:10px;width:38px;height:38px;border-radius:50%;background:#fff;color:#222;text-decoration:none;font-size:26px;line-height:36px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.18);font-weight:400}
-.thumbs{display:flex;gap:7px;margin-top:8px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.variations{margin-top:10px}
+.varlabel{font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#777;margin-bottom:5px}
+.thumbs{display:flex;gap:7px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .thumbs::-webkit-scrollbar{display:none}
 .thumbs button{flex:none;border:1px solid #ddd;background:#f7f7f7;border-radius:6px;padding:2px;cursor:pointer}
 .thumbs button.on{border-color:#222}
@@ -341,13 +357,13 @@ function render(){
  $('grid').innerHTML=rows.length?rows.slice(0,96).map(({p})=>{
   const imgs=[p[3],...((p[7]||[]).filter(u=>u&&u!==p[3]))].slice(0,6);
   return `<article class="card">
-  <div class="cardimg"><a href="${p[2]}"><img class="main" loading="lazy" src="${p[3]}" alt="${esc(p[0])}"></a>
+  <div class="cardimg"><a href="${p[2]}" aria-label="Learn more about ${esc(p[0])}"><img class="main" loading="lazy" src="${p[3]}" alt="${esc(p[0])}"><span class="learnmore" aria-hidden="true">LEARN MORE</span></a>
   <a class="plusbtn" href="${p[2]}" aria-label="View ${esc(p[0])}">+</a></div>
-  ${imgs.length>1?`<div class="thumbs">${imgs.map((u,i)=>`<button type="button" class="${i?'':'on'}" data-src="${u}" aria-label="Show image ${i+1}"><img loading="lazy" src="${u}" alt=""></button>`).join('')}</div>`:''}
   <div class="body"><div class="brandrow"><div class="brand">${brandMark(p[4])}</div>${p[4]?`<span class="brandname">${esc(p[4])}</span>`:''}</div>
   <div class="name">${esc(p[0])}</div>
   <div class="price">${money(p[1])}</div>
-  <div class="btns"><a class="btn view" href="${p[2]}">View Product</a><a class="btn reg" href="${p[2]}">Add to Registry</a></div></div></article>`}).join('')
+  <div class="btns"><a class="btn view" href="${p[2]}">View Product</a><a class="btn reg" href="${p[2]}">Add to Registry</a></div>
+  ${imgs.length>1?`<div class="variations"><div class="varlabel">Variations</div><div class="thumbs">${imgs.map((u,i)=>`<button type="button" class="${i?'':'on'}" data-src="${u}" aria-label="Show variation ${i+1}"><img loading="lazy" src="${u}" alt=""></button>`).join('')}</div></div>`:''}</div></article>`}).join('')
   :'<div class="empty"><h2>No matches</h2><p>Try Vista, car seat, crib, or call us at 718-372-2229.</p></div>';
  document.querySelectorAll('.thumbs button').forEach(b=>b.onclick=()=>{
   const card=b.closest('.card');card.querySelector('img.main').src=b.dataset.src;
