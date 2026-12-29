@@ -172,7 +172,7 @@ const $=(id)=>document.getElementById(id);
 const DEMO=new URLSearchParams(location.search).has("demo");
 const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
 let staffToken="",expiresAt=0,lockTimer=null;
-let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[],tvBoard:[],tvEdits:[]};
+let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[],tvBoard:[],tvEdits:[],searchStats:null};
 const PM_REASONS=["Different model","Different color or size","Out of stock at the other store","Not an authorized dealer","Marketplace / third-party seller","Clearance, open-box, or floor sample","Price needs a coupon or promo code","Members-only / loyalty price","With shipping, their total is not lower","That sale already ended","Bundle or free-gift deal — not the same offer","Cannot verify — link/photo unclear, please resend","We are out of stock"];
 let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false,showArchivedPm=false,showArchivedTexts=false,showArchivedPay=false;
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -305,6 +305,9 @@ function demoApi(action,body){
   if(action==="staff-funnel")return Promise.resolve({ok:true,
     today:{started:42,searched:31,found:24,send:18,checkout:14,paid:11},
     week:{started:210,searched:160,found:128,send:96,checkout:74,paid:58}});
+  if(action==="staff-search-analytics")return Promise.resolve({ok:true,
+    today:{total:128,clicks:64,zero:9},week:{total:640,clicks:310,zero:41},
+    month:{total:2100,clicks:980,zero:130},blocked:[],blockedCount:0});
   if(action==="staff-search"){
     const q=String(body.query||"").toLowerCase();
     const rows=D.orders.filter(o=>(body.archivedOnly?o.archived:(body.showArchived||!o.archived))&&(!q||
@@ -529,7 +532,8 @@ async function loadAll(){
     ["priceMatch",api("staff-price-match-list",{})],
     ["appointments",apptApi("staff-list",{from:new Date(Date.now()-3600e3).toISOString(),to:new Date(Date.now()+2*86400e3).toISOString()})],
     ["tvBoard",fetch("https://raw.githubusercontent.com/Mystrollers/baby-central-tv/main/index.html").then(r=>r.text())],
-    ["tvEdits",api("tv-babies",{})]];
+    ["tvEdits",api("tv-babies",{})],
+    ["searchStats",api("staff-search-analytics",{})]];
   const res=await Promise.allSettled(jobs.map(j=>j[1]));
   const errs=[];
   res.forEach((r,i)=>{
@@ -545,11 +549,14 @@ async function loadAll(){
       if(k==="priceMatch")DATA.priceMatch=d.requests||[];
       if(k==="appointments")DATA.appointments=d.appointments||[];
       if(k==="tvEdits")DATA.tvEdits=d.edits||[];
+      if(k==="searchStats")DATA.searchStats=d.today?{total:d.today.total||0,
+        zero:d.today.zero||0,clicks:d.today.clicks||0}:null;
       if(k==="tvBoard"){DATA.tvBoard=[];
         const re=/\{names:"((?:[^"\\]|\\.)*)",label:"((?:[^"\\]|\\.)*)",date:"[^"]*",iso:"([^"]*)",boy:(true|false)/g;
         let mm;while((mm=re.exec(String(d))))DATA.tvBoard.push({
           names:mm[1].replace(/\\"/g,'"'),label:mm[2].replace(/\\'/g,"'"),
           iso:mm[3],boy:mm[4]==="true"});}
+    }else if(jobs[i][0]==="searchStats"){DATA.searchStats=null;
     }else{const lbl={orders:"Gift orders",archivedOrders:"Archived gifts",groups:"Group gifts",births:"Birth approvals",registries:"Gift Registry",priceMatch:"Price Match",appointments:"Appointment reminders"}[jobs[i][0]]||jobs[i][0];errs.push(lbl+": "+(r.reason&&r.reason.message||"load failed"));}
   });
   if(errs.some(m=>/expired|Log in/i.test(m))){logout(true);return;}
@@ -1082,7 +1089,8 @@ function renderAll(){
   const box=(view,cls,ic,t,d,n)=>'<div class="box '+cls+'" onclick="go(\''+view+'\')">'+
     (n===null?"":'<span class="count'+(n===0?" zero":"")+'">'+n+"</span>")+
     '<div class="ic">'+ic+'</div><div class="t">'+t+'</div><div class="d">'+d+"</div></div>";
-  const linkBox=(href,cls,ic,t,d)=>'<a class="box '+cls+'" href="'+href+'">'+
+  const linkBox=(href,cls,ic,t,d,n)=>'<a class="box '+cls+'" href="'+href+'">'+
+    (n===null||n===undefined?"":'<span class="count'+(n===0?" zero":"")+'">'+n+"</span>")+
     '<div class="ic">'+ic+'</div><div class="t">'+t+'</div><div class="d">'+d+"</div></a>";
   $("boxes").innerHTML=
     box("needs","urgent","🔔","Needs action","Everything waiting for staff, in one list",c.needs)+
@@ -1096,6 +1104,11 @@ function renderAll(){
     linkBox("appointments-staff.html","blue","📅","Appointments","See, add, move or cancel appointments")+
     box("today","mint","🧮","Today's gift total","Admin only — password needed",null)+
     box("funnel","blue","📊","Gift funnel","Started vs completed — today / week",null)+
+    linkBox("search-analytics.html","mint","🔎","Search analytics / control",
+      DATA.searchStats?("Today "+DATA.searchStats.total+" searches · "+
+        DATA.searchStats.zero+" no results")
+        :"Top searches, no results, pins + inventory",
+      DATA.searchStats?DATA.searchStats.total:null)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
     box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
       DATA.regStats?DATA.regStats.registries:null)+
