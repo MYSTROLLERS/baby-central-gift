@@ -3494,6 +3494,51 @@ function searchAbuseDecision(perMin: number, perHour: number, priorBlocks: numbe
       ms: priorBlocks > 0 ? SEARCH_BLOCK_REPEAT_MS : SEARCH_BLOCK_MS };
   return { block: false, reason: "", ms: 0 };
 }
+// Manual IP block (Mike Dec 29 2026: "block that" IP in own search
+// too). Staff type an IP in Search Analytics -> Blocked IPs; it is
+// hashed server-side exactly like auto-block (raw IP never stored
+// or shown) and blocked PERMANENTLY (blocked_until year 9999,
+// reason "Manual block by <staff>") until staff Unblocks it.
+// Auto-block can never shorten it: blocked check returns 429
+// before any auto-block upsert. No SQL migration needed.
+const SEARCH_MANUAL_BLOCK_UNTIL = "9999-12-31T00:00:00.000Z";
+const isManualSearchBlock = (reason: unknown) =>
+  String(reason ?? "").startsWith("Manual block");
+// Edit a blocked entry (Mike Dec 29 2026: "its their but need it to
+// edit"): change expiry permanent / 24h / 7d (from now) + note.
+// Pure, unit-tested. Reason column is <=120 chars, so the note is
+// capped and folded into "Manual block by <staff>: <note>" — the
+// prefix keeps it a manual block auto-block can never shorten.
+function searchBlockEdit(duration: unknown, note: unknown,
+  staffName: unknown, nowMs: number) {
+  const d = clean(duration, 20);
+  const until = d === "permanent" ? SEARCH_MANUAL_BLOCK_UNTIL
+    : d === "24h" ? new Date(nowMs + SEARCH_BLOCK_MS).toISOString()
+    : d === "7d" ? new Date(nowMs + SEARCH_BLOCK_REPEAT_MS).toISOString()
+    : "";
+  if (!until) return null;
+  const who = clean(staffName, 40) || "staff";
+  const n = clean(note, 80).replace(/\s+/g, " ");
+  const reason = (`Manual block by ${who}` + (n ? `: ${n}` : "")).slice(0, 120);
+  return { blocked_until: until, reason, duration: d };
+}
+// Pure, unit-tested: normalize like clientIp() so the manual hash
+// matches the event hash, validate v4/v6, refuse store/private IPs
+// (blocking the POS or a LAN address would block the store itself).
+function validManualBlockIp(raw: unknown): string {
+  const ip = normalizeIp(clean(raw, 80));
+  if (!ip || ip === "unknown" || ip === BABY_CENTRAL_POS_IP) return "";
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    const parts = ip.split(".").map(Number);
+    if (parts.some((n) => n > 255)) return "";
+    return isPublicIp(ip) ? ip : "";
+  }
+  if (ip.includes(":") && /^[0-9a-f:]+$/.test(ip) &&
+      ip.split("::").length <= 2 &&
+      ip.split(":").every((g) => g === "" || /^[0-9a-f]{1,4}$/.test(g)))
+    return isPublicIp(ip) ? ip : "";
+  return "";
+}
 async function searchEvent(req: Request, b: any, ip: string) {
   const kind = clean(b.kind, 10);
   const term = clean(b.term, 80).toLowerCase();
@@ -3695,6 +3740,8 @@ async function staffSearchAnalytics(req: Request, b: any) {
   if (blocksErr) logDbError("staff-search-blocks", blocksErr);
   out.blocked = (blocks ?? []).map((r: any) => ({
     id: String(r.ip_hash).slice(0, 10), ipHash: r.ip_hash,
+    manual: isManualSearchBlock(r.reason),
+    permanent: new Date(r.blocked_until).getFullYear() > 9000,
     blockedUntil: r.blocked_until, reason: r.reason,
     hits: r.hit_count, blockCount: r.block_count,
     firstSeen: r.first_seen, lastSeen: r.last_seen,
@@ -3717,6 +3764,58 @@ async function staffSearchUnblock(req: Request, b: any) {
   // Clear its hit window so a normal shopper is not instantly re-blocked.
   await db.from("search_ip_hits").delete().eq("ip_hash", ipHash);
   return json(req, { ok: true, unblocked: ipHash.slice(0, 10) });
+}
+async function staffSearchBlockIp(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const target = validManualBlockIp(b.ip);
+  if (!target)
+    return fail(req, "Enter a valid public IP address (not the store or a private IP).", 400);
+  if (await rateLimited(`staff-search-block:${ip}`, 60))
+    return fail(req, "Too many tries. Please slow down.", 429);
+  const ipHash = await searchIpHash(target);
+  const nowIso = new Date().toISOString();
+  const { data: existing } = await db.from("search_ip_blocks")
+    .select("*").eq("ip_hash", ipHash).maybeSingle();
+  const { error } = await db.from("search_ip_blocks").upsert({
+    ip_hash: ipHash,
+    blocked_until: SEARCH_MANUAL_BLOCK_UNTIL,
+    reason: `Manual block by ${clean(staff.name, 60) || "staff"}`,
+    hit_count: existing?.hit_count ?? 0,
+    block_count: (existing?.block_count ?? 0) + 1,
+    first_seen: existing?.first_seen ?? nowIso,
+    last_seen: nowIso, unblocked_at: null, unblocked_by: null,
+  }, { onConflict: "ip_hash" });
+  if (error) { logDbError("staff-search-block-ip", error);
+    return fail(req, "Block failed. Run the search IP block SQL first.", 500); }
+  // Audit hashed id only — raw IP never stored/logged.
+  await audit("staff-search-block-ip", `staff-search-block:${ip}`,
+    { by: staff.name, id: ipHash.slice(0, 10) });
+  return json(req, { ok: true, blocked: ipHash.slice(0, 10), manual: true });
+}
+
+async function staffSearchBlockEdit(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const ipHash = clean(b.ipHash, 128).toLowerCase();
+  if (!/^[a-f0-9]{16,128}$/.test(ipHash)) return fail(req, GENERIC, 400);
+  const edit = searchBlockEdit(b.duration, b.note, staff.name, Date.now());
+  if (!edit) return fail(req, "Pick Permanent, 24 hours, or 7 days.", 400);
+  if (await rateLimited(`staff-search-block-edit:${ip}`, 60))
+    return fail(req, "Too many tries. Please slow down.", 429);
+  const { data, error } = await db.from("search_ip_blocks")
+    .update({ blocked_until: edit.blocked_until, reason: edit.reason,
+      unblocked_at: null, unblocked_by: null })
+    .eq("ip_hash", ipHash)
+    .gt("blocked_until", new Date().toISOString())
+    .select("ip_hash,blocked_until,reason").maybeSingle();
+  if (error) { logDbError("staff-search-block-edit", error);
+    return fail(req, "Edit failed. Run the search IP block SQL first.", 500); }
+  if (!data) return fail(req, "That blocked entry was not found (it may have expired).", 404);
+  await audit("staff-search-block-edit", `staff-search-block:${ip}`,
+    { by: staff.name, id: ipHash.slice(0, 10), duration: edit.duration });
+  return json(req, { ok: true, edited: ipHash.slice(0, 10),
+    blockedUntil: data.blocked_until, reason: data.reason });
 }
 
 // ---------- staff search control (Mike Dec 29 2026) ----------
@@ -8827,6 +8926,8 @@ Deno.serve(async (req: Request) => {
       case "search-variant-resolve": return await searchVariantResolve(req, b, ip);
       case "staff-search-analytics": return await staffSearchAnalytics(req, b);
       case "staff-search-unblock": return await staffSearchUnblock(req, b);
+      case "staff-search-block-ip": return await staffSearchBlockIp(req, b, ip);
+      case "staff-search-block-edit": return await staffSearchBlockEdit(req, b, ip);
       case "search-config": return await searchConfig(req, b);
       case "staff-search-rules": return await staffSearchRules(req, b);
       case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
