@@ -141,6 +141,11 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <button class="btn white" id="funnelRefreshBtn">↻ Refresh</button></div>
 <div id="funnelList"></div></section>
 
+<section class="view" id="v-notify"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🔔 Notify requests</div><p class="vsub">Customers waiting for an item to come back. Nothing is sent automatically — contact them by hand when it is back, then tap Done.</p>
+<button class="btn white" id="notifyRefreshBtn">↻ Refresh</button>
+<div id="notifyList" style="margin-top:14px"></div></section>
+
 <section class="view" id="v-balance"><button class="back" onclick="go('home')">← All boxes</button>
 <div class="vtitle">🔎 Check balance</div><p class="vsub">Last name OR phone number. No need for both.</p>
 <input id="balLast" placeholder="Last name, like Cohen" autocomplete="off">
@@ -1108,6 +1113,7 @@ function renderAll(){
       DATA.searchStats?("Today "+DATA.searchStats.total+" searches · "+
         DATA.searchStats.zero+" no results")
         :"Top searches, no results, pins + inventory")+
+    box("notify","yel","🔔","Notify requests","Waiting for back-in-stock items",null)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
     box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
       DATA.regStats?DATA.regStats.registries:null)+
@@ -1169,6 +1175,23 @@ function renderAll(){
   paintGiftPreviews();
 }
 
+/* ---------- notify requests (Mike Dec 29 2026) ---------- */
+async function loadNotify(){
+  $("notifyList").innerHTML=empty("Loading…");
+  try{const d=await api("staff-notify-list",{});
+    const rows=d.requests||[];
+    $("notifyList").innerHTML=rows.length?rows.map(r=>
+      '<div class="note'+(r.status==="waiting"?" y":"")+'"><b>'+esc(r.product_name)+'</b>'+
+      (r.color?" · "+esc(r.color):"")+'<br>'+esc(r.email||r.phone||"")+
+      ' · '+esc(String(r.created_at||"").slice(0,10))+' · '+esc(r.status)+
+      (r.status==="waiting"?' <button class="btn pinkb" onclick="notifyDone(\''+r.id+'\')">Done</button>':"")+
+      '</div>').join(""):empty("No notify requests yet.");
+  }catch(e){$("notifyList").innerHTML='<div class="note y">⚠️ '+esc(e.message)+"</div>";}
+}
+async function notifyDone(id){
+  try{await api("staff-notify-done",{id});loadNotify();}
+  catch(e){alert(e.message);}
+}
 /* ---------- gift funnel (Mike Dec 28 2026) ---------- */
 let funnelRange="today",funnelData=null;
 const FUNNEL_LABELS=[["started","Started"],["searched","Searched"],
@@ -1207,6 +1230,7 @@ function go(v){
   $("v-"+v).classList.add("on");
   document.querySelectorAll(".bottomnav button").forEach(b=>b.classList.remove("on"));
   const n=$("nav-"+v);if(n)n.classList.add("on");
+  if(v==="notify"){loadNotify();$("notifyRefreshBtn").onclick=loadNotify;}
   if(v==="funnel"){loadFunnel();
     $("funnelTodayBtn").onclick=()=>{funnelRange="today";renderFunnel();};
     $("funnelWeekBtn").onclick=()=>{funnelRange="week";renderFunnel();};
