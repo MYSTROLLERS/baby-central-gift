@@ -155,21 +155,25 @@
    click/tap goes to product page (Mike Dec 29 9:56 AM).
    Color tooltip only when reliably extracted from product name
    (main image); feed filenames are generic imageN.jpg and feed has
-   no variant/color fields, so extra thumbs get no fake color. */
-.variations{display:flex;gap:8px;align-items:center;padding:8px 2px 0;min-height:54px;overflow-x:auto;scrollbar-width:none}
+   no variant/color fields, so extra thumbs get no fake color.
+   Row height is FIXED 60px (8px top padding + 52px thumb) and
+   reserved even when a product has NO variations (Mike Dec 29
+   10:05 AM), so brand logo / name / price / buttons sit in the
+   same place on every card. */
+.variations{display:flex;gap:8px;align-items:center;padding:8px 2px 0;height:60px;min-height:60px;max-height:60px;flex:0 0 60px;overflow-x:auto;scrollbar-width:none}
 .variations::-webkit-scrollbar{display:none}
 .varthumb{display:block;position:relative;flex:none;width:52px;height:52px;min-width:52px;min-height:52px;max-width:52px;max-height:52px;aspect-ratio:1/1;padding:3px;border:1px solid #ddd;border-radius:8px;background:#f7f7f7;cursor:pointer;box-sizing:border-box;text-decoration:none}
 .varthumb img{width:100%;height:100%;object-fit:contain;display:block}
 .varthumb:hover,.varthumb:focus-visible,.varthumb.active{border-color:#222;outline:2px solid #222;outline-offset:-2px}
 .varthumb[data-color]:hover::after,.varthumb[data-color]:focus-visible::after{content:attr(data-color);position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%);background:rgba(20,20,20,.88);color:#fff;font-size:12px;font-weight:700;line-height:1.2;padding:6px 9px;border-radius:999px;white-space:nowrap;z-index:5;pointer-events:none}
 .body{padding:8px 2px 0;display:flex;flex-direction:column;gap:5px;flex:1}
-/* Card brand logo DOUBLE 56->112px (Mike Dec 29 9:56 AM): logo
-   only at 112px tall (wide logos capped to card width, never
-   cropped/overflowing). Blue brand name text removed
-   (Mike Dec 29 9:58 AM). */
-.brandrow{display:flex;flex-direction:column;align-items:flex-start;min-height:112px}
+/* Card brand logo: doubled 56->112px (Mike Dec 29 9:56 AM),
+   then shrunk 23% 112->86px (Mike Dec 29 10:02 AM). Logo only
+   (wide logos capped to card width, never cropped/overflowing).
+   Blue brand name text removed (Mike Dec 29 9:58 AM). */
+.brandrow{display:flex;flex-direction:column;align-items:flex-start;min-height:86px}
 .brand{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#888;font-weight:700;display:flex;align-items:center;max-width:100%}
-.brand img{height:112px;width:auto;max-width:100%;object-fit:contain;object-position:left center;display:block}
+.brand img{height:86px;width:auto;max-width:100%;object-fit:contain;object-position:left center;display:block}
 .sug .sugbrand img{height:40px;width:auto;max-width:min(180px,45vw);object-fit:contain;display:block;margin-top:3px}
 .name{font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.7em}
 .price{font-size:20px;font-weight:800;color:#000;margin-top:auto}
@@ -321,11 +325,13 @@ function mainColor(p){const t=p[0]||'';
  if(m&&VAR_COLOR_WORDS.test(m[1])&&!/choose|many colors/i.test(m[1]))return m[1].trim();
  const c=COLOR_DEFS.find(x=>x[1].test(t));return c?c[0]:''}
 function variationsRow(p){const extras=(p[7]||[]).filter(u=>u&&u!==p[3]).slice(0,5);
- if(!extras.length)return'';
+ // No variations: still reserve the fixed 60px row (empty) so the
+ // logo and text below align with cards that have thumbnails.
+ if(!extras.length)return'<div class="variations variations-empty" aria-hidden="true"></div>';
  const color=mainColor(p), imgs=[p[3],...extras];
  return `<div class="variations" aria-label="Variations">${imgs.map((u,i)=>{
   const label=i===0?color:'';
-  return `<a class="varthumb${i===0?' active':''}" href="${esc(p[2])}" data-full="${esc(u)}"${label?` data-color="${esc(label)}" title="${esc(label)}"`:''} aria-label="${label?esc(label)+' variation — view product':'View product — variation image '+(i+1)}"><img src="${esc(u)}" alt="" loading="lazy"></a>`}).join('')}</div>`}
+  return `<a class="varthumb${i===0?' active':''}" href="${esc(p[2])}" data-product="${esc(p[2])}" data-full="${esc(u)}"${label?` data-color="${esc(label)}" title="${esc(label)}"`:''} aria-label="${label?esc(label)+' variation — view product':'View product — variation image '+(i+1)}"><img src="${esc(u)}" alt="" loading="lazy"></a>`}).join('')}</div>`}
 // Price filter is a Min/Max scroll slider (quadratic scale for
 // fine low-price drag) and keeps its result count. Availability
 // shows only In stock, NO counts (Mike Dec 29 9:49 AM).
@@ -447,6 +453,33 @@ $('sort').onchange=render;
 // Analytics beacon: anonymous counts only (term, result count, clicked
 // product). No names/emails/IPs. Fire-and-forget, never blocks search.
 const BC_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
+// Variation click -> straight to that COLOR (Mike Dec 29 10:03 AM).
+// Lightspeed variant deep link is product.html?id=<variantId>
+// (verified Dec 28: Moa Truffle ?id=116820751). Feed thumbs have
+// no variant id, so backend search-variant-resolve matches the
+// thumb image file id to the variant featured image server-side
+// (product ?format=json, cached). Hover/focus prefetches and
+// rewrites href; click waits max 1.2s, else product page as before.
+// No match (lifestyle/dimension extra) = plain product page.
+const varResolveCache=new Map();
+function resolveVariation(el){if(!el||el.dataset.resolved)return Promise.resolve(el&&el.href);
+ if(el._varPromise)return el._varPromise;
+ const product=el.dataset.product||el.href,image=el.dataset.full||'';
+ el._varPromise=fetch(BC_API,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({action:"search-variant-resolve",url:product,image})})
+  .then(r=>r.ok?r.json():null).then(d=>{
+   el.dataset.resolved='1';
+   if(d&&d.url&&d.variantId){el.href=d.url;
+    if(d.label){el.dataset.color=d.label.replace(/^Color\s*:\s*/i,'');el.title=el.dataset.color}}
+   return el.href}).catch(()=>{el.dataset.resolved='1';return el.href});
+ return el._varPromise}
+$('grid').addEventListener('mouseover',e=>{const el=e.target.closest('.varthumb');if(el)resolveVariation(el)});
+$('grid').addEventListener('focusin',e=>{const el=e.target.closest('.varthumb');if(el)resolveVariation(el)});
+$('grid').addEventListener('click',e=>{const el=e.target.closest('.varthumb');
+ if(!el||el.dataset.resolved||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+ e.preventDefault();
+ Promise.race([resolveVariation(el),new Promise(r=>setTimeout(r,1200))])
+  .then(()=>{location.href=el.href})});
 // Client throttle (Dec 29 2026 IP auto-block): max 30 beacons/min
 // from this browser, repeat clicks deduped, honeypot sent empty.
 // Server enforces the real limit (>60/min or >300/hr per IP = block).
