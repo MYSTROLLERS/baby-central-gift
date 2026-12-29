@@ -100,6 +100,9 @@ const ALLOWED_ORIGINS = Array.from(new Set([
   // Own search results page (Mike Dec 29, 2026): search-event beacon
   // must work from search.mystrollers.com even if the env list is set.
   "https://search.mystrollers.com",
+  // Own product page (Mike Dec 29, 2026): variant resolver + true
+  // stock (search-config) must work from product.mystrollers.com.
+  "https://product.mystrollers.com",
 ]));
 function giftPageUrl(req: Request): string {
   const origin = (req.headers.get("origin") ?? "").replace(/\/+$/, "");
@@ -110,6 +113,7 @@ function giftPageUrl(req: Request): string {
   // origin does not host the gift page, so it falls through.
   if (origin && origin !== "https://app.mystrollers.com" &&
       origin !== "https://search.mystrollers.com" &&
+      origin !== "https://product.mystrollers.com" &&
       ALLOWED_ORIGINS.includes(origin)) {
     return `${origin}/`;
   }
