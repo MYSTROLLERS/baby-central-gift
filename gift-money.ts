@@ -3568,36 +3568,64 @@ async function searchEvent(req: Request, b: any, ip: string) {
 // No match (lifestyle/dimension extra) => variantId null, plain
 // product URL; the search page falls back gracefully.
 const searchVariantCache = new Map<string, { at: number; vars: any[] }>();
-async function searchVariantResolve(req: Request, b: any, ip: string) {
+function searchVariantKey(raw: unknown): string {
   let u: URL;
-  try { u = new URL(clean(b.url, 500)); } catch { return fail(req, GENERIC, 400); }
+  try { u = new URL(clean(raw, 500)); } catch { return ""; }
   if (!/(^|\.)mystrollers\.com$/.test(u.hostname) || !u.pathname.endsWith(".html"))
-    return fail(req, GENERIC, 400);
-  const fileId = (clean(b.image, 500).match(/\/files\/(\d+)\//) || [])[1] || "";
-  const key = u.origin + u.pathname;
-  let hit = searchVariantCache.get(key);
-  if (!hit || Date.now() - hit.at >= 6 * 3600_000) {
-    if (await rateLimited(`search-variant:${ip}`, 120))
+    return "";
+  return u.origin + u.pathname;
+}
+async function searchProductVariants(key: string): Promise<any[] | null> {
+  const hit = searchVariantCache.get(key);
+  if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.vars;
+  const r = await fetch(key + "?format=json",
+    { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) })
+    .catch(() => null);
+  if (!r?.ok) return null;
+  const prod = (await r.json().catch(() => ({})))?.product;
+  const rawVars = (prod?.variants && typeof prod.variants === "object")
+    ? Object.values(prod.variants) as any[] : [];
+  const vars = rawVars.map((v: any) => ({
+    variantId: String(v.id), label: clean(v.title, 160),
+    imageId: v.image ? String(v.image) : "",
+    url: `${key}?id=${encodeURIComponent(String(v.id))}`,
+  })).filter((v: any) => v.imageId);
+  searchVariantCache.set(key, { at: Date.now(), vars });
+  return vars;
+}
+async function searchVariantResolve(req: Request, b: any, ip: string) {
+  // Batch form (Mike Dec 29 10:10 AM): {urls:[...]} returns every
+  // variant featured image per product in one call, so the search
+  // page can put main variation thumbs FIRST and gallery extras
+  // after. Single form {url,image} kept for compatibility.
+  if (Array.isArray(b.urls)) {
+    const keys = [...new Set(b.urls.map(searchVariantKey).filter(Boolean))].slice(0, 24);
+    if (!keys.length) return fail(req, GENERIC, 400);
+    if (await rateLimited(`search-variant:${ip}`, 60))
       return fail(req, "Too many tries. Please slow down.", 429);
-    await audit("search-variant-resolve", `search-variant:${ip}`, { url: key });
-    const r = await fetch(key + "?format=json",
-      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) })
-      .catch(() => null);
-    if (!r?.ok) return json(req, { ok: true, variantId: null, url: key });
-    const prod = (await r.json().catch(() => ({})))?.product;
-    const rawVars = (prod?.variants && typeof prod.variants === "object")
-      ? Object.values(prod.variants) as any[] : [];
-    hit = { at: Date.now(), vars: rawVars.map((v: any) => ({
-      variantId: String(v.id), label: clean(v.title, 160),
-      imageId: v.image ? String(v.image) : "",
-    })) };
-    searchVariantCache.set(key, hit);
+    await audit("search-variant-resolve", `search-variant:${ip}`,
+      { batch: keys.length });
+    const results: Record<string, { variants: any[] }> = {};
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(6, keys.length) }, async () => {
+      while (i < keys.length) {
+        const key = keys[i++];
+        results[key] = { variants: (await searchProductVariants(key)) ?? [] };
+      }
+    }));
+    return json(req, { ok: true, results });
   }
-  const v = fileId ? hit.vars.find((x) => x.imageId === fileId) : undefined;
+  const key = searchVariantKey(b.url);
+  if (!key) return fail(req, GENERIC, 400);
+  const fileId = (clean(b.image, 500).match(/\/files\/(\d+)\//) || [])[1] || "";
+  if (await rateLimited(`search-variant:${ip}`, 60))
+    return fail(req, "Too many tries. Please slow down.", 429);
+  await audit("search-variant-resolve", `search-variant:${ip}`, { url: key });
+  const vars = (await searchProductVariants(key)) ?? [];
+  const v = fileId ? vars.find((x) => x.imageId === fileId) : undefined;
   return json(req, v
-    ? { ok: true, variantId: v.variantId, label: v.label,
-        url: `${key}?id=${encodeURIComponent(v.variantId)}` }
-    : { ok: true, variantId: null, url: key });
+    ? { ok: true, variantId: v.variantId, label: v.label, url: v.url, variants: vars }
+    : { ok: true, variantId: null, url: key, variants: vars });
 }
 async function staffSearchAnalytics(req: Request, b: any) {
   const staff = await staffAuth(b);
