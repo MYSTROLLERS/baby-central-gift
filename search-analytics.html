@@ -36,7 +36,10 @@ input{flex:1;min-width:140px;padding:11px;border:1px solid #ddd;border-radius:12
 <h2>🔄 Catalog update</h2>
 <p class="sub" id="catMeta">Last manual update: —</p>
 <div class="row"><button class="btn" id="updateBtn" onclick="updateNow()">Update Now — current feed</button><span id="updateMsg" class="sub"></span></div>
-<p class="sub">Also updates automatically every hour. Blocked IPs + Unblock are below.</p></div>
+<h2>📦 True inventory (Lightspeed)</h2>
+<p class="sub" id="stockMeta">Inventory: —</p>
+<div class="row"><button class="btn black" id="stockBtn" onclick="updateStock()">Update inventory</button><span id="stockMsg" class="sub"></span></div>
+<p class="sub">Uses the existing Price Match Lightspeed key — no new key needed (limit is 3). Update Now above also refreshes inventory. Search “In stock” + badges (In store / Backorder / Out of stock) use this true quantity. Blocked IPs + Unblock are below.</p></div>
 <div class="tabs">
 <button class="tab on" data-range="today">Today</button>
 <button class="tab" data-range="week">This week</button>
@@ -103,7 +106,11 @@ function addRule(kind){
 async function api(body){const s=session();if(!s||!s.staffToken)throw new Error("Staff sign-in needed.");
  const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
   body:JSON.stringify({...body,staffToken:s.staffToken})});return r.json()}
-function catMeta(d){document.getElementById("catMeta").textContent=d&&d.catalogUpdatedAt?
+function stockMeta(d){const el=document.getElementById("stockMeta");if(!el)return;
+ el.textContent=d&&d.stockUpdatedAt?
+ `Inventory updated: ${new Date(d.stockUpdatedAt).toLocaleString()} · ${d.stockProducts} products · In store ${d.stockIn} · Backorder ${d.stockBackorder} · Out ${d.stockOut}${d.stockBy?" · by "+d.stockBy:""}${d.stockError?" · Last error: "+d.stockError:""}`:
+ "Inventory: not loaded yet — tap Update inventory."+(d&&d.stockError?" Last error: "+d.stockError:"")}
+function catMeta(d){stockMeta(d);document.getElementById("catMeta").textContent=d&&d.catalogUpdatedAt?
  `Last manual update: ${new Date(d.catalogUpdatedAt).toLocaleString()} · ${d.catalogCount} products${d.catalogBy?" · by "+d.catalogBy:""}`:
  "Last manual update: never — hourly automatic update is running."}
 async function loadRules(){try{const d=await api({action:"staff-search-rules"});
@@ -116,9 +123,16 @@ async function saveRules(){try{const d=await api({action:"staff-search-rules-sav
 async function updateNow(){const b=document.getElementById("updateBtn");b.disabled=true;
  document.getElementById("updateMsg").textContent="Updating from current feed…";
  try{const d=await api({action:"staff-search-update-now"});
-  document.getElementById("updateMsg").textContent=d.ok?`Done ✓ ${d.catalogCount} products live now.`:(d.error||"Update failed.");
+  document.getElementById("updateMsg").textContent=d.ok?`Done ✓ ${d.catalogCount} products live now.`+(d.stockWarning?" Inventory: "+d.stockWarning:" Inventory updated ✓"):(d.error||"Update failed.");
   if(d.ok)catMeta(d);
  }catch(e){document.getElementById("updateMsg").textContent="Update failed. Check connection."}
+ b.disabled=false}
+async function updateStock(){const b=document.getElementById("stockBtn");b.disabled=true;
+ document.getElementById("stockMsg").textContent="Reading Lightspeed inventory…";
+ try{const d=await api({action:"staff-search-stock-update"});
+  document.getElementById("stockMsg").textContent=d.ok?`Done ✓ In store ${d.stockIn} · Backorder ${d.stockBackorder} · Out ${d.stockOut}`:(d.error||"Inventory update failed.");
+  stockMeta(d);
+ }catch(e){document.getElementById("stockMsg").textContent="Inventory update failed. Check connection."}
  b.disabled=false}
 async function load(){
  const s=session();
