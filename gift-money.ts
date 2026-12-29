@@ -3445,6 +3445,75 @@ async function funnelEvent(req: Request, b: any, ip: string) {
 const nyDayOf = (v: string) => new Intl.DateTimeFormat("en-CA",
   { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" })
   .format(new Date(v));
+// Notify when back in stock (Mike Dec 29 2026): store the
+// request only — NO automatic text/email to the customer.
+// Staff see the list in Staff > Notify requests and contact
+// the customer by hand; orders1 gets one staff email per new
+// request (existing Resend sender). Contact stays staff-only.
+async function notifyBackInStock(req: Request, b: any, ip: string) {
+  if (clean(b.website, 100)) return json(req, { ok: true }); // honeypot
+  const contact = clean(b.contact, 120);
+  const slug = clean(b.slug, 160).toLowerCase();
+  const name = clean(b.name, 200);
+  const color = clean(b.color, 120);
+  const variantId = /^\d+$/.test(clean(b.variantId, 30)) ? clean(b.variantId, 30) : null;
+  const url = clean(b.url, 300);
+  const email = isEmail(contact) ? contact.toLowerCase() : null;
+  const phone = email ? null : digits(contact);
+  if ((!email && (!phone || phone.length !== 10)) ||
+      !/^[a-z0-9][a-z0-9-]*$/.test(slug) || !name)
+    return fail(req, "Please enter a valid cell number or email.", 400);
+  if (await rateLimited(`notify-stock:${ip}`, 20))
+    return fail(req, GENERIC, 429);
+  await audit("notify-back-in-stock", `notify-stock:${ip}`, { slug });
+  // Dedupe: same contact + slug + variant already waiting.
+  let q = db.from("notify_requests").select("id")
+    .eq("slug", slug).eq("status", "waiting").limit(1);
+  q = email ? q.eq("email", email) : q.eq("phone", phone);
+  q = variantId ? q.eq("variant_id", variantId) : q.is("variant_id", null);
+  const { data: dup, error: dupErr } = await q;
+  if (dupErr) { logDbError("notify-back-in-stock", dupErr);
+    return fail(req, "Notify list is not set up yet. Please call 718-372-2229.", 500); }
+  if (dup && dup.length) return json(req, { ok: true, already: true });
+  const { error } = await db.from("notify_requests").insert({
+    email, phone, slug, product_name: name, variant_id: variantId,
+    color: color || null,
+    product_url: /^https:\/\/(product\.)?mystrollers\.com\//.test(url) ? url : null,
+  });
+  if (error) { logDbError("notify-back-in-stock", error);
+    return fail(req, "Notify list is not set up yet. Please call 718-372-2229.", 500); }
+  if (RESEND_API_KEY && GIFT_NOTIFY_EMAILS.length) {
+    await sendResend({ from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
+      subject: `Notify request: ${name}`,
+      text: `A customer asked to be notified when this is back:\n\n${name}` +
+        (color ? `\nColor: ${color}` : "") +
+        `\nContact: ${email || phone}` +
+        `\nSee Staff > Notify requests. Contact the customer by hand when it is back.` });
+  }
+  return json(req, { ok: true });
+}
+async function staffNotifyList(req: Request, b: any) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const { data, error } = await db.from("notify_requests")
+    .select("id,email,phone,slug,product_name,variant_id,color,product_url,status,created_at")
+    .order("created_at", { ascending: false }).limit(200);
+  if (error) { logDbError("staff-notify-list", error);
+    return fail(req, "Notify list is not set up yet. Run the notify SQL first.", 500); }
+  return json(req, { ok: true, requests: data ?? [] });
+}
+async function staffNotifyDone(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const id = clean(b.id, 60);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return fail(req, GENERIC, 400);
+  const { error } = await db.from("notify_requests")
+    .update({ status: "done", done_at: new Date().toISOString(),
+      done_by: staff.name }).eq("id", id);
+  if (error) { logDbError("staff-notify-done", error); return fail(req, GENERIC, 500); }
+  await audit("staff-notify-done", `staff-notify:${ip}`, { by: staff.name });
+  return json(req, { ok: true });
+}
 async function staffFunnel(req: Request, b: any) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -8930,6 +8999,9 @@ Deno.serve(async (req: Request) => {
       case "staff-admin-verify": return await staffAdminVerify(req, b, ip);
       case "funnel-event": return await funnelEvent(req, b, ip);
       case "staff-funnel": return await staffFunnel(req, b);
+      case "notify-back-in-stock": return await notifyBackInStock(req, b, ip);
+      case "staff-notify-list": return await staffNotifyList(req, b);
+      case "staff-notify-done": return await staffNotifyDone(req, b, ip);
       case "search-event": return await searchEvent(req, b, ip);
       case "search-variant-resolve": return await searchVariantResolve(req, b, ip);
       case "staff-search-analytics": return await staffSearchAnalytics(req, b);
