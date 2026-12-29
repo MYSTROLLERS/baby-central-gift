@@ -39,6 +39,12 @@ select{flex:1;min-width:160px;padding:11px;border:1px solid #ddd;border-radius:1
 <div class="row"><input id="blockTerm" placeholder="Block from search — e.g. closeout"><button class="btn pink" onclick="addRule('block')">Add block</button></div>
 <div id="rules"></div>
 <div class="row"><button class="btn black" onclick="saveRules()">💾 Save search rules</button><span id="ruleMsg" class="sub"></span></div>
+<h2>🧠 Daily search-word review</h2>
+<p class="sub">Every morning we go over the last 7 days of search words that found nothing or got almost no clicks, and connect them to the right items. Safe synonyms (spelling, spacing like carseat → car seat, pram → stroller) apply automatically and show in the rules above — remove any you don't like. Pin suggestions below need your approval first. Blocked words are always skipped.</p>
+<p class="sub" id="reviewMeta">Last review: —</p>
+<div class="row"><button class="btn black" id="reviewBtn" onclick="runReview()">Run review now</button><span id="reviewMsg" class="sub"></span></div>
+<div id="suggestions"></div>
+<div id="autoSyn"></div>
 <h2>🏷️ Brand logo row</h2>
 <p class="sub">Logos under the search box, in this order. One row only, no scroll — only the first logos that fit the page width show, so put the most important brands first. Add, remove, move up/down, then Save.</p>
 <div id="brandRow"></div>
@@ -148,6 +154,38 @@ async function saveBrandRow(){if(!BRANDROW.length){document.getElementById("bran
  try{const d=await api({action:"staff-search-brandrow-save",brandRow:BRANDROW});
  document.getElementById("brandMsg").textContent=d.ok?"Saved ✓ Live on search now.":(d.error||"Save failed.");
  if(d.ok){BRANDROW=d.brandRow;renderBrandRow()}}catch(e){document.getElementById("brandMsg").textContent="Save failed. Check connection."}}
+
+let SUGG=[];
+function renderReview(d){
+ const m=document.getElementById("reviewMeta");
+ if(d&&d.lastRun){const r=d.lastRun;m.textContent=`Last review: ${new Date(r.ran_at).toLocaleString()} · ${r.terms_reviewed} words reviewed · ${r.candidates} needed help · ${r.synonyms_applied} safe synonyms applied · ${r.suggestions_created} pin suggestions · ${r.skipped_blocked} blocked skipped${r.ran_by?" · by "+r.ran_by:""}`}
+ else m.textContent="Last review: never — runs every morning, or tap Run review now.";
+ SUGG=(d&&d.suggestions)||[];
+ document.getElementById("suggestions").innerHTML=SUGG.length?
+  "<h2>📌 Pin suggestions — approve?</h2>"+SUGG.map((x,i)=>
+  `<div class="rule"><span><b>${esc(x.term)}</b> → <a href="${esc(x.product_url)}" target="_blank" rel="noopener">${esc(x.product_name)}</a><br><small>${esc(x.reason)}</small></span><button onclick="decideSugg(${i},'approve')" style="background:#d8f3dc">Approve pin</button><button onclick="decideSugg(${i},'dismiss')">Dismiss</button></div>`).join("")
+  :'<p class="sub">No pin suggestions waiting ✓</p>';
+ const auto=(d&&d.autoSynonyms)||[];
+ document.getElementById("autoSyn").innerHTML=auto.length?
+  '<p class="sub"><b>Auto synonyms applied:</b> '+auto.map(x=>esc(x.term)+" → "+esc(x.value)).join(" · ")+"</p>":"";
+}
+async function loadReview(){try{const d=await api({action:"staff-search-review"});
+ if(d.ok)renderReview(d);else document.getElementById("reviewMeta").textContent=d.error||"Daily review not set up yet.";
+}catch(e){document.getElementById("reviewMeta").textContent="Staff sign-in needed."}}
+async function runReview(){const b=document.getElementById("reviewBtn");b.disabled=true;
+ document.getElementById("reviewMsg").textContent="Reviewing search words…";
+ try{const d=await api({action:"staff-search-review-run"});
+  document.getElementById("reviewMsg").textContent=d.ok?
+   `Done ✓ ${d.termsReviewed} words · ${d.synonymsApplied} synonyms applied · ${d.suggestionsCreated} new pin suggestions`:(d.error||"Review failed.");
+  if(d.ok){loadReview();loadRules()}
+ }catch(e){document.getElementById("reviewMsg").textContent="Review failed. Check connection."}
+ b.disabled=false}
+async function decideSugg(i,decision){const x=SUGG[i];if(!x)return;
+ try{const d=await api({action:"staff-search-suggestion-decide",id:x.id,decision});
+  document.getElementById("reviewMsg").textContent=d.ok?
+   (decision==="approve"?`Pinned ✓ “${x.term}” now shows that item first.`:`Dismissed “${x.term}”.`):(d.error||"Save failed.");
+  if(d.ok){loadReview();loadRules()}
+ }catch(e){document.getElementById("reviewMsg").textContent="Save failed. Check connection."}}
 async function loadRules(){try{const d=await api({action:"staff-search-rules"});
  if(d.ok){RULES=d.rules||[];renderRules();if(Array.isArray(d.brandRow)&&d.brandRow.length)BRANDROW=d.brandRow;renderBrandRow();catMeta(d)}
  else document.getElementById("ruleMsg").textContent=d.error||"Search control not set up yet.";
@@ -189,5 +227,5 @@ if(new URLSearchParams(location.search).get("sample")==="1"){
   perDay:[{day:"Mon",count:80},{day:"Tue",count:96},{day:"Wed",count:74}]});
  DATA={today:mk(96,41,9),week:mk(612,260,54),month:mk(2400,1010,210),
  blockedCount:1,blocked:[{id:"a1b2c3d4e5",ipHash:"a1b2c3d4e5",reason:">60 search events in 1 minute",hits:412,blockCount:1,blockedUntil:new Date(Date.now()+86400000).toISOString()}]}; render();
-} else {load();loadRules()} renderRules();renderBrandRow();
+} else {load();loadRules();loadReview()} renderRules();renderBrandRow();
 </script></body></html>

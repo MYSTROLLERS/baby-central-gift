@@ -4142,6 +4142,299 @@ async function staffSearchUpdateNow(req: Request, b: any, ip: string) {
     ...(stock.ok ? {} : { stockWarning: stock.stockError }) });
 }
 
+
+// ---------- daily search-word review (Mike Dec 29 2026) ----------
+// "go over all the Search words daily and connect them to items
+// they should be connected to": every day (pg_cron, blackout
+// fail-closed inside) review last-7-day search terms that found
+// nothing or got almost no clicks, match them against the real
+// catalog, and:
+//  - AUTO-APPLY only safe synonym expansions: typo (unique close
+//    catalog word), compound/spacing (carseat -> car seat),
+//    plural/singular, and a small known-word list (pram/pushchair
+//    -> stroller, cot -> crib...) when the target really exists
+//    in the catalog. Saved as normal synonym rules (created_by
+//    "auto daily") so staff see/remove them in Search control.
+//  - PIN suggestions (term -> best-matching product) are NEVER
+//    auto-applied: they wait in search_suggestions for staff
+//    Approve/Dismiss in Search control. Approve inserts the pin.
+//  - Staff-blocked terms are always skipped; terms already pinned
+//    or synonymed are skipped; dismissed suggestions are not
+//    re-suggested for 30 days. No fake matches: a suggestion
+//    needs real token overlap with a real catalog product.
+// Counts of every run land in search_review_runs + staff UI.
+const REVIEW_SAFE_WORDS: Record<string, string> = {
+  pram: "stroller", pushchair: "stroller", buggy: "stroller",
+  cot: "crib", carrycot: "bassinet", moses: "bassinet",
+  highchair: "high chair", carseat: "car seat",
+  playpen: "play yard", playard: "play yard",
+  travelcot: "play yard", changer: "changing table",
+  dressers: "dresser", cribs: "crib", strollers: "stroller",
+};
+const reviewNorm = (v: unknown) => topTermNorm(v);
+const reviewTokens = (v: string) => reviewNorm(v).split(" ").filter((t) => t.length > 1);
+function editDist(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1,
+      dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+// Pure matcher (unit-tested): events + catalog + rules -> plan.
+function planSearchReview(events: any[], products: any[], rules: any[],
+  dismissed: Set<string>) {
+  const blocked = new Set<string>(), covered = new Set<string>();
+  for (const r of rules ?? []) {
+    const t = reviewNorm(r.term); if (!t) continue;
+    if (r.kind === "block") blocked.add(t);
+    if (r.kind === "pin" || r.kind === "synonym") covered.add(t);
+  }
+  // Catalog vocabulary: token -> product count; phrases for
+  // compound matching; per-product token sets for pin scoring.
+  const vocab = new Map<string, number>();
+  const phrases = new Map<string, string>(); // compact -> spaced
+  const prodToks: { name: string; url: string; toks: Set<string> }[] = [];
+  for (const p of products ?? []) {
+    const title = clean(p?.[0], 200), brand = clean(p?.[4], 80),
+      cat = clean(p?.[5], 200), url = clean(p?.[2], 500);
+    if (!title || !url) continue;
+    const name = brand && !title.toLowerCase().startsWith(brand.toLowerCase())
+      ? `${brand} ${title}` : title;
+    const toks = new Set([...reviewTokens(name),
+      ...reviewTokens(cat.replace(/>/g, " "))]);
+    prodToks.push({ name, url, toks });
+    for (const t of toks) vocab.set(t, (vocab.get(t) ?? 0) + 1);
+    const words = reviewTokens(name);
+    for (let i = 0; i + 1 < words.length; i++) {
+      const pair = `${words[i]} ${words[i + 1]}`;
+      phrases.set(pair.replace(/ /g, ""), pair);
+    }
+    for (const t of reviewTokens(cat.replace(/>/g, " ")))
+      if (!phrases.has(t)) phrases.set(t, t);
+  }
+  for (const pair of ["car seat", "high chair", "play yard",
+    "changing table", "travel system", "double stroller"])
+    phrases.set(pair.replace(/ /g, ""), pair);
+  const vocabWords = [...vocab.entries()].filter(([, n]) => n >= 3)
+    .map(([w]) => w);
+  // Aggregate terms.
+  const agg = new Map<string, { searches: number; zero: number; clicks: number }>();
+  for (const r of events ?? []) {
+    const term = reviewNorm(r?.term);
+    if (term.length < 2 || term.length > 40 || term.split(" ").length > 5) continue;
+    if (/^\d+$/.test(term)) continue;
+    const e = agg.get(term) ?? { searches: 0, zero: 0, clicks: 0 };
+    if (r.kind === "search") { e.searches++; if (Number(r.result_count) === 0) e.zero++; }
+    else if (r.kind === "click") e.clicks++;
+    else continue;
+    agg.set(term, e);
+  }
+  const synonyms: { term: string; value: string; reason: string }[] = [];
+  const suggestions: any[] = [];
+  let candidates = 0, skippedBlocked = 0;
+  const safeTarget = (term: string): { value: string; reason: string } | null => {
+    const compact = term.replace(/ /g, "");
+    if (REVIEW_SAFE_WORDS[compact]) {
+      const v = REVIEW_SAFE_WORDS[compact];
+      if (v.split(" ").every((w) => (vocab.get(w) ?? 0) >= 3))
+        return { value: v, reason: "known word for " + v };
+    }
+    if (!term.includes(" ") && phrases.has(compact) && phrases.get(compact) !== term)
+      return { value: phrases.get(compact)!, reason: "spacing: " + phrases.get(compact) };
+    // plural/singular of a real catalog word/phrase
+    const sing = term.endsWith("ies") ? term.slice(0, -3) + "y"
+      : term.endsWith("es") ? term.slice(0, -2)
+      : term.endsWith("s") ? term.slice(0, -1) : "";
+    if (sing && sing !== term && (vocab.get(sing) ?? 0) >= 3)
+      return { value: sing, reason: "plural of " + sing };
+    // typo: single token, unique close catalog word
+    if (!term.includes(" ") && term.length >= 5 && !vocab.has(term)) {
+      const maxD = term.length >= 8 ? 2 : 1;
+      let best = "", bestD = 99, ties = 0;
+      for (const w of vocabWords) {
+        if (Math.abs(w.length - term.length) > maxD) continue;
+        const d = editDist(term, w);
+        if (d < bestD) { bestD = d; best = w; ties = 1; }
+        else if (d === bestD) ties++;
+      }
+      if (best && bestD <= maxD && ties === 1)
+        return { value: best, reason: `spelling of ${best}` };
+    }
+    return null;
+  };
+  for (const [term, e] of [...agg.entries()]
+    .sort((a, b) => b[1].searches - a[1].searches)) {
+    if (e.searches < 2) continue;
+    const zeroRate = e.zero / e.searches;
+    const clickRate = e.clicks / e.searches;
+    if (!(zeroRate >= 0.5 || (e.searches >= 3 && clickRate < 0.1))) continue;
+    if (blocked.has(term)) { skippedBlocked++; continue; }
+    if (covered.has(term) || dismissed.has(term)) continue;
+    candidates++;
+    const safe = safeTarget(term);
+    if (safe && safe.value !== term) {
+      synonyms.push({ term, value: safe.value, reason: safe.reason });
+      continue;
+    }
+    // Pin suggestion: best real product by token overlap.
+    const toks = reviewTokens(term).filter((t) =>
+      !["baby", "the", "for", "and", "with"].includes(t));
+    if (!toks.length) continue;
+    let best: any = null, bestScore = 0;
+    for (const p of prodToks) {
+      let score = 0;
+      for (const t of toks) if (p.toks.has(t)) score += (vocab.get(t) ?? 0) <= 20 ? 3 : 1;
+      if (score > bestScore) { bestScore = score; best = p; }
+    }
+    const need = toks.length === 1 ? 3 : Math.min(6, toks.length * 2);
+    if (best && bestScore >= need)
+      suggestions.push({ term, product_name: best.name,
+        product_url: best.url, searches: e.searches,
+        zero_searches: e.zero, clicks: e.clicks,
+        reason: `${e.searches} searches, ${e.zero} no-result, ${e.clicks} clicks — closest catalog match` });
+  }
+  return { termsReviewed: agg.size, candidates, skippedBlocked,
+    synonyms: synonyms.slice(0, 50), suggestions: suggestions.slice(0, 50) };
+}
+async function runSearchReview(by: string) {
+  const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const { data: events, error: evErr } = await db.from("search_events")
+    .select("kind,term,result_count,created_at").gte("created_at", since)
+    .order("created_at", { ascending: false }).limit(50000);
+  if (evErr) throw new Error("Search review failed. Run the search review SQL first.");
+  const rules = await searchRulesAll();
+  if (!rules) throw new Error("Search review failed. Run the search rules SQL first.");
+  const { data: cat } = await db.from("search_catalog")
+    .select("products").eq("id", 1).maybeSingle();
+  let products = Array.isArray(cat?.products) ? cat.products : [];
+  if (products.length < 2000) {
+    const r = await fetch(SEARCH_FEED_URL,
+      { headers: { Accept: "application/xml" }, signal: AbortSignal.timeout(30000) })
+      .catch(() => null);
+    if (!r?.ok) throw new Error("Feed did not answer. Review skipped, nothing changed.");
+    products = parseSearchFeed(await r.text());
+    if (products.length < 2000)
+      throw new Error(`Feed looked wrong (${products.length} products). Review skipped.`);
+  }
+  const { data: prior, error: prErr } = await db.from("search_suggestions")
+    .select("term,status,updated_at").limit(1000);
+  if (prErr) throw new Error("Search review failed. Run the search review SQL first.");
+  const cutoff = Date.now() - 30 * 86400_000;
+  const dismissed = new Set((prior ?? [])
+    .filter((s: any) => s.status === "dismissed" &&
+      Date.parse(s.updated_at) > cutoff).map((s: any) => reviewNorm(s.term)));
+  const pendingTerms = new Set((prior ?? [])
+    .filter((s: any) => s.status === "pending").map((s: any) => reviewNorm(s.term)));
+  const plan = planSearchReview(events ?? [], products, rules, dismissed);
+  let applied = 0;
+  if (plan.synonyms.length) {
+    const rows = plan.synonyms.map((s) => ({ kind: "synonym", term: s.term,
+      value: s.value, created_by: "auto daily",
+      updated_at: new Date().toISOString() }));
+    const { error } = await db.from("search_rules")
+      .upsert(rows, { onConflict: "kind,term,value", ignoreDuplicates: true });
+    if (error) { logDbError("search-review-synonyms", error); }
+    else applied = rows.length;
+  }
+  const fresh = plan.suggestions.filter((s) => !pendingTerms.has(s.term));
+  let created = 0;
+  if (fresh.length) {
+    const { error } = await db.from("search_suggestions").insert(
+      fresh.map((s) => ({ ...s, status: "pending" })));
+    if (error) { logDbError("search-review-suggestions", error); }
+    else created = fresh.length;
+  }
+  const counts = { termsReviewed: plan.termsReviewed,
+    candidates: plan.candidates, synonymsApplied: applied,
+    suggestionsCreated: created, skippedBlocked: plan.skippedBlocked,
+    by };
+  const { error: runErr } = await db.from("search_review_runs").insert({
+    terms_reviewed: counts.termsReviewed, candidates: counts.candidates,
+    synonyms_applied: applied, suggestions_created: created,
+    skipped_blocked: counts.skippedBlocked, ran_by: by });
+  if (runErr) logDbError("search-review-run-log", runErr);
+  await audit("search-review", "search-review", counts);
+  return counts;
+}
+async function staffSearchReview(req: Request, b: any) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const { data: sugg, error } = await db.from("search_suggestions")
+    .select("id,term,product_name,product_url,reason,searches,zero_searches,clicks,status,created_at")
+    .eq("status", "pending").order("searches", { ascending: false }).limit(50);
+  if (error) { logDbError("staff-search-review", error);
+    return fail(req, "Daily search review is not set up yet. Run the search review SQL first.", 500); }
+  const { data: runs } = await db.from("search_review_runs")
+    .select("ran_at,terms_reviewed,candidates,synonyms_applied,suggestions_created,skipped_blocked,ran_by")
+    .order("ran_at", { ascending: false }).limit(1);
+  const { data: auto } = await db.from("search_rules")
+    .select("term,value,updated_at").eq("kind", "synonym")
+    .eq("created_by", "auto daily")
+    .order("updated_at", { ascending: false }).limit(50);
+  return json(req, { ok: true, suggestions: sugg ?? [],
+    lastRun: runs?.[0] ?? null, autoSynonyms: auto ?? [] });
+}
+async function staffSearchReviewRun(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`search-review:${ip}`, 6))
+    return fail(req, "Too many reviews. Please wait a bit.", 429);
+  try {
+    const counts = await runSearchReview(staff.name);
+    return json(req, { ok: true, ...counts });
+  } catch (e: any) {
+    return fail(req, clean(e?.message ?? e, 300) || "Review failed.", 502);
+  }
+}
+async function staffSearchSuggestionDecide(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const id = clean(b.id, 64);
+  const approve = b.decision === "approve";
+  if (!id || (!approve && b.decision !== "dismiss"))
+    return fail(req, GENERIC, 400);
+  const { data: s, error } = await db.from("search_suggestions")
+    .select("*").eq("id", id).eq("status", "pending").maybeSingle();
+  if (error || !s) return fail(req, "That suggestion was not found.", 404);
+  if (approve) {
+    const { error: pinErr } = await db.from("search_rules").upsert(
+      { kind: "pin", term: s.term, value: s.product_url || s.product_name,
+        created_by: staff.name, updated_at: new Date().toISOString() },
+      { onConflict: "kind,term,value", ignoreDuplicates: true });
+    if (pinErr) { logDbError("search-suggestion-pin", pinErr);
+      return fail(req, "Pin save failed.", 500); }
+  }
+  const { error: upErr } = await db.from("search_suggestions").update({
+    status: approve ? "approved" : "dismissed",
+    reviewed_by: staff.name, updated_at: new Date().toISOString(),
+  }).eq("id", id);
+  if (upErr) return fail(req, "Save failed.", 500);
+  await audit("staff-search-suggestion", `search-suggestion:${ip}`,
+    { by: staff.name, term: s.term, decision: approve ? "approve" : "dismiss" });
+  return json(req, { ok: true, decision: approve ? "approved" : "dismissed",
+    term: s.term });
+}
+// Daily cron (search-review-cron.sql): same secret + blackout
+// fail-closed pattern as search-stock-cron. Silent; staff see
+// counts + suggestions in Search control.
+async function searchReviewCron(req: Request) {
+  const given = req.headers.get("x-gift-cron-secret") ?? "";
+  if (!DAILY_SUMMARY_SECRET || !timingSafeEq(given, DAILY_SUMMARY_SECRET))
+    return fail(req, GENERIC, 403);
+  let blackout = true;
+  try { blackout = await dailySummaryBlackout(new Date()); }
+  catch (e) { console.error("gift-money search-review-cron blackout check failed", String(e).slice(0, 160)); }
+  if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout" });
+  try {
+    const counts = await runSearchReview("auto daily");
+    return json(req, { ok: true, ...counts });
+  } catch (e: any) {
+    return fail(req, clean(e?.message ?? e, 300) || "Review failed.", 502);
+  }
+}
+
 async function staffAdminVerify(req: Request, b: any, ip: string) {
   // Re-verify an admin username/password for sensitive staff views
   // (Today's gift total, Mike Dec 28 2026). Requires a live staff
@@ -8536,6 +8829,10 @@ Deno.serve(async (req: Request) => {
       case "staff-search-update-now": return await staffSearchUpdateNow(req, b, ip);
       case "staff-search-stock-update": return await staffSearchStockUpdate(req, b, ip);
       case "search-stock-cron": return await searchStockCron(req);
+      case "staff-search-review": return await staffSearchReview(req, b);
+      case "staff-search-review-run": return await staffSearchReviewRun(req, b, ip);
+      case "staff-search-suggestion-decide": return await staffSearchSuggestionDecide(req, b, ip);
+      case "search-review-cron": return await searchReviewCron(req);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
