@@ -24,39 +24,13 @@ input{flex:1;min-width:140px;padding:11px;border:1px solid #ddd;border-radius:12
 .branditem span{flex:1;font-weight:700}
 .branditem button{border:0;background:#fff0f5;border-radius:999px;padding:6px 12px;font-weight:800;cursor:pointer}
 .branditem button.del{background:#ffe1e1}
+details.sec{border:2px solid #f3b6cb;border-radius:18px;padding:6px 16px 14px;margin:14px 0;background:#fff}details.sec>summary{cursor:pointer;font-size:20px;font-weight:800;padding:10px 0;list-style-position:outside}details.sec>summary small{display:block;font-size:13px;font-weight:500;color:#666;margin-top:2px}details.sec h2{font-size:17px}
 select{flex:1;min-width:160px;padding:11px;border:1px solid #ddd;border-radius:12px;font-size:15px;background:#fff}</style></head><body><div class="wrap">
 <h1>Search <span>Analytics</span></h1>
 <p class="sub">What customers search on Baby Central. Counts only — no names, emails or IPs stored.</p>
 <div id="msg"></div>
 
-<div class="ctl"><h2>🔎 Search control</h2>
-<p class="sub">Pin a product first for a word, add a synonym, or block a word/product from search. Save, then it works on search page + header dropdown.</p>
-<h2>📌 Pin product to search word</h2>
-<div class="row"><input id="pinTerm" placeholder="Word — e.g. vista"><input id="pinValue" placeholder="Product name or link — e.g. Vista V3 Stroller"><button class="btn pink" onclick="addRule('pin')">Add pin</button></div>
-<h2>🔁 Synonym word = word</h2>
-<div class="row"><input id="synTerm" placeholder="Customer word — e.g. pushchair"><input id="synValue" placeholder="Means — e.g. stroller"><button class="btn pink" onclick="addRule('synonym')">Add synonym</button></div>
-<h2>🚫 Block word / product</h2>
-<div class="row"><input id="blockTerm" placeholder="Block from search — e.g. closeout"><button class="btn pink" onclick="addRule('block')">Add block</button></div>
-<div id="rules"></div>
-<div class="row"><button class="btn black" onclick="saveRules()">💾 Save search rules</button><span id="ruleMsg" class="sub"></span></div>
-<h2>🧠 Daily search-word review</h2>
-<p class="sub">Every morning we go over the last 7 days of search words that found nothing or got almost no clicks, and connect them to the right items. Safe synonyms (spelling, spacing like carseat → car seat, pram → stroller) apply automatically and show in the rules above — remove any you don't like. Pin suggestions below need your approval first. Blocked words are always skipped.</p>
-<p class="sub" id="reviewMeta">Last review: —</p>
-<div class="row"><button class="btn black" id="reviewBtn" onclick="runReview()">Run review now</button><span id="reviewMsg" class="sub"></span></div>
-<div id="suggestions"></div>
-<div id="autoSyn"></div>
-<h2>🏷️ Brand logo row</h2>
-<p class="sub">Logos under the search box, in this order. One row only, no scroll — only the first logos that fit the page width show, so put the most important brands first. Add, remove, move up/down, then Save.</p>
-<div id="brandRow"></div>
-<div class="row"><select id="brandAdd" aria-label="Brand to add"></select><button class="btn pink" onclick="addBrand()">Add brand</button></div>
-<div class="row"><button class="btn black" onclick="saveBrandRow()">💾 Save brand logos</button><button class="btn pink" onclick="resetBrandRow()">Reset to default 26</button><span id="brandMsg" class="sub"></span></div>
-<h2>🔄 Catalog update</h2>
-<p class="sub" id="catMeta">Last manual update: —</p>
-<div class="row"><button class="btn" id="updateBtn" onclick="updateNow()">Update Now — current feed</button><span id="updateMsg" class="sub"></span></div>
-<h2>📦 True inventory (Lightspeed)</h2>
-<p class="sub" id="stockMeta">Inventory: —</p>
-<div class="row"><button class="btn black" id="stockBtn" onclick="updateStock()">Update inventory</button><span id="stockMsg" class="sub"></span></div>
-<p class="sub">Auto-updates every hour (same as the feed; pauses on Shabbat/holidays). Tap Update inventory anytime for a fresh count now. Uses the existing Price Match Lightspeed key — no new key needed (limit is 3). Update Now above also refreshes inventory. Search “In stock” + badges (Come See In Store / Available to Order / Out of stock) use this true quantity. Blocked IPs + Unblock are below.</p></div>
+<details class="sec" open><summary>📊 Overview<small>Searches, clicks and no-results — Today / week / month</small></summary>
 <div class="tabs">
 <button class="tab on" data-range="today">Today</button>
 <button class="tab" data-range="week">This week</button>
@@ -68,14 +42,49 @@ select{flex:1;min-width:160px;padding:11px;border:1px solid #ddd;border-radius:1
 <div class="card"><b id="zero">–</b><small>No-result searches</small></div>
 <div class="card"><b id="blockedCount">–</b><small>Blocked IPs (auto)</small></div>
 </div>
+</details>
+<details class="sec" open><summary>📦 Inventory &amp; catalog update<small>True Lightspeed stock + Update Now from current feed</small></summary>
+<h2>🔄 Catalog update</h2>
+<p class="sub" id="catMeta">Last manual update: —</p>
+<div class="row"><button class="btn" id="updateBtn" onclick="updateNow()">Update Now — current feed</button><span id="updateMsg" class="sub"></span></div>
+<h2>📦 True inventory (Lightspeed)</h2>
+<p class="sub" id="stockMeta">Inventory: —</p>
+<div class="row"><button class="btn black" id="stockBtn" onclick="updateStock()">Update inventory</button><span id="stockMsg" class="sub"></span></div>
+<p class="sub">Auto-updates every hour (same as the feed; pauses on Shabbat/holidays). Tap Update inventory anytime for a fresh count now. Uses the existing Price Match Lightspeed key — no new key needed (limit is 3). Update Now above also refreshes inventory. Search “In stock” + badges (Come See In Store / Available to Order / Out of stock) use this true quantity. Blocked IPs + Unblock are at the bottom.</p></details>
+<details class="sec" open><summary>🧠 Daily search-word review<small>Connects search words to items — approve pin suggestions</small></summary>
+<p class="sub">Every morning we go over the last 7 days of search words that found nothing or got almost no clicks, and connect them to the right items. Safe synonyms (spelling, spacing like carseat → car seat, pram → stroller) apply automatically and show in Search rules below — remove any you don't like. Pin suggestions below need your approval first. Blocked words are always skipped.</p>
+<p class="sub" id="reviewMeta">Last review: —</p>
+<div class="row"><button class="btn black" id="reviewBtn" onclick="runReview()">Run review now</button><span id="reviewMsg" class="sub"></span></div>
+<div id="suggestions"></div>
+<div id="autoSyn"></div>
+</details>
+<details class="sec" open><summary>🔥 What customers search<small>Top terms, no-result terms, top clicked, per day</small></summary>
 <h2>Top 20 search terms</h2>
 <p class="sub">🔥 Popular chips on the search page (Vista · Car seat · Liing · MamaRoo · Bugaboo logo · Crib · Dresser · Minu) switch automatically to the <b>top people searches from the last 30 days</b> once at least 4 terms qualify (each searched 3+ times with results or clicks; no-result-only and staff-blocked terms never become chips). Until then the current 8 stay. Bugaboo keeps its logo chip.</p><table id="terms"></table>
 <h2>No-result terms (customers found nothing)</h2><table id="noresults"></table>
 <h2>Top clicked products</h2><table id="products"></table>
 <h2>Searches per day</h2><table id="perday"></table>
-<h2>Blocked IPs — auto-blocked for abuse</h2>
+</details>
+<details class="sec" open><summary>🔎 Search rules — pins, synonyms, blocks<small>Pin a product first, add a synonym, or block a word/product. Save, then it works on search page + header dropdown.</small></summary>
+<h2>📌 Pin product to search word</h2>
+<div class="row"><input id="pinTerm" placeholder="Word — e.g. vista"><input id="pinValue" placeholder="Product name or link — e.g. Vista V3 Stroller"><button class="btn pink" onclick="addRule('pin')">Add pin</button></div>
+<h2>🔁 Synonym word = word</h2>
+<div class="row"><input id="synTerm" placeholder="Customer word — e.g. pushchair"><input id="synValue" placeholder="Means — e.g. stroller"><button class="btn pink" onclick="addRule('synonym')">Add synonym</button></div>
+<h2>🚫 Block word / product</h2>
+<div class="row"><input id="blockTerm" placeholder="Block from search — e.g. closeout"><button class="btn pink" onclick="addRule('block')">Add block</button></div>
+<div id="rules"></div>
+<div class="row"><button class="btn black" onclick="saveRules()">💾 Save search rules</button><span id="ruleMsg" class="sub"></span></div>
+</details>
+<details class="sec"><summary>🏷️ Brand logo row<small>Logos under the search box, in order — one row, no scroll</small></summary>
+<p class="sub">Logos under the search box, in this order. One row only, no scroll — only the first logos that fit the page width show, so put the most important brands first. Add, remove, move up/down, then Save.</p>
+<div id="brandRow"></div>
+<div class="row"><select id="brandAdd" aria-label="Brand to add"></select><button class="btn pink" onclick="addBrand()">Add brand</button></div>
+<div class="row"><button class="btn black" onclick="saveBrandRow()">💾 Save brand logos</button><button class="btn pink" onclick="resetBrandRow()">Reset to default 26</button><span id="brandMsg" class="sub"></span></div>
+</details>
+<details class="sec"><summary>🚫 Blocked IPs<small>Auto-blocked for abuse — Unblock here</small></summary>
 <p class="sub">Hashed ID only, no raw IP shown. Blocked automatically at &gt;60 searches in 1 minute or &gt;300 in 1 hour (24 hours; repeat abuse 7 days).</p>
 <table id="blocked"></table>
+</details>
 <p class="sub" id="sampleNote" style="display:none"><b>SAMPLE demo data</b> — not real customer searches.</p>
 </div>
 <script>

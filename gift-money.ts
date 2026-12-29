@@ -3602,6 +3602,10 @@ async function searchProductVariants(key: string): Promise<any | null> {
   }));
   const data = {
     variants: allVars.filter((v: any) => v.imageId),
+    // All variants (incl. no featured image) so the card can match
+    // the shown color label to ONE exact variant for Add to Cart /
+    // Registry when the main image matches no variant image.
+    allVariants: allVars,
     variantCount: allVars.length,
     soleVariant: allVars.length === 1 ? allVars[0] : null,
   };
@@ -3616,7 +3620,7 @@ async function searchVariantResolve(req: Request, b: any, ip: string) {
   if (Array.isArray(b.urls)) {
     const keys = [...new Set(b.urls.map(searchVariantKey).filter(Boolean))].slice(0, 24);
     if (!keys.length) return fail(req, GENERIC, 400);
-    if (await rateLimited(`search-variant:${ip}`, 60))
+    if (await rateLimited(`search-variant:${ip}`, 600))
       return fail(req, "Too many tries. Please slow down.", 429);
     await audit("search-variant-resolve", `search-variant:${ip}`,
       { batch: keys.length });
@@ -3626,7 +3630,7 @@ async function searchVariantResolve(req: Request, b: any, ip: string) {
       while (i < keys.length) {
         const key = keys[i++];
         results[key] = (await searchProductVariants(key)) ??
-          { variants: [], variantCount: 0, soleVariant: null };
+          { variants: [], allVariants: [], variantCount: 0, soleVariant: null };
       }
     }));
     return json(req, { ok: true, results });
@@ -3634,18 +3638,19 @@ async function searchVariantResolve(req: Request, b: any, ip: string) {
   const key = searchVariantKey(b.url);
   if (!key) return fail(req, GENERIC, 400);
   const fileId = (clean(b.image, 500).match(/\/files\/(\d+)\//) || [])[1] || "";
-  if (await rateLimited(`search-variant:${ip}`, 60))
+  if (await rateLimited(`search-variant:${ip}`, 600))
     return fail(req, "Too many tries. Please slow down.", 429);
   await audit("search-variant-resolve", `search-variant:${ip}`, { url: key });
   const data = (await searchProductVariants(key)) ??
-    { variants: [], variantCount: 0, soleVariant: null };
+    { variants: [], allVariants: [], variantCount: 0, soleVariant: null };
   const vars = data.variants;
   const v = fileId ? vars.find((x: any) => x.imageId === fileId) : undefined;
   return json(req, v
     ? { ok: true, variantId: v.variantId, label: v.label, url: v.url,
-        cartUrl: v.cartUrl, variants: vars,
+        cartUrl: v.cartUrl, variants: vars, allVariants: data.allVariants,
         variantCount: data.variantCount, soleVariant: data.soleVariant }
     : { ok: true, variantId: null, url: key, variants: vars,
+        allVariants: data.allVariants,
         variantCount: data.variantCount, soleVariant: data.soleVariant });
 }
 async function staffSearchAnalytics(req: Request, b: any) {
