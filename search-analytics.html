@@ -40,7 +40,7 @@ select{flex:1;min-width:160px;padding:11px;border:1px solid #ddd;border-radius:1
 <div class="card"><b id="total">–</b><small>Total searches</small></div>
 <div class="card"><b id="clicks">–</b><small>Product clicks</small></div>
 <div class="card"><b id="zero">–</b><small>No-result searches</small></div>
-<div class="card"><b id="blockedCount">–</b><small>Blocked IPs (auto)</small></div>
+<div class="card"><b id="blockedCount">–</b><small>Blocked IPs</small></div>
 </div>
 </details>
 <details class="sec" open><summary>📦 Inventory &amp; catalog update<small>True Lightspeed stock + Update Now from current feed</small></summary>
@@ -81,8 +81,9 @@ select{flex:1;min-width:160px;padding:11px;border:1px solid #ddd;border-radius:1
 <div class="row"><select id="brandAdd" aria-label="Brand to add"></select><button class="btn pink" onclick="addBrand()">Add brand</button></div>
 <div class="row"><button class="btn black" onclick="saveBrandRow()">💾 Save brand logos</button><button class="btn pink" onclick="resetBrandRow()">Reset to default 26</button><span id="brandMsg" class="sub"></span></div>
 </details>
-<details class="sec"><summary>🚫 Blocked IPs<small>Auto-blocked for abuse — Unblock here</small></summary>
-<p class="sub">Hashed ID only, no raw IP shown. Blocked automatically at &gt;60 searches in 1 minute or &gt;300 in 1 hour (24 hours; repeat abuse 7 days).</p>
+<details class="sec"><summary>🚫 Blocked IPs<small>Block, edit, or Unblock an IP here</small></summary>
+<p class="sub">Hashed ID only, no raw IP shown or stored. Auto-block at &gt;60 searches in 1 minute or &gt;300 in 1 hour (24 hours; repeat abuse 7 days). Manual block below is <b>permanent until you Unblock</b>. Each blocked entry can be <b>edited</b>: change the note, set Permanent / 24 hours / 7 days (from now), Save edit — or Unblock to remove it.</p>
+<div class="row"><input id="blockIp" placeholder="IP to block — e.g. 45.145.90.197" inputmode="decimal" autocomplete="off"><button class="btn pink" onclick="blockIp()">🚫 Block IP permanently</button><span id="blockIpMsg" class="sub"></span></div>
 <table id="blocked"></table>
 </details>
 <p class="sub" id="sampleNote" style="display:none"><b>SAMPLE demo data</b> — not real customer searches.</p>
@@ -102,10 +103,37 @@ function render(){
  rows("noresults",d.noResults,x=>`<tr><td>${esc(x.term)}</td><td><b>${x.count}</b></td></tr>`);
  rows("products",d.products,x=>`<tr><td><a href="${esc(x.url)}">${esc(x.name)}</a></td><td><b>${x.count}</b></td></tr>`);
  const bl=DATA.blocked||[];document.getElementById("blockedCount").textContent=DATA.blockedCount??bl.length;
- rows("blocked",bl,x=>`<tr><td><b>${esc(x.id)}…</b><br><small>${esc(x.reason)} · ${x.hits} hits · block #${x.blockCount}</small></td><td>until<br><b>${esc(new Date(x.blockedUntil).toLocaleString())}</b></td><td><button class="tab" onclick="unblock('${esc(x.ipHash)}')">Unblock</button></td></tr>`);
+ rows("blocked",bl,(x,i)=>{const perm=x.permanent||new Date(x.blockedUntil).getFullYear()>9000;
+  const left=new Date(x.blockedUntil)-Date.now();
+  const dur=perm?"permanent":left>36*3600_000?"7d":"24h";
+  const note=x.manual&&x.reason.includes(": ")?x.reason.split(": ").slice(1).join(": "):"";
+  return `<tr><td><b>${esc(x.id)}…</b> ${x.manual?"(manual)":"(auto)"}<br><small>${esc(x.reason)} · ${x.hits} hits · block #${x.blockCount}</small>
+  <div class="row"><input id="blkNote${i}" placeholder="Note — why blocked" value="${esc(note)}" maxlength="80">
+  <select id="blkDur${i}" aria-label="Block length">
+  <option value="permanent"${dur==="permanent"?" selected":""}>Permanent</option>
+  <option value="24h"${dur==="24h"?" selected":""}>24 hours from now</option>
+  <option value="7d"${dur==="7d"?" selected":""}>7 days from now</option></select>
+  <button class="btn pink" onclick="editBlock(${i})">Save edit</button>
+  <button class="tab" onclick="unblock('${esc(x.ipHash)}')">Unblock</button></div>
+  <span id="blkMsg${i}" class="sub"></span></td>
+  <td>${perm?"<b>Permanent</b><br><small>until Unblock</small>":"until<br><b>"+esc(new Date(x.blockedUntil).toLocaleString())+"</b>"}</td></tr>`});
  rows("perday",d.perDay,x=>`<tr><td>${x.day}</td><td style="width:55%"><div class="bar" style="width:${Math.round(x.count/max*100)}%"></div></td><td><b>${x.count}</b></td></tr>`);
 }
 document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.remove("on"));b.classList.add("on");range=b.dataset.range;render()});
+async function blockIp(){
+ const s=session();if(!s||!s.staffToken){showMsg('Staff sign-in needed. <a href="staff.html">Log in on Staff page</a> first.');return}
+ const ip=document.getElementById("blockIp").value.trim();
+ const m=document.getElementById("blockIpMsg");
+ if(!ip){m.textContent="Type the IP first.";return}
+ if(!confirm("Block "+ip+" permanently? It stays blocked until you Unblock it here."))return;
+ m.textContent="Blocking…";
+ try{const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({action:"staff-search-block-ip",staffToken:s.staffToken,ip})});
+  const d=await r.json();
+  if(d.ok){m.textContent="Blocked permanently ✓";document.getElementById("blockIp").value="";load()}
+  else m.textContent=d.error||d.message||"Block failed.";
+ }catch(e){m.textContent="Could not block. Check connection."}
+}
 async function unblock(ipHash){
  const s=session();if(!s||!s.staffToken)return;
  if(!confirm("Unblock this IP? It can search again right away."))return;
@@ -114,6 +142,20 @@ async function unblock(ipHash){
   const d=await r.json();
   if(d.ok){showMsg("Unblocked ✓");load()}else showMsg(esc(d.error||d.message||"Unblock failed."))
  }catch(e){showMsg("Could not unblock. Check connection.")}
+}
+
+async function editBlock(i){
+ const s=session();if(!s||!s.staffToken){showMsg('Staff sign-in needed. <a href="staff.html">Log in on Staff page</a> first.');return}
+ const x=(DATA.blocked||[])[i];if(!x)return;
+ const note=document.getElementById("blkNote"+i).value.trim();
+ const duration=document.getElementById("blkDur"+i).value;
+ const m=document.getElementById("blkMsg"+i);m.textContent="Saving…";
+ try{const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({action:"staff-search-block-edit",staffToken:s.staffToken,ipHash:x.ipHash,duration,note})});
+  const d=await r.json();
+  if(d.ok){showMsg("Block updated ✓ "+(duration==="permanent"?"Permanent until Unblock.":"Blocked until "+new Date(d.blockedUntil).toLocaleString()+"."));load()}
+  else m.textContent=d.error||d.message||"Edit failed.";
+ }catch(e){m.textContent="Could not save. Check connection."}
 }
 
 let RULES=[];
@@ -235,6 +277,6 @@ if(new URLSearchParams(location.search).get("sample")==="1"){
   products:[{name:"Vista V3 Stroller",url:"https://www.mystrollers.com/",count:18},{name:"Doona X",url:"https://www.mystrollers.com/",count:12}],
   perDay:[{day:"Mon",count:80},{day:"Tue",count:96},{day:"Wed",count:74}]});
  DATA={today:mk(96,41,9),week:mk(612,260,54),month:mk(2400,1010,210),
- blockedCount:1,blocked:[{id:"a1b2c3d4e5",ipHash:"a1b2c3d4e5",reason:">60 search events in 1 minute",hits:412,blockCount:1,blockedUntil:new Date(Date.now()+86400000).toISOString()}]}; render();
+ blockedCount:2,blocked:[{id:"a1b2c3d4e5",ipHash:"a1b2c3d4e5",reason:">60 search events in 1 minute",hits:412,blockCount:1,blockedUntil:new Date(Date.now()+86400000).toISOString()},{id:"f6e5d4c3b2",ipHash:"f6e5d4c3b2",manual:true,permanent:true,reason:"Manual block by mike: scraper",hits:3,blockCount:1,blockedUntil:"9999-12-31T00:00:00.000Z"}]}; render();
 } else {load();loadRules();loadReview()} renderRules();renderBrandRow();
 </script></body></html>
