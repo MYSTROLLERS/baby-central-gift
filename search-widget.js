@@ -31,14 +31,12 @@ const PINS=[
 // feed fields: feed has title/price/brand/category/availability/
 // condition/images ONLY — no sale_price, rating, color, model or
 // open-box field. Model/Color are extracted from product names;
-// On Sale = CLOSEOUT/FINAL SALE in name or Closeout category;
-// Open Box = name/category match (currently none in feed).
+// On Sale = CLOSEOUT/FINAL SALE in name or Closeout category.
 const MODEL_DEFS=['Vista','Doona','Minu','Yoyo','Sleepi','Priam','Tripp Trapp','Aer','Fox','Gazelle','Donkey','Dragonfly','Mios','Butterfly','Coya','Mico','Liing','MamaRoo','Cassia','Zelia','Pipa'];
 const COLOR_DEFS=[['Black',/\bblack\b/i],['White',/\bwhite\b/i],['Gray / Grey',/\b(gr[ae]y|graphite|charcoal)\b/i],['Brown / Espresso',/\b(brown|chocolate|espresso|walnut|chestnut)\b/i],['Natural / Wood',/\b(natural|oak|birch|driftwood)\b/i],['Pink',/\bpink\b/i],['Blue / Navy',/\b(blue|navy)\b/i],['Green / Mint',/\b(green|mint|sage)\b/i],['Beige / Cream',/\b(beige|cream|oat|sandstone)\b/i]];
 const productModels=p=>MODEL_DEFS.filter(m=>new RegExp('\\b'+m.replace(/ /g,'\\s+')+'\\b','i').test(p[0]));
 const productColors=p=>COLOR_DEFS.filter(c=>c[1].test(p[0])).map(c=>c[0]);
 const productOnSale=p=>/\b(closeout|final sale)\b/i.test(p[0])||/closeout/i.test(p[5]);
-const productOpenBox=p=>/open\s*box/i.test(p[0]+' '+p[5]);
 function scoreProduct(p,query){
  const q=fixQuery(query), qt=toks(q); if(!qt.length)return 0;
  const title=norm(p[0]), brand=norm(p[4]), cat=norm(p[5]);
@@ -84,11 +82,9 @@ function searchProducts(query,opts={}){
  if(opts.colors&&opts.colors.length)rows=rows.filter(r=>productColors(r.p).some(c=>opts.colors.includes(c)));
  if(opts.availability&&opts.availability.length)rows=rows.filter(r=>opts.availability.includes(r.p[6]));
  if(opts.onSale)rows=rows.filter(r=>productOnSale(r.p));
- if(opts.openBox)rows=rows.filter(r=>productOpenBox(r.p));
  // Availability + amount filters (Mike Dec 29 2026). Default All.
- // Interim honest label: feed availability p[6] ('in stock' value)
- // means available to order online, NOT verified physical in-store
- // stock. True in-store quantities need Lightspeed API later.
+ // Mike Dec 29 9:49 AM: Availability shows only "In stock"
+ // (feed p[6] 'in stock' value), no Out of stock option, no counts.
  if(opts.stock)rows=rows.filter(r=>r.p[6]===opts.stock);
  if(opts.price){const [lo,hi]=opts.price.split('-').map(x=>x===''?NaN:Number(x));
   rows=rows.filter(r=>r.p[1]>=lo&&(isNaN(hi)||r.p[1]<hi));}
