@@ -3714,6 +3714,127 @@ async function staffSearchUnblock(req: Request, b: any) {
   return json(req, { ok: true, unblocked: ipHash.slice(0, 10) });
 }
 
+// ---------- staff search control (Mike Dec 29 2026) ----------
+// Pins/synonyms/blocks staff-editable; public search-config read by
+// search page + header widget. Update Now: staff click fetches the
+// CURRENT mystrollers feed server-side, parses it, stores catalog
+// override in search_catalog; page/widget use it when newer than
+// their baked-in catalog. Hourly GitHub rebuild still runs as base.
+const SEARCH_FEED_URL = "https://www.mystrollers.com/feed/custom/3847";
+async function searchRulesAll() {
+  const { data, error } = await db.from("search_rules")
+    .select("kind,term,value").order("term").limit(500);
+  if (error) { logDbError("search-rules", error); return null; }
+  return data ?? [];
+}
+async function searchConfig(req: Request, b: any) {
+  const rules = await searchRulesAll();
+  const { data: cat } = await db.from("search_catalog")
+    .select("products,product_count,updated_at").eq("id", 1).maybeSingle();
+  const builtAt = Date.parse(clean(b.builtAt, 40)) || 0;
+  const catAt = cat?.updated_at ? Date.parse(cat.updated_at) : 0;
+  return json(req, { ok: true, rules: rules ?? [],
+    catalogUpdatedAt: cat?.updated_at ?? null,
+    catalogCount: cat?.product_count ?? null,
+    // Only ship the big catalog when it beats the baked-in one.
+    catalog: (cat && catAt > builtAt) ? cat.products : null });
+}
+async function staffSearchRules(req: Request, b: any) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const rules = await searchRulesAll();
+  if (!rules) return fail(req, "Search control is not set up yet. Run the search rules SQL first.", 500);
+  const { data: cat } = await db.from("search_catalog")
+    .select("product_count,updated_at,updated_by").eq("id", 1).maybeSingle();
+  return json(req, { ok: true, rules,
+    catalogUpdatedAt: cat?.updated_at ?? null,
+    catalogCount: cat?.product_count ?? null,
+    catalogBy: cat?.updated_by ?? null });
+}
+async function staffSearchRulesSave(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (!Array.isArray(b.rules) || b.rules.length > 300)
+    return fail(req, "Too many rules.", 400);
+  const rows: any[] = []; const seen = new Set<string>();
+  for (const r of b.rules) {
+    const kind = clean(r?.kind, 10);
+    const term = clean(r?.term, 80).toLowerCase().trim();
+    const value = clean(r?.value, 500).trim();
+    if (!["pin", "synonym", "block"].includes(kind) || !term) continue;
+    if (kind !== "block" && !value) continue;
+    const k = `${kind}|${term}|${value.toLowerCase()}`;
+    if (seen.has(k)) continue; seen.add(k);
+    rows.push({ kind, term, value, created_by: staff.name,
+      updated_at: new Date().toISOString() });
+  }
+  const { error: delErr } = await db.from("search_rules").delete().neq("term", "");
+  if (delErr) { logDbError("search-rules-save", delErr);
+    return fail(req, "Save failed. Run the search rules SQL first.", 500); }
+  if (rows.length) {
+    const { error } = await db.from("search_rules").insert(rows);
+    if (error) { logDbError("search-rules-save", error);
+      return fail(req, "Save failed.", 500); }
+  }
+  await audit("staff-search-rules-save", `search-rules:${ip}`,
+    { by: staff.name, rules: rows.length });
+  return json(req, { ok: true, rules: rows.map(({kind,term,value}) => ({kind,term,value})) });
+}
+function feedText(xml: string, tag: string): string {
+  const m = xml.match(new RegExp(`<(?:[a-z]+:)?${tag}>([\\s\\S]*?)</(?:[a-z]+:)?${tag}>`));
+  if (!m) return "";
+  return m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
+}
+function parseSearchFeed(xml: string) {
+  const products: any[] = []; const seen = new Set<string>();
+  for (const item of xml.split(/<item>/).slice(1)) {
+    const body = item.split("</item>")[0];
+    let title = feedText(body, "title").replace(/\s+/g, " ");
+    let brand = feedText(body, "brand");
+    if (brand.toLowerCase() === "uppababy") brand = "UPPAbaby";
+    if (brand && title.toLowerCase().startsWith(brand.toLowerCase() + " "))
+      title = title.slice(brand.length + 1).trim();
+    title = title.replace(/^UppaBaby\b/, "UPPAbaby");
+    const url = feedText(body, "link").split("?")[0];
+    if (!title || !url || seen.has(url)) continue; seen.add(url);
+    const main = feedText(body, "image_link");
+    const extras = [...body.matchAll(/<(?:[a-z]+:)?additional_image_link>([\s\S]*?)<\/(?:[a-z]+:)?additional_image_link>/g)]
+      .map((m) => m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").trim())
+      .filter((u, i, a) => u && u !== main && a.indexOf(u) === i);
+    const cat = feedText(body, "product_type").replace(/\s+/g, " ")
+      .replace(/\s*>\s*/g, " > ").replace(/^> | >$/g, "");
+    const price = parseFloat(feedText(body, "price").replace(/[^0-9.]/g, "")) || 0;
+    products.push([title, price, url, main, brand, cat,
+      feedText(body, "availability"), extras]);
+  }
+  return products;
+}
+async function staffSearchUpdateNow(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (await rateLimited(`search-update:${ip}`, 6))
+    return fail(req, "Too many updates. Please wait a bit.", 429);
+  const r = await fetch(SEARCH_FEED_URL,
+    { headers: { Accept: "application/xml" }, signal: AbortSignal.timeout(30000) })
+    .catch(() => null);
+  if (!r?.ok) return fail(req, "Feed did not answer. Catalog kept as-is.", 502);
+  const products = parseSearchFeed(await r.text());
+  if (products.length < 2000)
+    return fail(req, `Feed looked wrong (${products.length} products). Catalog kept as-is.`, 502);
+  const nowIso = new Date().toISOString();
+  const { error } = await db.from("search_catalog").upsert({
+    id: 1, products, product_count: products.length,
+    updated_at: nowIso, updated_by: staff.name }, { onConflict: "id" });
+  if (error) { logDbError("search-update-now", error);
+    return fail(req, "Update failed. Run the search rules SQL first.", 500); }
+  await audit("staff-search-update-now", `search-update:${ip}`,
+    { by: staff.name, products: products.length });
+  return json(req, { ok: true, catalogCount: products.length,
+    catalogUpdatedAt: nowIso, catalogBy: staff.name });
+}
+
 async function staffAdminVerify(req: Request, b: any, ip: string) {
   // Re-verify an admin username/password for sensitive staff views
   // (Today's gift total, Mike Dec 28 2026). Requires a live staff
@@ -8101,6 +8222,10 @@ Deno.serve(async (req: Request) => {
       case "search-variant-resolve": return await searchVariantResolve(req, b, ip);
       case "staff-search-analytics": return await staffSearchAnalytics(req, b);
       case "staff-search-unblock": return await staffSearchUnblock(req, b);
+      case "search-config": return await searchConfig(req, b);
+      case "staff-search-rules": return await staffSearchRules(req, b);
+      case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
+      case "staff-search-update-now": return await staffSearchUpdateNow(req, b, ip);
       case "staff-logout": return await staffLogout(req, b);
       case "staff-create-user": return await staffCreateUser(req, b, ip);
       case "staff-unlock": return await staffUnlock(req, b, ip);
