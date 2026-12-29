@@ -118,8 +118,8 @@
 @media(max-width:640px){.wrap{padding:0 14px 36px}.grid{gap:26px 14px}}
 @media(max-width:480px){.grid{grid-template-columns:1fr}}
 /* Product card (Mike screenshot Dec 29 2026): light grey image
-   area, + circle bottom-left, brand logo doubled to 112px with
-   blue brand name aligned under it, name 2 lines, red price,
+   area, + circle bottom-left, brand logo doubled to 112px only
+   (blue brand name text removed Dec 29 9:58 AM), name 2 lines, black price (Mike Dec 29 10:00 AM),
    View/Add to Registry buttons,
    Mike Dec 29 9:52 AM: Variations row directly UNDER big image,
    hover thumbnail swaps main + shows color when reliably known.
@@ -135,12 +135,15 @@
 .cardimg>a.cardimglink{display:block;height:100%}
 .cardimg img.main{width:100%;height:100%;object-fit:contain;background:#f7f7f7;padding:10px;display:block;transition:transform .25s ease}
 .cardimg:hover img.main,.cardimg:focus-within img.main{transform:scale(1.03)}
-/* Hover LEARN MORE (Mike Dec 29 9:45 AM): centered pill over the
-   pic on hover/focus, click goes to the product page (the whole
-   image is the link; pill itself lets clicks pass through).
+/* Hover LEARN MORE (Mike Dec 29 9:45 AM, moved 9:59 AM): pill at
+   the BOTTOM of the pic on hover/focus, not center. Shifted 24px
+   right of center so it stays clear of the + circle bottom-left
+   (+ is z-index 3, pill z-index 2, so + is never covered).
+   Click goes to the product page (the whole image is the link;
+   pill itself lets clicks pass through).
    Touch: no hover, tap on pic still opens the product. */
-.learnmore{position:absolute;left:50%;top:50%;transform:translate(-50%,-42%);background:rgba(20,20,20,.82);color:#fff;font-size:14px;font-weight:800;letter-spacing:.14em;padding:14px 30px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;white-space:nowrap;z-index:2}
-.cardimg:hover .learnmore,.cardimg:focus-within .learnmore{opacity:1;transform:translate(-50%,-50%)}
+.learnmore{position:absolute;left:calc(50% + 24px);bottom:12px;top:auto;transform:translate(-50%,6px);background:rgba(20,20,20,.82);color:#fff;font-size:14px;font-weight:800;letter-spacing:.14em;padding:12px 26px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;white-space:nowrap;z-index:2}
+.cardimg:hover .learnmore,.cardimg:focus-within .learnmore{opacity:1;transform:translate(-50%,0)}
 @media(hover:none){.learnmore{display:none}}
 /* + circle must never stretch (Mike Dec 29 9:51 AM screenshot:
    tall white oval). Root cause: .cardimg>a{height:100%} also
@@ -161,16 +164,15 @@
 .varthumb[data-color]:hover::after,.varthumb[data-color]:focus-visible::after{content:attr(data-color);position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%);background:rgba(20,20,20,.88);color:#fff;font-size:12px;font-weight:700;line-height:1.2;padding:6px 9px;border-radius:999px;white-space:nowrap;z-index:5;pointer-events:none}
 .body{padding:8px 2px 0;display:flex;flex-direction:column;gap:5px;flex:1}
 /* Card brand logo DOUBLE 56->112px (Mike Dec 29 9:56 AM): logo
-   on its own line at 112px tall (wide logos capped to card width,
-   never cropped/overflowing), blue brand name aligned left under
-   it so logo + name never collide at any card width. */
-.brandrow{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:112px}
+   only at 112px tall (wide logos capped to card width, never
+   cropped/overflowing). Blue brand name text removed
+   (Mike Dec 29 9:58 AM). */
+.brandrow{display:flex;flex-direction:column;align-items:flex-start;min-height:112px}
 .brand{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#888;font-weight:700;display:flex;align-items:center;max-width:100%}
 .brand img{height:112px;width:auto;max-width:100%;object-fit:contain;object-position:left center;display:block}
-.brandname{color:#1a5fb4;font-weight:800;font-size:16px;line-height:1.2}
 .sug .sugbrand img{height:40px;width:auto;max-width:min(180px,45vw);object-fit:contain;display:block;margin-top:3px}
 .name{font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.7em}
-.price{font-size:20px;font-weight:800;color:#d92323;margin-top:auto}
+.price{font-size:20px;font-weight:800;color:#000;margin-top:auto}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
 .btn{text-align:center;text-decoration:none;padding:10px 4px;border-radius:999px;font-weight:800;font-size:13px}
 .view{background:#f18500;color:#fff}.reg{background:#ffd6e7;color:#222}
@@ -404,7 +406,7 @@ function render(){
   <div class="cardimg"><a class="cardimglink" href="${p[2]}" aria-label="Learn more about ${esc(p[0])}"><img class="main" loading="lazy" src="${p[3]}" alt="${esc(p[0])}"><span class="learnmore" aria-hidden="true">LEARN MORE</span></a>
   <a class="plusbtn" href="${p[2]}" aria-label="View ${esc(p[0])}">+</a></div>
   ${variationsRow(p)}
-  <div class="body"><div class="brandrow"><div class="brand">${brandMark(p[4])}</div>${p[4]?`<span class="brandname">${esc(p[4])}</span>`:''}</div>
+  <div class="body"><div class="brandrow"><div class="brand">${brandMark(p[4])}</div></div>
   <div class="name">${esc(p[0])}</div>
   <div class="price">${money(p[1])}</div>
   <div class="btns"><a class="btn view" href="${p[2]}">View Product</a><a class="btn reg" href="${p[2]}">Add to Registry</a></div></div></article>`}).join('')
