@@ -101,11 +101,18 @@
 .fopt.disabled{color:#999;cursor:default}
 .fnote{font-size:12px;color:#777;line-height:1.4}
 .filterbtn{display:none;border:1px solid #222;background:#fff;border-radius:999px;padding:10px 18px;font-weight:800;cursor:pointer}
-/* Price amount SCROLL slider (Mike Dec 29 2026): drag Min/Max */
+/* Price filter (Mike Dec 29 2026): type $ From / $ To amounts,
+   synced with the Min/Max scroll sliders below them. */
 .pricebox{background:#fff;padding:2px 0}
 .pricebox .pricelabel{display:flex;justify-content:space-between;gap:14px;font-size:13px;margin-bottom:3px}
 .pricebox label{display:flex;align-items:center;gap:8px;font-size:12px;color:#555}
 .pricebox input[type=range]{flex:1;accent-color:#f18500;height:22px;cursor:pointer;margin:0;min-width:0}
+.priceinputs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:end;gap:7px;margin:5px 0 7px}
+.priceinputs label{display:grid;gap:3px;font-size:12px;font-weight:700;color:#555}
+.priceinputs .dash{padding-bottom:11px;color:#777}
+.dollars{display:flex;align-items:center;gap:3px;border:1px solid #bbb;border-radius:9px;padding:0 8px;background:#fff;color:#555}
+.dollars:focus-within{border-color:#222;outline:2px solid #f18500;outline-offset:1px}
+.dollars input{width:100%;min-width:0;border:0;outline:0;padding:9px 0;font-size:16px;color:#222;background:transparent}
 #count{font-weight:700}#note{display:none;background:#fff8db;border:1px solid #f0d36b;padding:12px;border-radius:12px;margin:12px 0}
 /* Results grid (Mike Dec 29 9:45 AM screenshot): 3 ACROSS on
    desktop beside the left Filter sidebar, nice LARGE pics filling
@@ -145,6 +152,14 @@
 .learnmore{position:absolute;left:calc(50% + 24px);bottom:12px;top:auto;transform:translate(-50%,6px);background:rgba(20,20,20,.82);color:#fff;font-size:14px;font-weight:800;letter-spacing:.14em;padding:12px 26px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;white-space:nowrap;z-index:2}
 .cardimg:hover .learnmore,.cardimg:focus-within .learnmore{opacity:1;transform:translate(-50%,0)}
 @media(hover:none){.learnmore{display:none}}
+/* Visible variation color label (Mike Dec 29 10:08 AM): hovering a
+   variation thumb swaps the main image AND shows the color name in
+   a pill on the pic (top-left, clear of LEARN MORE bottom and the
+   + circle bottom-left) — not only a tooltip. Label text comes
+   from the resolver variant label or the color extracted from the
+   product name; unknown color = no label shown, never invented. */
+.varcolor{position:absolute;left:10px;top:10px;max-width:calc(100% - 20px);background:rgba(20,20,20,.88);color:#fff;font-size:13px;font-weight:800;line-height:1.2;padding:8px 13px;border-radius:999px;opacity:0;transform:translateY(-4px);transition:opacity .18s ease,transform .18s ease;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:3}
+.varcolor.show{opacity:1;transform:translateY(0)}
 /* + circle must never stretch (Mike Dec 29 9:51 AM screenshot:
    tall white oval). Root cause: .cardimg>a{height:100%} also
    matched the + link and outranked .plusbtn height. Image link is
@@ -201,8 +216,13 @@ footer{color:#777;font-size:13px;text-align:center;margin-top:34px;line-height:1
 <details class="fsec"><summary>Shop By Brand</summary><div class="fbody" id="fBrand"></div></details>
 <details class="fsec"><summary>Model</summary><div class="fbody" id="fModel"></div></details>
 <details class="fsec" open><summary>Price</summary><div class="fbody"><div class="pricebox"><div class="pricelabel"><span>Price amount</span><b id="priceLabel">All prices</b></div>
-<label>Min <input type="range" id="priceMin" min="0" max="1000" step="1" value="0" aria-label="Minimum price"></label>
-<label>Max <input type="range" id="priceMax" min="0" max="1000" step="1" value="1000" aria-label="Maximum price"></label></div></div></details>
+<div class="priceinputs">
+<label>From<span class="dollars"><span aria-hidden="true">$</span><input type="number" id="priceFrom" min="0" step="any" inputmode="decimal" value="0" aria-label="Price from in dollars"></span></label>
+<span class="dash" aria-hidden="true">–</span>
+<label>To<span class="dollars"><span aria-hidden="true">$</span><input type="number" id="priceTo" min="0" step="any" inputmode="decimal" aria-label="Price to in dollars"></span></label>
+</div>
+<label>Min <input type="range" id="priceMin" min="0" max="1000" step="1" value="0" aria-label="Minimum price slider"></label>
+<label>Max <input type="range" id="priceMax" min="0" max="1000" step="1" value="1000" aria-label="Maximum price slider"></label></div></div></details>
 <details class="fsec"><summary>On Sale</summary><div class="fbody" id="fSale"></div></details>
 <details class="fsec"><summary>Color</summary><div class="fbody" id="fColor"></div></details>
 <details class="fsec"><summary>Availability</summary><div class="fbody" id="fAvail"></div></details>
@@ -332,18 +352,45 @@ function variationsRow(p){const extras=(p[7]||[]).filter(u=>u&&u!==p[3]).slice(0
  return `<div class="variations" aria-label="Variations">${imgs.map((u,i)=>{
   const label=i===0?color:'';
   return `<a class="varthumb${i===0?' active':''}" href="${esc(p[2])}" data-product="${esc(p[2])}" data-full="${esc(u)}"${label?` data-color="${esc(label)}" title="${esc(label)}"`:''} aria-label="${label?esc(label)+' variation — view product':'View product — variation image '+(i+1)}"><img src="${esc(u)}" alt="" loading="lazy"></a>`}).join('')}</div>`}
-// Price filter is a Min/Max scroll slider (quadratic scale for
-// fine low-price drag) and keeps its result count. Availability
-// shows only In stock, NO counts (Mike Dec 29 9:49 AM).
+// Price filter (Mike Dec 29 10:07 AM): enter $ From / $ To, or
+// drag the Min/Max scroll sliders (quadratic scale for fine
+// low-price drag) — the two stay in sync and keep the result
+// count. Typed amounts are exact (sliders round to $10). Empty
+// From = $0, empty To = catalog max; values clamp to the catalog
+// range and From/To are swapped if entered crossed, so the
+// applied range always has From <= To. Availability shows only
+// In stock, NO counts (Mike Dec 29 9:49 AM).
 const PRICE_MAX=Math.ceil(Math.max(...PRODUCTS.map(p=>p[1]))/100)*100;
 const posToPrice=pos=>Math.round(PRICE_MAX*Math.pow(pos/1000,2)/10)*10;
-function priceRange(){let lo=posToPrice(+$('priceMin').value),hi=posToPrice(+$('priceMax').value);
- if(lo>hi)[lo,hi]=[hi,lo];return[lo,hi]}
+const clampPrice=v=>Math.min(PRICE_MAX,Math.max(0,v));
+const priceToPos=v=>Math.round(1000*Math.sqrt(clampPrice(v)/PRICE_MAX));
+let priceLo=0,priceHi=PRICE_MAX;
+function priceRange(){return[priceLo,priceHi]}
+function syncPriceControls(force){
+ const min=$('priceMin'),max=$('priceMax'),from=$('priceFrom'),to=$('priceTo');
+ if(force||document.activeElement!==min)min.value=priceToPos(priceLo);
+ if(force||document.activeElement!==max)max.value=priceToPos(priceHi);
+ from.max=PRICE_MAX;to.max=PRICE_MAX;
+ if(force||document.activeElement!==from)from.value=priceLo;
+ if(force||document.activeElement!==to)to.value=priceHi;
+ min.setAttribute('aria-valuetext',money(priceLo));
+ max.setAttribute('aria-valuetext',money(priceHi))}
 function syncPriceLabel(base){const[lo,hi]=priceRange();
  const n=(base||PRODUCTS).filter(p=>p[1]>=lo&&p[1]<=hi).length;
- $('priceLabel').textContent=(lo<=0&&hi>=PRICE_MAX?'All prices':'$'+lo.toLocaleString()+' – $'+hi.toLocaleString())+' ('+n.toLocaleString()+')';
- $('priceMin').setAttribute('aria-valuetext','$'+lo.toLocaleString());
- $('priceMax').setAttribute('aria-valuetext','$'+hi.toLocaleString())}
+ $('priceLabel').textContent=(lo<=0&&hi>=PRICE_MAX?'All prices':money(lo)+' – '+money(hi))+' ('+n.toLocaleString()+')';
+ syncPriceControls()}
+function applyPriceInputs(){
+ const parse=(id,fallback)=>{const raw=$(id).value.trim().replace(/[$,]/g,'');
+  if(raw==='')return fallback;const v=Number(raw);
+  return Number.isFinite(v)?Math.round(clampPrice(v)*100)/100:NaN};
+ let lo=parse('priceFrom',0),hi=parse('priceTo',PRICE_MAX);
+ if(!Number.isFinite(lo)||!Number.isFinite(hi)){syncPriceControls(true);return}
+ if(lo>hi)[lo,hi]=[hi,lo];
+ priceLo=lo;priceHi=hi;syncPriceControls(true);render()}
+function onPriceSlider(which){
+ if(which==='min')priceLo=Math.min(posToPrice(+$('priceMin').value),priceHi);
+ else priceHi=Math.max(posToPrice(+$('priceMax').value),priceLo);
+ render()}
 const checkedVals=cls=>[...document.querySelectorAll('.'+cls+':checked')].map(x=>x.value);
 const filterOpts=()=>{const[lo,hi]=priceRange();return{
  types:checkedVals('f-type'),brands:checkedVals('f-brand'),
@@ -364,7 +411,7 @@ const byCountDesc=(a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]);
 let lastQuery=null;
 function resetFilters(){
  document.querySelectorAll('.sidebar input[type=checkbox]').forEach(x=>x.checked=false);
- $('priceMin').value=0;$('priceMax').value=1000;}
+ priceLo=0;priceHi=PRICE_MAX;syncPriceControls(true);}
 function buildFilters(base,keep){
  const keepCls=cls=>new Set(keep?checkedVals(cls):[]);
  const saleChecked=keep&&!!document.querySelector('.f-sale:checked');
@@ -410,7 +457,7 @@ function render(){
  $('grid').innerHTML=rows.length?rows.slice(0,96).map(({p})=>{
   return `<article class="card">
   <div class="cardimg"><a class="cardimglink" href="${p[2]}" aria-label="Learn more about ${esc(p[0])}"><img class="main" loading="lazy" src="${p[3]}" alt="${esc(p[0])}"><span class="learnmore" aria-hidden="true">LEARN MORE</span></a>
-  <a class="plusbtn" href="${p[2]}" aria-label="View ${esc(p[0])}">+</a></div>
+  <a class="plusbtn" href="${p[2]}" aria-label="View ${esc(p[0])}">+</a><span class="varcolor" aria-hidden="true"></span></div>
   ${variationsRow(p)}
   <div class="body"><div class="brandrow"><div class="brand">${brandMark(p[4])}</div></div>
   <div class="name">${esc(p[0])}</div>
@@ -418,15 +465,30 @@ function render(){
   <div class="btns"><a class="btn view" href="${p[2]}">View Product</a><a class="btn reg" href="${p[2]}">Add to Registry</a></div></div></article>`}).join('')
   :'<div class="empty"><h2>No matches</h2><p>Try Vista, car seat, crib, or call us at 718-372-2229.</p></div>';
 }
-// Hover/focus a variation thumb: swap big image, mark active.
-// Click/tap: thumbnail is a link to the product page (p[2]), so
-// it navigates straight there — no click handler intercepting it.
-// Tooltip color is CSS ::after from data-color (only when known).
+// Hover/focus a variation thumb (Mike Dec 29 10:08 AM): swap the
+// main image to that variation AND show its color name in the
+// visible .varcolor pill on the pic. Color comes from data-color
+// (extracted from the product name for the main thumb, or the
+// resolver variant label once it returns); unknown = pill stays
+// hidden, no invented color. Tooltip ::after kept as well.
+// Click/tap: thumbnail link goes straight to that color's product
+// page (resolver rewrites href to ?id=<variantId> when matched).
+function updateVarColorBadge(el){if(!el)return;const card=el.closest('.card');if(!card)return;
+ const badge=card.querySelector('.varcolor');if(!badge)return;
+ const label=(el.dataset.color||'').trim();
+ badge.textContent=label;badge.classList.toggle('show',!!label)}
+function hideVarColorBadge(card){const badge=card&&card.querySelector('.varcolor');
+ if(badge){badge.textContent='';badge.classList.remove('show')}}
 function showVariation(el){if(!el)return;const card=el.closest('.card');if(!card)return;
  const main=card.querySelector('img.main');if(main&&el.dataset.full)main.src=el.dataset.full;
- card.querySelectorAll('.varthumb').forEach(x=>x.classList.toggle('active',x===el))}
+ card.querySelectorAll('.varthumb').forEach(x=>x.classList.toggle('active',x===el));
+ updateVarColorBadge(el)}
 $('grid').addEventListener('mouseover',e=>showVariation(e.target.closest('.varthumb')));
 $('grid').addEventListener('focusin',e=>showVariation(e.target.closest('.varthumb')));
+$('grid').addEventListener('mouseout',e=>{const card=e.target.closest('.card');
+ if(card&&!(e.relatedTarget&&card.contains(e.relatedTarget)))hideVarColorBadge(card)});
+$('grid').addEventListener('focusout',e=>{const card=e.target.closest('.card');
+ if(card&&!(e.relatedTarget&&card.contains(e.relatedTarget)))hideVarColorBadge(card)});
 let timer;
 function syncUrl(q){try{history.replaceState(null,'',q?location.pathname+'?q='+encodeURIComponent(q):location.pathname)}catch(e){}}
 // Header search is the ONLY search box: typing updates results in
@@ -449,7 +511,12 @@ $('bc-hform').addEventListener('submit',e=>{e.preventDefault();
  const q=$('bc-hq').value.trim();hideSug();syncUrl(q);render();bcLogSearch();});
 document.addEventListener('click',e=>{if(!e.target.closest('.bc-hsearch'))hideSug()});
 $('sort').onchange=render;
-['priceMin','priceMax'].forEach(id=>$(id).addEventListener('input',render));
+$('priceMin').addEventListener('input',()=>onPriceSlider('min'));
+$('priceMax').addEventListener('input',()=>onPriceSlider('max'));
+['priceMin','priceMax'].forEach(id=>$(id).addEventListener('change',()=>syncPriceControls(true)));
+['priceFrom','priceTo'].forEach(id=>{
+ $(id).addEventListener('change',applyPriceInputs);
+ $(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();applyPriceInputs();$(id).blur()}})});
 // Analytics beacon: anonymous counts only (term, result count, clicked
 // product). No names/emails/IPs. Fire-and-forget, never blocks search.
 const BC_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
@@ -470,7 +537,8 @@ function resolveVariation(el){if(!el||el.dataset.resolved)return Promise.resolve
   .then(r=>r.ok?r.json():null).then(d=>{
    el.dataset.resolved='1';
    if(d&&d.url&&d.variantId){el.href=d.url;
-    if(d.label){el.dataset.color=d.label.replace(/^Color\s*:\s*/i,'');el.title=el.dataset.color}}
+    if(d.label){el.dataset.color=d.label.replace(/^Color\s*:\s*/i,'');el.title=el.dataset.color;
+     if(el.classList.contains('active'))updateVarColorBadge(el)}}
    return el.href}).catch(()=>{el.dataset.resolved='1';return el.href});
  return el._varPromise}
 $('grid').addEventListener('mouseover',e=>{const el=e.target.closest('.varthumb');if(el)resolveVariation(el)});
