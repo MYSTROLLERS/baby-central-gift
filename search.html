@@ -12,14 +12,13 @@
    Baby Registry, orange Gift/Book pills, 5.0/5 stars right; trust
    row green checks + guide links right. NO side stripes. */
 .bc-header{background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
-.bc-top{display:flex;align-items:center;gap:24px;padding:12px 28px;background:#fff}
-/* Logo DOUBLE size (Mike Dec 29 2026 'too small, double the size'):
-   66px -> 132px desktop, 50px -> 100px mobile, aspect reserved
-   so header does not jump; search shrinks, icons stay right. */
+.bc-top{display:flex;align-items:center;gap:34px;padding:10px 28px 12px;background:#fff}
+/* Header logo ORIGINAL size (Mike Dec 29 2026 correction: revert
+   double; he meant brand logos in search, doubled below). */
 .bc-burger{display:none;border:0;background:none;font-size:28px;line-height:1;cursor:pointer;padding:6px;color:#222}
 .bc-brandlogo{flex:none;text-decoration:none;line-height:0}
-.bc-brandlogo img{height:132px;width:auto;max-width:720px;aspect-ratio:1421/300;object-fit:contain;display:block}
-.bc-hsearch{position:relative;flex:1 1 240px;display:flex;height:50px;min-width:220px;max-width:760px;margin:0 auto}
+.bc-brandlogo img{height:66px;width:auto;max-width:360px;object-fit:contain;display:block}
+.bc-hsearch{position:relative;flex:1;display:flex;height:50px;min-width:0;max-width:760px;margin:0 auto}
 .bc-hsearch input{flex:1;min-width:0;border:1px solid #bdbdbd;border-right:0;padding:0 16px;font-size:17px;border-radius:5px 0 0 5px;outline:none;color:#222;background:#fff}
 .bc-hsearch input::placeholder{color:#8a8a8a}
 .bc-hsearch button{width:62px;flex:none;border:0;background:#8b9a7c;color:#fff;cursor:pointer;border-radius:0 5px 5px 0;display:flex;align-items:center;justify-content:center}
@@ -54,12 +53,11 @@
 .bc-header details summary::-webkit-details-marker{display:none}
 .bc-header details div{position:absolute;top:56px;left:0;background:#fff;border:1px solid #ddd;padding:14px;display:grid;gap:11px;z-index:40;min-width:270px;box-shadow:0 14px 34px rgba(0,0,0,.14);max-height:70vh;overflow:auto;font-size:15px}
 .bc-header details div a{color:#222;text-decoration:none}
-@media(max-width:1400px){.bc-brandlogo img{height:110px;max-width:600px}.bc-top{gap:18px}}
-@media(max-width:1100px){.bc-icon span{display:none}.bc-usd{display:none}.bc-icons{gap:18px}.bc-trust .links{display:none}.bc-brandlogo img{height:92px;max-width:480px}.bc-hsearch{min-width:180px}}
+@media(max-width:1100px){.bc-icon span{display:none}.bc-usd{display:none}.bc-icons{gap:18px}.bc-trust .links{display:none}}
 @media(max-width:800px){
  .bc-top{flex-wrap:wrap;gap:10px;padding:8px 14px}
- .bc-burger{display:block}.bc-brandlogo img{height:100px;max-width:min(480px,calc(100vw - 84px))}
- .bc-hsearch{flex-basis:100%;order:3;max-width:none;min-width:0;height:46px}
+ .bc-burger{display:block}.bc-brandlogo img{height:50px;max-width:240px}
+ .bc-hsearch{flex-basis:100%;order:3;max-width:none;height:46px}
  .bc-nav{display:none;flex-direction:column;align-items:flex-start;white-space:normal;overflow:visible;padding:14px 16px;gap:16px;background:#f2f2f2}
  .bc-nav.bc-open{display:flex}.bc-stars{margin-left:0}
  .bc-header details div{position:static;box-shadow:none;border:0;padding:10px 0 0 12px;max-height:none}
@@ -73,11 +71,14 @@
 .sug img{width:54px;height:54px;object-fit:contain;background:#fafafa;border-radius:8px}
 .sug b{display:block;font-size:15px;line-height:1.25}.sug small{color:#777}.sug .p{margin-left:auto;font-weight:800;color:#d96c00;white-space:nowrap}
 .chips{text-align:center;margin:18px 0 10px}.chip{border:1px solid #f3b6cb;background:#fff0f5;border-radius:999px;padding:7px 12px;margin:3px;cursor:pointer;font-size:14px;vertical-align:middle}
-.chip-logo{background:#fff;padding:4px 14px}.chip-logo img{height:26px;width:auto;max-width:110px;object-fit:contain;display:block}
-.brandlogos{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:8px 0 4px}
-.brandlogos button{border:1px solid #eee;background:#fff;border-radius:14px;padding:8px 16px;cursor:pointer}
+/* Brand logos in search (Mike Dec 29 2026): card logo DOUBLE
+   28->56px; shortcut ROW + chip 50% bigger than original live
+   (row 34->51px, chip 26->39px), not double. */
+.chip-logo{background:#fff;padding:5px 14px}.chip-logo img{height:39px;width:auto;max-width:min(165px,70vw);object-fit:contain;display:block}
+.brandlogos{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:10px 0 6px}
+.brandlogos button{border:1px solid #eee;background:#fff;border-radius:16px;padding:10px 16px;cursor:pointer;max-width:100%}
 .brandlogos button:hover{border-color:#f3b6cb;box-shadow:0 4px 14px rgba(0,0,0,.08)}
-.brandlogos img{height:34px;width:auto;max-width:140px;object-fit:contain;display:block}
+.brandlogos img{height:51px;width:auto;max-width:min(210px,72vw);object-fit:contain;display:block}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:18px 0 12px}
 .controls select{padding:10px;border:1px solid #ccc;border-radius:10px;background:#fff;max-width:46vw}
 .controls .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
@@ -93,9 +94,9 @@
 .card{border:1px solid #eee;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;background:#fff}
 .card img{width:100%;height:190px;object-fit:contain;background:#fafafa;padding:8px}
 .body{padding:12px;display:flex;flex-direction:column;gap:6px;flex:1}
-.brand{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#888;font-weight:700;min-height:28px;display:flex;align-items:center}
-.brand img{height:28px;width:auto;max-width:130px;object-fit:contain;object-position:left center;display:block}
-.sug .sugbrand img{height:20px;width:auto;max-width:90px;object-fit:contain;display:block;margin-top:2px}
+.brand{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#888;font-weight:700;min-height:56px;display:flex;align-items:center}
+.brand img{height:56px;width:auto;max-width:min(260px,100%);object-fit:contain;object-position:left center;display:block}
+.sug .sugbrand img{height:40px;width:auto;max-width:min(180px,45vw);object-fit:contain;display:block;margin-top:3px}
 .name{font-weight:700;line-height:1.3}.cat{font-size:12px;color:#888;line-height:1.3}
 .price{font-size:20px;font-weight:900;color:#d96c00;margin-top:auto}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
