@@ -7143,9 +7143,9 @@ const pmView = (r: any) => ({
 async function pmEmail(to: string[], subject: string, lines: string[]) {
   if (!RESEND_API_KEY || !to.length) return false;
   const cc = GIFT_NOTIFY_EMAILS.filter((e) => !to.includes(e));
-  return await sendResend({ from: GIFT_EMAIL_FROM, to,
+  return await sendResend({ from: "Baby Central <support@mystrollers.com>", to,
     ...(cc.length ? { cc } : {}),
-    ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+    reply_to: "support@mystrollers.com",
     subject, text: lines.join("\n"),
     html: lines.map((l) => l ? `<p>${escHtml(l)}</p>` : "").join("") });
 }
