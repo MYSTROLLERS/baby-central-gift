@@ -16,7 +16,7 @@
 .bc-burger{display:none;border:0;background:none;font-size:28px;line-height:1;cursor:pointer;padding:6px;color:#222}
 .bc-brandlogo{flex:none;text-decoration:none;line-height:0}
 .bc-brandlogo img{height:66px;width:auto;max-width:360px;object-fit:contain;display:block}
-.bc-hsearch{flex:1;display:flex;height:50px;min-width:0;max-width:760px;margin:0 auto}
+.bc-hsearch{position:relative;flex:1;display:flex;height:50px;min-width:0;max-width:760px;margin:0 auto}
 .bc-hsearch input{flex:1;min-width:0;border:1px solid #bdbdbd;border-right:0;padding:0 16px;font-size:17px;border-radius:5px 0 0 5px;outline:none;color:#222;background:#fff}
 .bc-hsearch input::placeholder{color:#8a8a8a}
 .bc-hsearch button{width:62px;flex:none;border:0;background:#8b9a7c;color:#fff;cursor:pointer;border-radius:0 5px 5px 0;display:flex;align-items:center;justify-content:center}
@@ -60,17 +60,15 @@
  .bc-nav.bc-open{display:flex}.bc-stars{margin-left:0}
  .bc-header details div{position:static;box-shadow:none;border:0;padding:10px 0 0 12px;max-height:none}
  .bc-trust{padding:8px 14px}.bc-trust .t{padding:0 12px;font-size:11px}}
-.sub{color:#555;margin:14px 0 0;text-align:center}
-.searchbox{position:relative;max-width:760px;margin:20px auto 10px}
-#q{width:100%;font-size:20px;padding:16px 52px 16px 18px;border:3px solid #f18500;border-radius:999px;outline:none}
-#q:focus{box-shadow:0 0 0 4px #ffe3c2}
-.go{position:absolute;right:6px;top:6px;height:48px;width:48px;border:0;border-radius:50%;background:#f18500;color:#fff;font-size:22px;cursor:pointer}
-#suggest{position:absolute;left:0;right:0;top:calc(100% + 6px);background:#fff;border:1px solid #ddd;border-radius:16px;box-shadow:0 14px 34px rgba(0,0,0,.18);overflow:hidden;z-index:20;display:none}
+/* ONE search box only: header Search Here (Mike Dec 29 2026,
+   'What is their two search boxes?'). Big orange page box + sub-line
+   removed; suggestions drop from the header box. */
+#suggest{position:absolute;left:0;right:0;top:calc(100% + 6px);background:#fff;border:1px solid #ddd;border-radius:16px;box-shadow:0 14px 34px rgba(0,0,0,.18);overflow:hidden;z-index:60;display:none;text-align:left}
 .sug{display:flex;gap:12px;align-items:center;padding:10px 12px;text-decoration:none;color:#222;border-bottom:1px solid #f0f0f0}
 .sug:last-child{border-bottom:0}.sug:hover,.sug.active{background:#fff7ed}
 .sug img{width:54px;height:54px;object-fit:contain;background:#fafafa;border-radius:8px}
 .sug b{display:block;font-size:15px;line-height:1.25}.sug small{color:#777}.sug .p{margin-left:auto;font-weight:800;color:#d96c00;white-space:nowrap}
-.chips{text-align:center;margin:10px 0}.chip{border:1px solid #f3b6cb;background:#fff0f5;border-radius:999px;padding:7px 12px;margin:3px;cursor:pointer;font-size:14px;vertical-align:middle}
+.chips{text-align:center;margin:18px 0 10px}.chip{border:1px solid #f3b6cb;background:#fff0f5;border-radius:999px;padding:7px 12px;margin:3px;cursor:pointer;font-size:14px;vertical-align:middle}
 .chip-logo{background:#fff;padding:4px 14px}.chip-logo img{height:26px;width:auto;max-width:110px;object-fit:contain;display:block}
 .brandlogos{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:8px 0 4px}
 .brandlogos button{border:1px solid #eee;background:#fff;border-radius:14px;padding:8px 16px;cursor:pointer}
@@ -97,17 +95,11 @@
 footer{color:#777;font-size:13px;text-align:center;margin-top:34px;line-height:1.6}
 </style></head><body>
 <header class="bc-header">
-<div class="bc-top"><button class="bc-burger" id="bc-burger" aria-label="Menu" aria-expanded="false">☰</button><a class="bc-brandlogo" href="https://www.mystrollers.com/"><img src="logo.png" alt="Baby Central MyStrollers"></a><form class="bc-hsearch" id="bc-hform"><input id="bc-hq" name="q" placeholder="Search Here" aria-label="Search" autocomplete="off"><button aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button></form>
+<div class="bc-top"><button class="bc-burger" id="bc-burger" aria-label="Menu" aria-expanded="false">☰</button><a class="bc-brandlogo" href="https://www.mystrollers.com/"><img src="logo.png" alt="Baby Central MyStrollers"></a><form class="bc-hsearch" id="bc-hform"><input id="bc-hq" name="q" type="search" placeholder="Search Here" aria-label="Search" autocomplete="off"><input id="bc-hp" type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"><button aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button><div id="suggest"></div></form>
 <div class="bc-icons"><span class="bc-usd">USD <span class="flag" aria-hidden="true">🇺🇸</span></span><a class="bc-icon" href="https://www.mystrollers.com/account/information/"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><span>My account</span></a><a class="bc-icon" href="https://www.mystrollers.com/account/wishlist/"><svg viewBox="0 0 24 24"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6 3.5 7 5.5 5 8 5c1.7 0 3.2.9 4 2.3C12.8 5.9 14.3 5 16 5c2.5 0 4.5 2 4.5 4.6 0 3.7-3.5 6.9-8.5 10.9z"/></svg><span>Wish List</span></a><a class="bc-icon bc-cart" href="https://www.mystrollers.com/cart/" aria-label="Cart"><svg viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.6"/><circle cx="17" cy="20" r="1.6"/><path d="M3 3h2l2.4 12.2a1.5 1.5 0 0 0 1.5 1.2h7.9a1.5 1.5 0 0 0 1.5-1.2L20 7H6"/></svg><b class="bc-cartqty">0</b></a></div></div>
 <nav class="bc-nav" id="bc-nav"><details><summary class="bc-all">All Categories <span class="chev">▾</span></summary><div><a href="https://www.mystrollers.com/shop-by-furniture-collections/">Shop By Furniture Collections</a><a href="https://www.mystrollers.com/shop-by-nursery-chairs/">Shop By Nursery Chairs</a><a href="https://www.mystrollers.com/single-stroller-collections/">Single Stroller Collections</a><a href="https://www.mystrollers.com/double-stroller-collections/">Double Stroller Collections</a><a href="https://www.mystrollers.com/strollers/">Strollers</a><a href="https://www.mystrollers.com/gear/car-seats/">Car Seats</a><a href="https://www.mystrollers.com/furniture/">Furniture</a><a href="https://www.mystrollers.com/nursery/">Nursery</a><a href="https://www.mystrollers.com/gear/">Gear</a><a href="https://www.mystrollers.com/feeding-nursing/">Feeding &amp; Nursing</a><a href="https://www.mystrollers.com/health-safety/">Health &amp; Safety</a><a href="https://www.mystrollers.com/toys/">Toys</a><a href="https://www.mystrollers.com/accessories/">Accessories</a><a href="https://www.mystrollers.com/clothing/">Clothing</a><a href="https://www.mystrollers.com/closeout-items/">Closeout Items</a><a href="https://www.mystrollers.com/shop-by-need/">Shop by Need</a><a href="https://www.mystrollers.com/brands/">Brands</a></div></details><a href="https://www.mystrollers.com/brands/">Brands</a><a href="https://www.mystrollers.com/service/stores/">Our stores</a><a href="https://www.mystrollers.com/service/">Customer service</a><a class="bc-registry" href="https://registry.mystrollers.com/">Baby Registry</a><a class="bc-pill" href="https://gift.mystrollers.com/">Gift Certificate</a><a class="bc-pill" href="https://www.mystrollers.com/appointments.html">Book a Consult</a><span class="bc-stars"><span class="st">★★★★★</span> 5.0/5</span></nav>
 <div class="bc-trust"><span class="t"><span class="ck">✓</span><span>All items are<br>brand new</span></span><span class="t"><span class="ck">✓</span><span>Authorized<br>dealer</span></span><span class="t"><span class="ck">✓</span><span>Free shipping<br>over $50*</span></span><span class="t"><span class="ck">✓</span><span>Visit our large<br>showroom</span></span><span class="links"><a href="https://www.mystrollers.com/shop-by-need/">Shop by Need</a><a href="https://www.mystrollers.com/service/stroller-buying-guide/">Stroller Buying Guide</a><a href="https://www.mystrollers.com/service/car-seat-buying-guide/">Car Seat Buying Guide</a><a href="https://www.mystrollers.com/service/travel-system-guide/">Travel System Guide</a><a href="https://www.mystrollers.com/service/stores/">Stores</a><a href="https://www.mystrollers.com/service/">Customer service</a></span></div></header>
 <div class="wrap">
-<p class="sub">Search 2159 products · Brooklyn, NY · 718-372-2229</p>
-<div class="searchbox">
-<input id="q" type="search" autocomplete="off" placeholder="Search strollers, car seats, cribs…" aria-label="Search products">
-<input id="bc-hp" type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
-<button class="go" id="go" aria-label="Search">⌕</button>
-<div id="suggest"></div></div>
 <div class="chips" id="chips"></div>
 <div class="brandlogos" id="brandlogos" aria-label="Shop by brand"></div>
 <div id="note"></div>
@@ -200,7 +192,7 @@ function brandMark(b){const u=brandLogo(b);
 // filters
 [...new Set(PRODUCTS.map(p=>p[4]).filter(Boolean))].sort().forEach(b=>$('brand').insertAdjacentHTML('beforeend',`<option>${esc(b)}</option>`));
 [...new Set(PRODUCTS.map(p=>p[5].split(' > ')[0]).filter(Boolean))].sort().forEach(c=>$('cat').insertAdjacentHTML('beforeend',`<option>${esc(c)}</option>`));
-function runSearch(w){$('q').value=w;$('bc-hq').value=w;render();hideSug()}
+function runSearch(w){$('bc-hq').value=w;syncUrl(w);render();hideSug();bcLogSearch()}
 ['Vista','Car seat','Liing','MamaRoo','Bugaboo','Crib','Dresser','Minu'].forEach(w=>{
  const b=document.createElement('button');b.className='chip';b.title=w;b.setAttribute('aria-label',w);
  const u=brandLogo(w);
@@ -215,7 +207,7 @@ function runSearch(w){$('q').value=w;$('bc-hq').value=w;render();hideSug()}
  b.onclick=()=>runSearch(w);$('brandlogos').appendChild(b)});
 function hideSug(){$('suggest').style.display='none'}
 function render(){
- const q=$('q').value.trim();
+ const q=$('bc-hq').value.trim();
  const rows=q?searchProducts(q,{brand:$('brand').value,cat:$('cat').value,sort:$('sort').value})
              :PRODUCTS.slice(0,48).map(p=>({p,s:0}));
  $('count').textContent=q?rows.length+' result'+(rows.length===1?'':'s')+' for “'+q+'”':'Popular right now';
@@ -228,27 +220,25 @@ function render(){
   :'<div class="empty"><h2>No matches</h2><p>Try Vista, car seat, crib, or call us at 718-372-2229.</p></div>';
 }
 let timer;
-$('q').addEventListener('input',()=>{
- clearTimeout(timer);const q=$('q').value.trim();
+function syncUrl(q){try{history.replaceState(null,'',q?location.pathname+'?q='+encodeURIComponent(q):location.pathname)}catch(e){}}
+// Header search is the ONLY search box: typing updates results in
+// place + dropdown suggestions (picture/name/price); Enter/button
+// submits in place and sets ?q= in the URL.
+$('bc-hq').addEventListener('input',()=>{
+ clearTimeout(timer);const q=$('bc-hq').value.trim();bcLogSearch();
  if(q.length<2){hideSug();render();return}
  timer=setTimeout(()=>{
   const rows=searchProducts(q).slice(0,8);
   $('suggest').innerHTML=rows.map(({p})=>`<a class="sug" href="${p[2]}"><img src="${p[3]}" alt=""><span><b>${esc(p[0])}</b><small class="sugbrand">${brandMark(p[4])}</small></span><span class="p">${money(p[1])}</span></a>`).join('')
-   +(rows.length?`<a class="sug" href="#" id="seeall"><b>See all results for “${esc(q)}” →</b></a>`:'<div class="sug">No matches yet — keep typing</div>');
+   +(rows.length?`<a class="sug" href="#" id="seeall"><b>See all results for \u201c${esc(q)}\u201d \u2192</b></a>`:'<div class="sug">No matches yet \u2014 keep typing</div>');
   $('suggest').style.display='block';
-  const sa=$('seeall');if(sa)sa.onclick=e=>{e.preventDefault();hideSug();render();window.scrollTo({top:320,behavior:'smooth'})};
+  const sa=$('seeall');if(sa)sa.onclick=e=>{e.preventDefault();hideSug();syncUrl(q);render()};
   render();
  },90);
 });
-$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){hideSug();render()}});
-document.addEventListener('click',e=>{if(!e.target.closest('.searchbox'))hideSug()});
-$('go').onclick=()=>{hideSug();render()};
-// Header search (exact mystrollers header) runs THIS page's own search.
 $('bc-hform').addEventListener('submit',e=>{e.preventDefault();
- $('q').value=$('bc-hq').value.trim();hideSug();render();bcLogSearch();
- document.querySelector('.searchbox').scrollIntoView({behavior:'smooth',block:'start'});});
-$('bc-hq').addEventListener('input',()=>{$('q').value=$('bc-hq').value;render();bcLogSearch()});
-$('q').addEventListener('input',()=>{if(document.activeElement===$('q'))$('bc-hq').value=$('q').value});
+ const q=$('bc-hq').value.trim();hideSug();syncUrl(q);render();bcLogSearch();});
+document.addEventListener('click',e=>{if(!e.target.closest('.bc-hsearch'))hideSug()});
 ['brand','cat','sort'].forEach(id=>$(id).onchange=render);
 // Analytics beacon: anonymous counts only (term, result count, clicked
 // product). No names/emails/IPs. Fire-and-forget, never blocks search.
@@ -267,19 +257,18 @@ function bcLog(body){try{
  .catch(()=>{})}catch(e){}}
 let bcTimer,bcLast="";
 function bcLogSearch(){clearTimeout(bcTimer);bcTimer=setTimeout(()=>{
- const q=$('q').value.trim().toLowerCase();
+ const q=$('bc-hq').value.trim().toLowerCase();
  if(q.length>=2&&q!==bcLast){bcLast=q;bcLog({kind:"search",term:q,resultCount:searchProducts(q).length})}
 },1200)}
-$('q').addEventListener('input',bcLogSearch);
 document.addEventListener('click',e=>{
  const a=e.target.closest('a[href*="mystrollers.com"]');if(!a||a.closest('.bc-header,footer'))return;
  const card=a.closest('.card,.sug');const name=card?(card.querySelector('.name,b')||{}).textContent||"":"";
- const key=a.href+'|'+$('q').value.trim().toLowerCase();
+ const key=a.href+'|'+$('bc-hq').value.trim().toLowerCase();
  if(window._bcLastClick===key)return;window._bcLastClick=key;
- bcLog({kind:"click",term:$('q').value.trim().toLowerCase(),productName:name.trim(),productUrl:a.href});
+ bcLog({kind:"click",term:$('bc-hq').value.trim().toLowerCase(),productName:name.trim(),productUrl:a.href});
 });
 $('bc-burger').onclick=()=>{const n=$('bc-nav');n.classList.toggle('bc-open');$('bc-burger').setAttribute('aria-expanded',n.classList.contains('bc-open'))};
 const _q0=new URLSearchParams(location.search).get('q');
-if(_q0){$('q').value=_q0;$('bc-hq').value=_q0}
+if(_q0){$('bc-hq').value=_q0}
 render();
 </script></body></html>
