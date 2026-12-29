@@ -93,9 +93,14 @@ const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256");
 // gift.mystrollers.com get that origin back automatically.
 const TEMP_GIFT_PAGE_URL = "https://mystrollers.github.io/baby-central-gift/";
 const GIFT_PAGE_URL = env("GIFT_PAGE_URL") || TEMP_GIFT_PAGE_URL;
-const ALLOWED_ORIGINS = (env("GIFT_ALLOWED_ORIGINS") ||
-  "https://mystrollers.github.io,https://app.mystrollers.com,https://gift.mystrollers.com,http://gift.mystrollers.com")
-  .split(",").map((s) => s.trim());
+const ALLOWED_ORIGINS = Array.from(new Set([
+  ...(env("GIFT_ALLOWED_ORIGINS") ||
+    "https://mystrollers.github.io,https://app.mystrollers.com,https://gift.mystrollers.com,http://gift.mystrollers.com")
+    .split(",").map((s) => s.trim()).filter(Boolean),
+  // Own search results page (Mike Dec 29, 2026): search-event beacon
+  // must work from search.mystrollers.com even if the env list is set.
+  "https://search.mystrollers.com",
+]));
 function giftPageUrl(req: Request): string {
   const origin = (req.headers.get("origin") ?? "").replace(/\/+$/, "");
   // GitHub Pages origin has no path; the gift page lives in the repo folder.
@@ -104,6 +109,7 @@ function giftPageUrl(req: Request): string {
   // or a future custom domain) hosts the page at its root. The app
   // origin does not host the gift page, so it falls through.
   if (origin && origin !== "https://app.mystrollers.com" &&
+      origin !== "https://search.mystrollers.com" &&
       ALLOWED_ORIGINS.includes(origin)) {
     return `${origin}/`;
   }
