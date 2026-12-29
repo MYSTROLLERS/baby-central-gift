@@ -3645,6 +3645,10 @@ async function searchProductVariants(key: string): Promise<any | null> {
   const origin = new URL(key).origin;
   const allVars = rawVars.filter((v: any) => v?.id).map((v: any) => ({
     variantId: String(v.id), label: clean(v.title, 160),
+    // Variant SKU for product page top line (Mike Dec 29): real
+    // Lightspeed variant sku only, never invented; '' if absent
+    // so the page falls back to feed MPN.
+    sku: clean(v.sku ?? "", 80),
     imageId: v.image ? String(v.image) : "",
     url: `${key}?id=${encodeURIComponent(String(v.id))}`,
     cartUrl: `${origin}/cart/add/${encodeURIComponent(String(v.id))}/`,
