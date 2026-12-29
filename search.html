@@ -12,11 +12,14 @@
    Baby Registry, orange Gift/Book pills, 5.0/5 stars right; trust
    row green checks + guide links right. NO side stripes. */
 .bc-header{background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
-.bc-top{display:flex;align-items:center;gap:34px;padding:10px 28px 12px;background:#fff}
+.bc-top{display:flex;align-items:center;gap:24px;padding:12px 28px;background:#fff}
+/* Logo DOUBLE size (Mike Dec 29 2026 'too small, double the size'):
+   66px -> 132px desktop, 50px -> 100px mobile, aspect reserved
+   so header does not jump; search shrinks, icons stay right. */
 .bc-burger{display:none;border:0;background:none;font-size:28px;line-height:1;cursor:pointer;padding:6px;color:#222}
 .bc-brandlogo{flex:none;text-decoration:none;line-height:0}
-.bc-brandlogo img{height:66px;width:auto;max-width:360px;object-fit:contain;display:block}
-.bc-hsearch{position:relative;flex:1;display:flex;height:50px;min-width:0;max-width:760px;margin:0 auto}
+.bc-brandlogo img{height:132px;width:auto;max-width:720px;aspect-ratio:1421/300;object-fit:contain;display:block}
+.bc-hsearch{position:relative;flex:1 1 240px;display:flex;height:50px;min-width:220px;max-width:760px;margin:0 auto}
 .bc-hsearch input{flex:1;min-width:0;border:1px solid #bdbdbd;border-right:0;padding:0 16px;font-size:17px;border-radius:5px 0 0 5px;outline:none;color:#222;background:#fff}
 .bc-hsearch input::placeholder{color:#8a8a8a}
 .bc-hsearch button{width:62px;flex:none;border:0;background:#8b9a7c;color:#fff;cursor:pointer;border-radius:0 5px 5px 0;display:flex;align-items:center;justify-content:center}
@@ -51,11 +54,12 @@
 .bc-header details summary::-webkit-details-marker{display:none}
 .bc-header details div{position:absolute;top:56px;left:0;background:#fff;border:1px solid #ddd;padding:14px;display:grid;gap:11px;z-index:40;min-width:270px;box-shadow:0 14px 34px rgba(0,0,0,.14);max-height:70vh;overflow:auto;font-size:15px}
 .bc-header details div a{color:#222;text-decoration:none}
-@media(max-width:1100px){.bc-icon span{display:none}.bc-usd{display:none}.bc-icons{gap:18px}.bc-trust .links{display:none}}
+@media(max-width:1400px){.bc-brandlogo img{height:110px;max-width:600px}.bc-top{gap:18px}}
+@media(max-width:1100px){.bc-icon span{display:none}.bc-usd{display:none}.bc-icons{gap:18px}.bc-trust .links{display:none}.bc-brandlogo img{height:92px;max-width:480px}.bc-hsearch{min-width:180px}}
 @media(max-width:800px){
  .bc-top{flex-wrap:wrap;gap:10px;padding:8px 14px}
- .bc-burger{display:block}.bc-brandlogo img{height:50px;max-width:240px}
- .bc-hsearch{flex-basis:100%;order:3;max-width:none;height:46px}
+ .bc-burger{display:block}.bc-brandlogo img{height:100px;max-width:min(480px,calc(100vw - 84px))}
+ .bc-hsearch{flex-basis:100%;order:3;max-width:none;min-width:0;height:46px}
  .bc-nav{display:none;flex-direction:column;align-items:flex-start;white-space:normal;overflow:visible;padding:14px 16px;gap:16px;background:#f2f2f2}
  .bc-nav.bc-open{display:flex}.bc-stars{margin-left:0}
  .bc-header details div{position:static;box-shadow:none;border:0;padding:10px 0 0 12px;max-height:none}
@@ -76,6 +80,12 @@
 .brandlogos img{height:34px;width:auto;max-width:140px;object-fit:contain;display:block}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:18px 0 12px}
 .controls select{padding:10px;border:1px solid #ccc;border-radius:10px;background:#fff;max-width:46vw}
+.controls .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+/* Price amount SCROLL slider (Mike Dec 29 2026): drag Min/Max */
+.pricebox{border:1px solid #ccc;border-radius:10px;background:#fff;padding:7px 12px 9px;min-width:250px}
+.pricebox .pricelabel{display:flex;justify-content:space-between;gap:14px;font-size:13px;margin-bottom:3px}
+.pricebox label{display:flex;align-items:center;gap:8px;font-size:12px;color:#555}
+.pricebox input[type=range]{flex:1;accent-color:#f18500;height:22px;cursor:pointer;margin:0}
 #count{font-weight:700}#note{display:none;background:#fff8db;border:1px solid #f0d36b;padding:12px;border-radius:12px;margin:12px 0}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
 @media(min-width:700px){.grid{grid-template-columns:repeat(3,1fr)}}
@@ -104,7 +114,11 @@ footer{color:#777;font-size:13px;text-align:center;margin-top:34px;line-height:1
 <div class="brandlogos" id="brandlogos" aria-label="Shop by brand"></div>
 <div id="note"></div>
 <div class="controls"><div id="count"></div>
-<div><select id="brand"><option value="">All brands</option></select>
+<div class="filters"><select id="stock" aria-label="Stock"><option value="">All stock</option><option value="in stock">In stock</option><option value="out of stock">Out of stock</option></select>
+<div class="pricebox"><div class="pricelabel"><span>Price amount</span><b id="priceLabel">All prices</b></div>
+<label>Min <input type="range" id="priceMin" min="0" max="1000" step="1" value="0" aria-label="Minimum price"></label>
+<label>Max <input type="range" id="priceMax" min="0" max="1000" step="1" value="1000" aria-label="Maximum price"></label></div>
+<select id="brand"><option value="">All brands</option></select>
 <select id="cat"><option value="">All categories</option></select>
 <select id="sort"><option value="rel">Best match</option><option value="low">Price low → high</option><option value="high">Price high → low</option></select></div></div>
 <div class="grid" id="grid"></div>
@@ -170,6 +184,11 @@ function searchProducts(query,opts={}){
    const p=PRODUCTS.find(x=>x[2].endsWith('/'+pin.slug)); if(p)rows.push({p,s:100000});}}
  if(opts.brand)rows=rows.filter(r=>r.p[4]===opts.brand);
  if(opts.cat)rows=rows.filter(r=>r.p[5].split(' > ')[0]===opts.cat);
+ // Stock + amount filters (Mike Dec 29 2026). Default All.
+ // availability p[6] is feed 'in stock' / 'out of stock'.
+ if(opts.stock)rows=rows.filter(r=>r.p[6]===opts.stock);
+ if(opts.price){const [lo,hi]=opts.price.split('-').map(x=>x===''?NaN:Number(x));
+  rows=rows.filter(r=>r.p[1]>=lo&&(isNaN(hi)||r.p[1]<hi));}
  if(opts.sort==='low')rows.sort((a,b)=>a.p[1]-b.p[1]);
  else if(opts.sort==='high')rows.sort((a,b)=>b.p[1]-a.p[1]);
  else rows.sort((a,b)=>b.s-a.s||a.p[0].localeCompare(b.p[0]));
@@ -189,7 +208,21 @@ const brandKey=s=>(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const brandLogo=b=>BRAND_LOGOS[brandKey(b)]||'';
 function brandMark(b){const u=brandLogo(b);
  return u?`<img src="${u}" alt="${esc(b)}" title="${esc(b)}" loading="lazy" onerror="this.parentNode.textContent=this.alt">`:esc(b||'Baby Central')}
-// filters
+// filters (stock labels get live catalog counts; price is a
+// Min/Max scroll slider, quadratic scale for fine low-price drag)
+[...$('stock').options].forEach(o=>{const n=o.value?PRODUCTS.filter(p=>p[6]===o.value).length:PRODUCTS.length;o.textContent+=' ('+n.toLocaleString()+')'});
+const PRICE_MAX=Math.ceil(Math.max(...PRODUCTS.map(p=>p[1]))/100)*100;
+const posToPrice=pos=>Math.round(PRICE_MAX*Math.pow(pos/1000,2)/10)*10;
+function priceRange(){let lo=posToPrice(+$('priceMin').value),hi=posToPrice(+$('priceMax').value);
+ if(lo>hi)[lo,hi]=[hi,lo];return[lo,hi]}
+function syncPriceLabel(){const[lo,hi]=priceRange();
+ const n=PRODUCTS.filter(p=>p[1]>=lo&&p[1]<=hi).length;
+ $('priceLabel').textContent=(lo<=0&&hi>=PRICE_MAX?'All prices':'$'+lo.toLocaleString()+' – $'+hi.toLocaleString())+' ('+n.toLocaleString()+')';
+ $('priceMin').setAttribute('aria-valuetext','$'+lo.toLocaleString());
+ $('priceMax').setAttribute('aria-valuetext','$'+hi.toLocaleString())}
+const filterOpts=()=>{const[lo,hi]=priceRange();return{brand:$('brand').value,cat:$('cat').value,stock:$('stock').value,
+ price:(lo<=0&&hi>=PRICE_MAX)?'':lo+'-'+(hi+0.001),sort:$('sort').value}};
+syncPriceLabel();
 [...new Set(PRODUCTS.map(p=>p[4]).filter(Boolean))].sort().forEach(b=>$('brand').insertAdjacentHTML('beforeend',`<option>${esc(b)}</option>`));
 [...new Set(PRODUCTS.map(p=>p[5].split(' > ')[0]).filter(Boolean))].sort().forEach(c=>$('cat').insertAdjacentHTML('beforeend',`<option>${esc(c)}</option>`));
 function runSearch(w){$('bc-hq').value=w;syncUrl(w);render();hideSug();bcLogSearch()}
@@ -208,9 +241,11 @@ function runSearch(w){$('bc-hq').value=w;syncUrl(w);render();hideSug();bcLogSear
 function hideSug(){$('suggest').style.display='none'}
 function render(){
  const q=$('bc-hq').value.trim();
- const rows=q?searchProducts(q,{brand:$('brand').value,cat:$('cat').value,sort:$('sort').value})
+ const o=filterOpts(), filtered=o.brand||o.cat||o.stock||o.price||o.sort!=='rel';
+ const rows=(q||filtered)?searchProducts(q,o)
              :PRODUCTS.slice(0,48).map(p=>({p,s:0}));
- $('count').textContent=q?rows.length+' result'+(rows.length===1?'':'s')+' for “'+q+'”':'Popular right now';
+ $('count').textContent=q?rows.length+' result'+(rows.length===1?'':'s')+' for “'+q+'”'
+   :filtered?rows.length+' product'+(rows.length===1?'':'s'):'Popular right now';
  const note=pinNote(q);$('note').style.display=note?'block':'none';$('note').textContent=note;
  $('grid').innerHTML=rows.length?rows.slice(0,96).map(({p})=>`
   <article class="card"><a href="${p[2]}"><img loading="lazy" src="${p[3]}" alt="${esc(p[0])}"></a>
@@ -228,7 +263,7 @@ $('bc-hq').addEventListener('input',()=>{
  clearTimeout(timer);const q=$('bc-hq').value.trim();bcLogSearch();
  if(q.length<2){hideSug();render();return}
  timer=setTimeout(()=>{
-  const rows=searchProducts(q).slice(0,8);
+  const rows=searchProducts(q,filterOpts()).slice(0,8);
   $('suggest').innerHTML=rows.map(({p})=>`<a class="sug" href="${p[2]}"><img src="${p[3]}" alt=""><span><b>${esc(p[0])}</b><small class="sugbrand">${brandMark(p[4])}</small></span><span class="p">${money(p[1])}</span></a>`).join('')
    +(rows.length?`<a class="sug" href="#" id="seeall"><b>See all results for \u201c${esc(q)}\u201d \u2192</b></a>`:'<div class="sug">No matches yet \u2014 keep typing</div>');
   $('suggest').style.display='block';
@@ -239,7 +274,8 @@ $('bc-hq').addEventListener('input',()=>{
 $('bc-hform').addEventListener('submit',e=>{e.preventDefault();
  const q=$('bc-hq').value.trim();hideSug();syncUrl(q);render();bcLogSearch();});
 document.addEventListener('click',e=>{if(!e.target.closest('.bc-hsearch'))hideSug()});
-['brand','cat','sort'].forEach(id=>$(id).onchange=render);
+['brand','cat','sort','stock'].forEach(id=>$(id).onchange=render);
+['priceMin','priceMax'].forEach(id=>$(id).addEventListener('input',()=>{syncPriceLabel();render()}));
 // Analytics beacon: anonymous counts only (term, result count, clicked
 // product). No names/emails/IPs. Fire-and-forget, never blocks search.
 const BC_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
