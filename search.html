@@ -6,8 +6,32 @@
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#222;background:repeating-linear-gradient(90deg,#ffd6e7 0 26px,#cfe8ff 26px 52px,#fff3b0 52px 78px,#d8f3dc 78px 104px)}
 .wrap{max-width:1100px;margin:0 auto;background:#fff;min-height:100vh;box-shadow:0 0 24px rgba(0,0,0,.15);padding:0 16px 40px}
-header{text-align:center;padding:22px 0 8px}h1{margin:0;font-size:34px;letter-spacing:.5px}h1 span{color:#e75480}
-.sub{color:#555;margin:6px 0 0}
+/* Exact mystrollers.com header copied Dec 29 2026 from brands page
+   (publish-brands.html, full header built Dec 28). Class names bc-
+   prefixed only to avoid collisions with search-page classes. */
+.bc-stripe{height:8px;background:linear-gradient(90deg,#f6a8c1 0 25%,#8ecae6 25% 50%,#ffe08a 50% 75%,#a8e6cf 75%)}
+.bc-header{background:#fff}
+.bc-top{height:72px;display:flex;align-items:center;gap:24px;padding:8px 24px}
+.bc-brandlogo{font-size:28px;font-weight:800;text-decoration:none;white-space:nowrap}
+.bc-brandlogo i{font-style:italic;color:#5b9bd5}.bc-brandlogo b{color:#e75480}.bc-brandlogo em{font-style:normal;color:#7ac74f}
+.bc-hsearch{flex:1;display:flex;height:44px;min-width:0}
+.bc-hsearch input{flex:1;min-width:0;border:1px solid #ddd;border-right:0;padding:0 14px;font-size:16px;border-radius:0}
+.bc-hsearch button{width:52px;flex:none;border:0;background:#8a9a5b;color:#fff;font-size:20px;cursor:pointer}
+.bc-nav{height:52px;display:flex;align-items:center;gap:22px;padding:0 24px;border-top:1px solid #eee;border-bottom:1px solid #eee;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+.bc-nav::-webkit-scrollbar{display:none}
+.bc-nav:has(details[open]){overflow:visible}
+.bc-nav a{color:#222;text-decoration:none;font-weight:600}
+.bc-all{background:#8a9a5b;color:#fff!important;padding:11px 18px;border-radius:999px}
+.bc-pill{background:#f28c28;color:#fff!important;padding:8px 14px;border-radius:999px;font-size:14px}
+.bc-trust{height:44px;display:flex;align-items:center;gap:28px;padding:0 24px;font-size:13px;font-weight:700;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+.bc-trust::-webkit-scrollbar{display:none}
+.bc-trust span:before{content:"✓ ";color:#7ac74f}.bc-trust a{color:#222}
+.bc-header details{position:relative}
+.bc-header details summary{list-style:none;cursor:pointer}
+.bc-header details summary::-webkit-details-marker{display:none}
+.bc-header details div{position:absolute;top:46px;left:0;background:#fff;border:1px solid #ddd;padding:12px;display:grid;gap:10px;z-index:30;min-width:220px;box-shadow:0 14px 34px rgba(0,0,0,.14)}
+@media(max-width:800px){.bc-top{height:118px;flex-wrap:wrap}.bc-hsearch{flex-basis:100%}.bc-trust{display:none}.bc-top,.bc-nav{padding-left:16px;padding-right:16px}}
+.sub{color:#555;margin:14px 0 0;text-align:center}
 .searchbox{position:relative;max-width:760px;margin:20px auto 10px}
 #q{width:100%;font-size:20px;padding:16px 52px 16px 18px;border:3px solid #f18500;border-radius:999px;outline:none}
 #q:focus{box-shadow:0 0 0 4px #ffe3c2}
@@ -35,8 +59,13 @@ header{text-align:center;padding:22px 0 8px}h1{margin:0;font-size:34px;letter-sp
 .view{background:#f18500;color:#fff}.reg{background:#ffd6e7;color:#222}
 .empty{text-align:center;padding:50px 10px;color:#555}
 footer{color:#777;font-size:13px;text-align:center;margin-top:34px;line-height:1.6}
-</style></head><body><div class="wrap">
-<header><h1>BABY <span>CENTRAL</span></h1><p class="sub">Search 2159 products · Brooklyn, NY · 718-372-2229</p></header>
+</style></head><body>
+<div class="bc-stripe"></div>
+<header class="bc-header"><div class="bc-top"><a class="bc-brandlogo" href="https://www.mystrollers.com/"><i>Baby Central</i> <b>My</b><em>Strollers</em></a><form class="bc-hsearch" id="bc-hform"><input id="bc-hq" name="q" placeholder="Search Here" aria-label="Search" autocomplete="off"><button aria-label="Search">⌕</button></form></div>
+<nav class="bc-nav"><details><summary class="bc-all">All Categories ▾</summary><div><a href="https://www.mystrollers.com/furniture-collections/">Furniture Collections</a><a href="https://www.mystrollers.com/nursery-chairs/">Nursery Chairs</a><a href="https://www.mystrollers.com/strollers/">Strollers</a><a href="https://www.mystrollers.com/car-seats/">Car Seats</a><a href="https://www.mystrollers.com/furniture/">Furniture</a><a href="https://www.mystrollers.com/nursery/">Nursery</a><a href="https://www.mystrollers.com/gear/">Gear</a><a href="https://www.mystrollers.com/feeding/">Feeding</a><a href="https://www.mystrollers.com/toys/">Toys</a><a href="https://www.mystrollers.com/accessories/">Accessories</a><a href="https://www.mystrollers.com/clothing/">Clothing</a><a href="https://www.mystrollers.com/closeout/">Closeout</a><a href="https://www.mystrollers.com/shop-by-need/">Shop by Need</a></div></details><a href="https://gift.mystrollers.com/brands.html">Brands</a><a href="https://www.mystrollers.com/service/stores/">Our stores</a><a href="https://www.mystrollers.com/service/">Customer service</a><a class="bc-pill" href="https://registry.mystrollers.com/">Baby Registry</a><a class="bc-pill" href="https://gift.mystrollers.com/">Gift Certificate</a><a class="bc-pill" href="https://www.mystrollers.com/appointments.html">Book a Consult</a></nav>
+<div class="bc-trust"><span>ALL ITEMS ARE BRAND NEW</span><span>AUTHORIZED DEALER</span><span>FREE SHIPPING OVER $50*</span><span>VISIT OUR LARGE SHOWROOM</span><a href="https://www.mystrollers.com/shop-by-need/">Shop by Need</a></div></header>
+<div class="wrap">
+<p class="sub">Search 2159 products · Brooklyn, NY · 718-372-2229</p>
 <div class="searchbox">
 <input id="q" type="search" autocomplete="off" placeholder="Search strollers, car seats, cribs…" aria-label="Search products">
 <input id="bc-hp" type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
@@ -49,7 +78,7 @@ footer{color:#777;font-size:13px;text-align:center;margin-top:34px;line-height:1
 <select id="cat"><option value="">All categories</option></select>
 <select id="sort"><option value="rel">Best match</option><option value="low">Price low → high</option><option value="high">Price high → low</option></select></div></div>
 <div class="grid" id="grid"></div>
-<footer>Search the live mystrollers.com catalog.<br>Baby gear delivered &amp; assembled FREE locally · Furniture $149 · Tri-state NY area</footer>
+<footer>Baby Central · 2436 McDonald Ave, Brooklyn, NY 11223<br>Baby gear delivered &amp; assembled FREE locally · Furniture $149 · Tri-state NY area</footer>
 </div>
 <script>
 /*SEARCH-CORE-START*/
@@ -124,7 +153,7 @@ const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&q
 [...new Set(PRODUCTS.map(p=>p[4]).filter(Boolean))].sort().forEach(b=>$('brand').insertAdjacentHTML('beforeend',`<option>${esc(b)}</option>`));
 [...new Set(PRODUCTS.map(p=>p[5].split(' > ')[0]).filter(Boolean))].sort().forEach(c=>$('cat').insertAdjacentHTML('beforeend',`<option>${esc(c)}</option>`));
 ['Vista','Car seat','Liing','MamaRoo','Bugaboo','Crib','Dresser','Minu'].forEach(w=>{
- const b=document.createElement('button');b.className='chip';b.textContent=w;b.onclick=()=>{$('q').value=w;render();hideSug()};$('chips').appendChild(b)});
+ const b=document.createElement('button');b.className='chip';b.textContent=w;b.onclick=()=>{$('q').value=w;$('bc-hq').value=w;render();hideSug()};$('chips').appendChild(b)});
 function hideSug(){$('suggest').style.display='none'}
 function render(){
  const q=$('q').value.trim();
@@ -155,6 +184,12 @@ $('q').addEventListener('input',()=>{
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter'){hideSug();render()}});
 document.addEventListener('click',e=>{if(!e.target.closest('.searchbox'))hideSug()});
 $('go').onclick=()=>{hideSug();render()};
+// Header search (exact mystrollers header) runs THIS page's own search.
+$('bc-hform').addEventListener('submit',e=>{e.preventDefault();
+ $('q').value=$('bc-hq').value.trim();hideSug();render();bcLogSearch();
+ document.querySelector('.searchbox').scrollIntoView({behavior:'smooth',block:'start'});});
+$('bc-hq').addEventListener('input',()=>{$('q').value=$('bc-hq').value;render();bcLogSearch()});
+$('q').addEventListener('input',()=>{if(document.activeElement===$('q'))$('bc-hq').value=$('q').value});
 ['brand','cat','sort'].forEach(id=>$(id).onchange=render);
 // Analytics beacon: anonymous counts only (term, result count, clicked
 // product). No names/emails/IPs. Fire-and-forget, never blocks search.
@@ -178,13 +213,13 @@ function bcLogSearch(){clearTimeout(bcTimer);bcTimer=setTimeout(()=>{
 },1200)}
 $('q').addEventListener('input',bcLogSearch);
 document.addEventListener('click',e=>{
- const a=e.target.closest('a[href*="mystrollers.com"]');if(!a)return;
+ const a=e.target.closest('a[href*="mystrollers.com"]');if(!a||a.closest('.bc-header,footer'))return;
  const card=a.closest('.card,.sug');const name=card?(card.querySelector('.name,b')||{}).textContent||"":"";
  const key=a.href+'|'+$('q').value.trim().toLowerCase();
  if(window._bcLastClick===key)return;window._bcLastClick=key;
  bcLog({kind:"click",term:$('q').value.trim().toLowerCase(),productName:name.trim(),productUrl:a.href});
 });
 const _q0=new URLSearchParams(location.search).get('q');
-if(_q0){$('q').value=_q0}
+if(_q0){$('q').value=_q0;$('bc-hq').value=_q0}
 render();
 </script></body></html>
