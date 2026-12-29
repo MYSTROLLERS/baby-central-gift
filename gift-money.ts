@@ -121,8 +121,7 @@ const MAX_CENTS = Math.min(200000, Number(env("GIFT_MAX_CENTS")) || 100000); // 
 // Staff email on every completed gift (Mike Dec 17 2026): Resend,
 // same key as registry/kiosk. Recipients env-overridable.
 const RESEND_API_KEY = env("RESEND_API_KEY");
-const GIFT_NOTIFY_EMAILS = (env("GIFT_NOTIFY_EMAILS") || "orders1@mystrollers.com")
-  .split(",").map((x) => x.trim()).filter(Boolean);
+const GIFT_NOTIFY_EMAILS = ["orders1@mystrollers.com"];
 const GIFT_EMAIL_FROM = "Baby Central <support@mystrollers.com>";
 const TEXT_PROVIDER = (env("TEXT_PROVIDER") || "manual").toLowerCase();
 const IKEONO_API_KEY = env("IKEONO_API_KEY");
@@ -1447,7 +1446,7 @@ async function emailMultiReceipt(checkout: any, orders: any[]) {
     `${money(o.amount_cents)} for ${recipientDisplay(o.recipient_name)} (${o.public_code})`);
   const ok = await sendResend({
     from: GIFT_EMAIL_FROM, to: [to],
-    ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+    reply_to: "support@mystrollers.com",
     subject: `Baby Central gift certificate receipt — ${money(checkout.total_cents)} (${checkout.public_code})`,
     text: [`Hi ${clean(checkout.buyer_name, 80).split(" ")[0]},`, "",
       "Thank you. Your Baby Central gift certificate payment is confirmed.",
@@ -2018,7 +2017,7 @@ async function emailOnce(opts: {
   }
   const rows = opts.rows ?? [];
   const ok = await sendResend({ from: GIFT_EMAIL_FROM, to: [to],
-    ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+    reply_to: "support@mystrollers.com",
     subject: opts.subject,
     text: [opts.heading, "", ...opts.lines, "",
       ...rows.map(([k, v]) => `${k}: ${v}`), "",
@@ -2201,7 +2200,7 @@ async function emailBuyerReceipt(receipt: {
   try {
     const sentOk = await sendResend({
         from: GIFT_EMAIL_FROM, to: [to],
-        ...(GIFT_NOTIFY_EMAILS[0] ? { reply_to: GIFT_NOTIFY_EMAILS[0] } : {}),
+        reply_to: "support@mystrollers.com",
         subject, text,
         html: `<h2>Thank you${firstName ? `, ${escHtml(firstName)}` : ""}!</h2>` +
           `<p>Your Baby Central gift certificate payment is confirmed.</p>` +
@@ -4354,10 +4353,7 @@ const returnReportLine = (a: any) => {
     `employee ${a.employee || "Unknown"} | ${items}`;
 };
 // RETURN_ALERT_PURE_END
-const RETURN_ALERT_EMAILS = (env("RETURN_ALERT_EMAILS") ||
-  [...GIFT_NOTIFY_EMAILS, "mike@mystrollers.com"].join(","))
-  .split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
-  .filter((x, i, a) => a.indexOf(x) === i);
+const RETURN_ALERT_EMAILS = ["orders1@mystrollers.com"];
 // All return-alert Lightspeed calls go through returnLs: strictly
 // sequential (promise queue, even across overlapping polls in one
 // isolate), throttled to >=1.1s between starts (Lightspeed leaky
@@ -4698,11 +4694,11 @@ async function returnAlertReportEmail(req: Request, b: any) {
             ")").join("; "))}</td></tr>`).join("") + `</table>`
       : `<p>No returns over 21 days in the last 60 days.</p>`);
   const sent = await sendResend({ from: GIFT_EMAIL_FROM,
-    to: ["mike@mystrollers.com"],
+    to: ["orders1@mystrollers.com"],
     subject: `Baby Central ${headline}`, text, html });
   if (!sent) console.error("gift-money return-report email failed");
   return json(req, { ok: sent, done: true, emailed: sent,
-    to: "mike@mystrollers.com", daysBack: 60, scanned, returns,
+    to: "orders1@mystrollers.com", daysBack: 60, scanned, returns,
     wouldAlert: alerts.length, over21: over21.length,
     manual: manual.length, totalCents,
     alerts: alerts.slice(0, 50) }, sent ? 200 : 502);

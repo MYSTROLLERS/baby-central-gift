@@ -125,8 +125,7 @@ function resolveServiceKey(): string {
 }
 const SERVICE_KEY = resolveServiceKey();
 const RESEND_API_KEY = env("RESEND_API_KEY");
-const NOTIFY_EMAILS = (env("APPT_NOTIFY_EMAILS") || env("GIFT_NOTIFY_EMAILS") ||
-  "orders1@mystrollers.com").split(",").map((x) => x.trim()).filter(Boolean);
+const NOTIFY_EMAILS = ["orders1@mystrollers.com"];
 const EMAIL_FROM = "Baby Central <support@mystrollers.com>";
 const APPT_CRON_SECRET = env("APPT_CRON_SECRET");
 const PAGE_URL = env("APPT_PAGE_URL") || "https://gift.mystrollers.com/appointments.html";
@@ -698,7 +697,7 @@ async function emailStaff(row: any, headline: string,
       method: "POST",
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        from: EMAIL_FROM, to: NOTIFY_EMAILS,
+        from: EMAIL_FROM, to: NOTIFY_EMAILS, reply_to: "support@mystrollers.com",
         subject: `${headline}: ${what} — ${fmtWhen(row.starts_at)} — ${clean(row.name, 60)}`,
         html: `<h2>${esc(headline)}</h2><table>` +
           rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
@@ -1066,7 +1065,7 @@ async function reminderEmailCheck(req: Request, b: any) {
       method: "POST",
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        from: EMAIL_FROM, to: NOTIFY_EMAILS,
+        from: EMAIL_FROM, to: NOTIFY_EMAILS, reply_to: "support@mystrollers.com",
         subject: `⏰ Text reminder due: ${claimed.length} appointment${claimed.length === 1 ? "" : "s"} in the next 24 hours`,
         html: `<h2>⏰ Please text these customers their appointment reminder</h2>` +
           claimed.map((row: any) =>
