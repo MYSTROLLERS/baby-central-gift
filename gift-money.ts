@@ -3787,12 +3787,34 @@ function feedText(xml: string, tag: string): string {
     .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
 }
+// Blank-brand inference (Mike Dec 29 2026, Natart image missing):
+// same explicit audited title-prefix list as search build.py /
+// update_search.py, so staff Update Now catalog matches hourly.
+function inferBlankBrand(title: string): string {
+  const t = title.toLowerCase().replace(/^(closeout!!\s*|\d{4}\s+)/, "");
+  if (t.startsWith("cybex ")) return "Cybex";
+  const prefixes: [string, string][] = [
+    ["natart ", "Natart Juvenile"], ["namesake ", "Namesake"],
+    ["britax ", "Britax"], ["phil and teds ", "Phil and Teds"],
+    ["davinci ", "DaVinci"], ["evolur ", "Evolur"],
+    ["tendertyme ", "Tendertyme"], ["slumber wunders ", "Slumber Wunders"],
+    ["kushies ", "Kushies"], ["janod ", "Janod"],
+    ["piccolino bambino ", "Piccolino Bambino"],
+    ["kids preferred ", "Kids Preferred"], ["la mart ", "La Mart"],
+    ["lambs & ivy ", "Lambs & Ivy"], ["tun ", "TunTun Baby"],
+    ["saranoni ", "Saranoni"], ["motorola ", "Motorola"],
+    ["martin aranda ", "Martin Aranda"],
+  ];
+  for (const [prefix, brand] of prefixes)
+    if (t.startsWith(prefix)) return brand;
+  return "";
+}
 function parseSearchFeed(xml: string) {
   const products: any[] = []; const seen = new Set<string>();
   for (const item of xml.split(/<item>/).slice(1)) {
     const body = item.split("</item>")[0];
     let title = feedText(body, "title").replace(/\s+/g, " ");
-    let brand = feedText(body, "brand");
+    let brand = feedText(body, "brand") || inferBlankBrand(title);
     if (brand.toLowerCase() === "uppababy") brand = "UPPAbaby";
     if (brand && title.toLowerCase().startsWith(brand.toLowerCase() + " "))
       title = title.slice(brand.length + 1).trim();
