@@ -152,12 +152,14 @@
 .learnmore{position:absolute;left:calc(50% + 24px);bottom:12px;top:auto;transform:translate(-50%,6px);background:rgba(20,20,20,.82);color:#fff;font-size:14px;font-weight:800;letter-spacing:.14em;padding:12px 26px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;white-space:nowrap;z-index:2}
 .cardimg:hover .learnmore,.cardimg:focus-within .learnmore{opacity:1;transform:translate(-50%,0)}
 @media(hover:none){.learnmore{display:none}}
-/* Visible variation color label (Mike Dec 29 10:08 AM): hovering a
-   variation thumb swaps the main image AND shows the color name in
-   a pill on the pic (top-left, clear of LEARN MORE bottom and the
-   + circle bottom-left) — not only a tooltip. Label text comes
-   from the resolver variant label or the color extracted from the
-   product name; unknown color = no label shown, never invented. */
+/* Visible color label (Mike Dec 29 10:08 AM + main-pic hover
+   10:18 AM): hovering a variation thumb swaps the main image AND
+   shows the color name in a pill on the pic (top-left, clear of
+   LEARN MORE bottom and the + circle bottom-left); hovering the
+   MAIN pic itself shows the currently shown color the same way.
+   Label text comes from the resolver variant label or a color
+   reliably extracted from the product name; unknown color = no
+   label shown, never invented. */
 .varcolor{position:absolute;left:10px;top:10px;max-width:calc(100% - 20px);background:rgba(20,20,20,.88);color:#fff;font-size:13px;font-weight:800;line-height:1.2;padding:8px 13px;border-radius:999px;opacity:0;transform:translateY(-4px);transition:opacity .18s ease,transform .18s ease;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:3}
 .varcolor.show{opacity:1;transform:translateY(0)}
 /* + circle must never stretch (Mike Dec 29 9:51 AM screenshot:
@@ -197,6 +199,12 @@
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
 .btn{text-align:center;text-decoration:none;padding:10px 4px;border-radius:999px;font-weight:800;font-size:13px}
 .view{background:#f18500;color:#fff}.reg{background:#ffd6e7;color:#222}
+/* Add to Cart sample A (Mike chose A Dec 29 10:19 AM): full black
+   button under View Product / Add to Registry, spanning the card.
+   Exact shown color when resolver proves it; otherwise the button
+   goes to the product page to pick a color (never guesses). */
+.btn.addcart{grid-column:1/-1;background:#111;color:#fff;padding:12px 4px;font-size:14px}
+.btn.addcart:hover,.btn.addcart:focus-visible{background:#000;outline:2px solid #111;outline-offset:2px}
 .empty{text-align:center;padding:50px 10px;color:#555}
 footer{color:#777;font-size:13px;text-align:center;margin-top:34px;line-height:1.6}
 </style></head><body>
@@ -343,13 +351,26 @@ function brandMark(b){const u=brandLogo(b);
 // until then thumbs show in feed order with no color label (no
 // invented color). Hover/focus swaps main image + color pill;
 // click goes straight to that color when matched, else product.
+// Reliable extracted color for the MAIN image only: a known color
+// phrase at the end of the title, or after "In" / "-" near the end
+// (e.g. "... Backpack Midnight Black", "... In Cedar"). Anything
+// else = unknown, no pill. Resolver label overrides this.
+const COLOR_PHRASES=['Midnight Black','Raven Black','True Black','Classic Truffle','Classic Graphite','Classic Green','Classic Oat','Forest Green','Magnet Gray','Charcoal Grey','Charcoal Gray','Stone Grey','Stone Gray','Heather Grey','Heather Gray','Navy Blue','Sky Blue','Baby Pink','Dusty Pink','Blush Pink','Rose Gold','Natural Wood','Dolce Oak','Honey Oak','Walnut Brown','Chocolate Brown','Espresso Brown','Sandstone Beige','Cream White','Pure White','Snow White','Black','White','Charcoal','Graphite','Grey','Gray','Silver','Brown','Chocolate','Espresso','Walnut','Chestnut','Natural','Oak','Birch','Driftwood','Pink','Blush','Blue','Navy','Teal','Green','Mint','Sage','Olive','Beige','Cream','Oat','Sandstone','Sand','Cedar','Caviar','Truffle','Biscotti','Granite','Greyson','Frappe','Astral','Evelyn','Red','Burgundy','Purple','Lavender','Yellow','Mustard','Orange','Gold','Rose'];
+function extractedColor(name){
+ const t=' '+(name||'').replace(/\s+/g,' ').trim()+' ';
+ for(const c of COLOR_PHRASES){
+  const re=new RegExp('(?:\\bin\\s+|[-–—]\\s*|\\s)'+c.replace(/ /g,'\\s+')+'\\s*$','i');
+  if(re.test(t))return c;}
+ return ''}
 function variationsRow(p){const extras=[...new Set((p[7]||[]).filter(u=>u&&u!==p[3]))];
  // No variations: still reserve the fixed row (empty) so the
  // logo and text below align with cards that have thumbnails.
- if(!extras.length)return'<div class="variations variations-empty" aria-hidden="true"></div>';
- const imgs=[p[3],...extras];
+ // data-product stays so the resolver still runs for Add to Cart
+ // (one-variant products add exactly; multi-variant picks color).
+ if(!extras.length)return `<div class="variations variations-empty" data-product="${esc(p[2])}" aria-hidden="true"></div>`;
+ const imgs=[p[3],...extras], mainColor=extractedColor(p[0]);
  return `<div class="variations variations-pending" data-product="${esc(p[2])}" aria-label="Variations">${imgs.map((u,i)=>
-  `<a class="varthumb${i===0?' active':''}" href="${esc(p[2])}" data-product="${esc(p[2])}" data-full="${esc(u)}" aria-label="View product — variation image ${i+1}"><img src="${esc(u)}" alt="" loading="lazy"></a>`).join('')}</div>`}
+  `<a class="varthumb${i===0?' active':''}" href="${esc(p[2])}" data-product="${esc(p[2])}" data-full="${esc(u)}"${i===0&&mainColor?` data-color="${esc(mainColor)}" title="${esc(mainColor)}"`:''} aria-label="View product — variation image ${i+1}"><img src="${esc(u)}" alt="" loading="lazy"></a>`).join('')}</div>`}
 // Price filter (Mike Dec 29 10:07 AM): enter $ From / $ To, or
 // drag the Min/Max scroll sliders (quadratic scale for fine
 // low-price drag) — the two stay in sync and keep the result
@@ -454,14 +475,14 @@ function render(){
  const note=pinNote(q);$('note').style.display=note?'block':'none';$('note').textContent=note;
  const shown=rows.slice(0,96);
  $('grid').innerHTML=rows.length?shown.map(({p})=>{
-  return `<article class="card">
+  return `<article class="card" data-product="${esc(p[2])}" data-name="${esc(p[0])}" data-main-image="${esc(p[3])}" data-main-color="${esc(extractedColor(p[0]))}" data-current-image="${esc(p[3])}" data-current-color="${esc(extractedColor(p[0]))}">
   <div class="cardimg"><a class="cardimglink" href="${p[2]}" aria-label="Learn more about ${esc(p[0])}"><img class="main" loading="lazy" src="${p[3]}" alt="${esc(p[0])}"><span class="learnmore" aria-hidden="true">LEARN MORE</span></a>
   <a class="plusbtn" href="${p[2]}" aria-label="View ${esc(p[0])}">+</a><span class="varcolor" aria-hidden="true"></span></div>
   ${variationsRow(p)}
   <div class="body"><div class="brandrow"><div class="brand">${brandMark(p[4])}</div></div>
   <div class="name">${esc(p[0])}</div>
   <div class="price">${money(p[1])}</div>
-  <div class="btns"><a class="btn view" href="${p[2]}">View Product</a><a class="btn reg" href="${p[2]}">Add to Registry</a></div></div></article>`}).join('')
+  <div class="btns"><a class="btn view" href="${p[2]}">View Product</a><a class="btn reg" href="${p[2]}">Add to Registry</a><a class="btn addcart" href="${esc(p[2])}" data-product="${esc(p[2])}" aria-label="Add ${esc(p[0])} to cart">Add to Cart</a></div></div></article>`}).join('')
   :'<div class="empty"><h2>No matches</h2><p>Try Vista, car seat, crib, or call us at 718-372-2229.</p></div>';
  observeVariationRows();
 }
@@ -473,18 +494,55 @@ function render(){
 // hidden, no invented color. Tooltip ::after kept as well.
 // Click/tap: thumbnail link goes straight to that color's product
 // page (resolver rewrites href to ?id=<variantId> when matched).
-function updateVarColorBadge(el){if(!el)return;const card=el.closest('.card');if(!card)return;
+function cleanColorLabel(v){const label=(v||'').replace(/^Color\s*:\s*/i,'').trim();
+ return /^(default|standard|one size|os)$/i.test(label)?'':label}
+function showColorBadge(card,label){if(!card)return;
  const badge=card.querySelector('.varcolor');if(!badge)return;
- const label=(el.dataset.color||'').trim();
+ label=cleanColorLabel(label);
  badge.textContent=label;badge.classList.toggle('show',!!label)}
-function hideVarColorBadge(card){const badge=card&&card.querySelector('.varcolor');
- if(badge){badge.textContent='';badge.classList.remove('show')}}
+function updateVarColorBadge(el){if(!el)return;
+ showColorBadge(el.closest('.card'),el.dataset.color||'')}
+function hideVarColorBadge(card){showColorBadge(card,'')}
+// Currently shown color state drives BOTH the main-pic hover pill
+// and Add to Cart. Exact variant only when the shown image matched
+// a variant featured image, or the product has one variant total.
+// Gallery/unmatched multi-variant: Add to Cart -> product page.
+function setCurrent(card,image,label,variantId,cartUrl){
+ if(!card)return;
+ card.dataset.currentImage=image||card.dataset.mainImage||'';
+ card.dataset.currentColor=cleanColorLabel(label);
+ if(variantId&&cartUrl){card.dataset.currentVariant=variantId;
+  card.dataset.currentCart=cartUrl}
+ else{delete card.dataset.currentVariant;delete card.dataset.currentCart}
+ updateAddCart(card)}
+function updateAddCart(card){if(!card)return;
+ const btn=card.querySelector('.btn.addcart');if(!btn)return;
+ const exact=!!(card.dataset.currentVariant&&card.dataset.currentCart);
+ btn.href=exact?card.dataset.currentCart:(card.dataset.product||btn.href);
+ btn.dataset.exact=exact?'1':'';
+ btn.title=exact?('Add to Cart'+(card.dataset.currentColor?' — '+card.dataset.currentColor:''))
+  :'Add to Cart — pick color on the product page';
+ btn.setAttribute('aria-label','Add '+(card.dataset.name||'this product')+' to cart'+
+  (exact&&card.dataset.currentColor?' ('+card.dataset.currentColor+')':''))}
 function showVariation(el){if(!el)return;const card=el.closest('.card');if(!card)return;
  const main=card.querySelector('img.main');if(main&&el.dataset.full)main.src=el.dataset.full;
  card.querySelectorAll('.varthumb').forEach(x=>x.classList.toggle('active',x===el));
+ setCurrent(card,el.dataset.full,el.dataset.color||'',
+  el.dataset.variantId||'',el.dataset.cartUrl||'');
  updateVarColorBadge(el)}
-$('grid').addEventListener('mouseover',e=>showVariation(e.target.closest('.varthumb')));
-$('grid').addEventListener('focusin',e=>showVariation(e.target.closest('.varthumb')));
+// Main pic hover/focus (Mike Dec 29 10:18 AM): show the currently
+// shown color pill. Resolver label wins; extracted title color is
+// the pre-resolver fallback; unknown = no pill.
+function showMainColor(card){if(!card)return;
+ showColorBadge(card,card.dataset.currentColor||'')}
+$('grid').addEventListener('mouseover',e=>{
+ const thumb=e.target.closest('.varthumb');
+ if(thumb){showVariation(thumb);return}
+ if(e.target.closest('.cardimglink'))showMainColor(e.target.closest('.card'))});
+$('grid').addEventListener('focusin',e=>{
+ const thumb=e.target.closest('.varthumb');
+ if(thumb){showVariation(thumb);return}
+ if(e.target.closest('.cardimglink'))showMainColor(e.target.closest('.card'))});
 $('grid').addEventListener('mouseout',e=>{const card=e.target.closest('.card');
  if(card&&!(e.relatedTarget&&card.contains(e.relatedTarget)))hideVarColorBadge(card)});
 $('grid').addEventListener('focusout',e=>{const card=e.target.closest('.card');
@@ -534,22 +592,53 @@ const BC_API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money";
 const varDataCache=new Map(), varInflight=new Map(), varQueue=new Set();
 let varTimer=null;
 const varFileId=u=>((u||'').match(/\/files\/(\d+)\//)||[])[1]||'';
-function applyVariants(row,vars){
+const cartUrlFor=(product,variantId)=>{try{
+ return new URL(product).origin+'/cart/add/'+encodeURIComponent(variantId)+'/'}catch(e){return ''}};
+function normalizeVarData(hit){
+ if(Array.isArray(hit))return{variants:hit,variantCount:null,soleVariant:null};
+ return{variants:(hit&&hit.variants)||[],
+  variantCount:hit&&typeof hit.variantCount==='number'?hit.variantCount:null,
+  soleVariant:(hit&&hit.soleVariant)||null}}
+function applyVariants(row,data){
+ data=normalizeVarData(data);
+ const vars=data.variants, card=row.closest('.card');
  const thumbs=[...row.querySelectorAll('.varthumb')];
  const thumbByFile=new Map(thumbs.map(t=>[varFileId(t.dataset.full),t]));
  const matched=[];
- (vars||[]).forEach(v=>{const t=thumbByFile.get(String(v.imageId||''));
+ vars.forEach(v=>{const t=thumbByFile.get(String(v.imageId||''));
   if(!t||matched.includes(t))return; matched.push(t);
   t.href=v.url||t.dataset.product; t.dataset.resolved='1'; t.dataset.variant='1';
-  const label=(v.label||'').replace(/^Color\s*:\s*/i,'');
+  t.dataset.variantId=String(v.variantId||'');
+  t.dataset.cartUrl=v.cartUrl||cartUrlFor(t.dataset.product,t.dataset.variantId);
+  const label=cleanColorLabel(v.label);
   if(label){t.dataset.color=label;t.title=label;
    t.setAttribute('aria-label',label+' variation — view product')}});
  const rest=thumbs.filter(t=>!matched.includes(t));
- rest.forEach(t=>{t.dataset.resolved='1';delete t.dataset.variant});
+ rest.forEach(t=>{t.dataset.resolved='1';delete t.dataset.variant;
+  delete t.dataset.variantId;delete t.dataset.cartUrl});
  [...matched,...rest].forEach(t=>row.appendChild(t));
  row.classList.remove('variations-pending');row.dataset.varDone='1';
- const active=row.querySelector('.varthumb.active');
- if(active&&row.closest('.card')&&row.closest('.card').matches(':hover'))updateVarColorBadge(active);
+ if(card){
+  card.dataset.varResolved='1';
+  if(data.variantCount!==null)card.dataset.variantCount=String(data.variantCount);
+  // Exact Add to Cart for the CURRENTLY SHOWN image: matched
+  // variant featured image wins; one-variant product is exact
+  // even with no image match; anything else picks color on the
+  // product page (button href stays the product URL).
+  const currentFile=varFileId(card.dataset.currentImage||card.dataset.mainImage);
+  const hit=vars.find(v=>String(v.imageId||'')===currentFile&&currentFile);
+  const sole=data.soleVariant;
+  if(hit)setCurrent(card,card.dataset.currentImage,cleanColorLabel(hit.label)||card.dataset.currentColor,
+    String(hit.variantId||''),hit.cartUrl||cartUrlFor(card.dataset.product,hit.variantId));
+  else if(sole&&sole.variantId)setCurrent(card,card.dataset.currentImage,
+    cleanColorLabel(sole.label)||card.dataset.currentColor,String(sole.variantId),
+    sole.cartUrl||cartUrlFor(card.dataset.product,sole.variantId));
+  else setCurrent(card,card.dataset.currentImage,card.dataset.currentColor,'','');
+  const active=row.querySelector('.varthumb.active');
+  if(card.matches(':hover')||card.matches(':focus-within')){
+   if(active&&active.dataset.full===card.dataset.currentImage)updateVarColorBadge(active);
+   else showMainColor(card)}
+ }
 }
 function fetchVariantBatch(urls){
  const todo=urls.filter(u=>!varDataCache.has(u)&&!varInflight.has(u));
@@ -562,8 +651,8 @@ function fetchVariantBatch(urls){
    .then(r=>r.ok?r.json():null).then(d=>{
      chunk.forEach(u=>{const hit=d&&d.results&&(d.results[u]||
        d.results[u.replace(/\/$/,'')]);
-       varDataCache.set(u,(hit&&hit.variants)||[])});
-   }).catch(()=>{chunk.forEach(u=>varDataCache.set(u,[]))})
+       varDataCache.set(u,normalizeVarData(hit))});
+   }).catch(()=>{chunk.forEach(u=>varDataCache.set(u,normalizeVarData(null)))})
    .finally(()=>chunk.forEach(u=>varInflight.delete(u)));
   chunk.forEach(u=>varInflight.set(u,job)); jobs.push(job);
  }
@@ -574,7 +663,7 @@ function flushVarQueue(){
  const rows=[...varQueue];varQueue.clear();
  const urls=[...new Set(rows.map(r=>r.dataset.product).filter(Boolean))];
  fetchVariantBatch(urls).then(()=>rows.forEach(r=>{
-  if(r.isConnected)applyVariants(r,varDataCache.get(r.dataset.product)||[])}));
+  if(r.isConnected)applyVariants(r,varDataCache.get(r.dataset.product))}));
 }
 function queueVariationRow(row,immediate){
  if(!row||row.dataset.varDone)return;
@@ -601,7 +690,7 @@ function ensureVariationRow(row){
  queueVariationRow(row,true);
  const job=varInflight.get(row.dataset.product);
  return job?job.then(()=>{if(row.isConnected&&!row.dataset.varDone)
-   applyVariants(row,varDataCache.get(row.dataset.product)||[])}):Promise.resolve();
+   applyVariants(row,varDataCache.get(row.dataset.product))}):Promise.resolve();
 }
 $('grid').addEventListener('mouseover',e=>{
  const card=e.target.closest('.card');
@@ -615,6 +704,17 @@ $('grid').addEventListener('click',e=>{const el=e.target.closest('.varthumb');
  const row=el.closest('.variations');
  Promise.race([ensureVariationRow(row),new Promise(r=>setTimeout(r,1200))])
   .then(()=>{location.href=el.href})});
+// Add to Cart click (sample A): if the resolver has not run yet,
+// wait max 1.2s so an exact-color cart link can replace the
+// product-page fallback; then navigate. Modifier-clicks untouched.
+$('grid').addEventListener('click',e=>{const btn=e.target.closest('.btn.addcart');
+ if(!btn||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+ const card=btn.closest('.card');
+ if(!card||card.dataset.varResolved)return;
+ e.preventDefault();
+ const row=card.querySelector('.variations[data-product]');
+ Promise.race([ensureVariationRow(row),new Promise(r=>setTimeout(r,1200))])
+  .then(()=>{location.href=btn.href})});
 // Client throttle (Dec 29 2026 IP auto-block): max 30 beacons/min
 // from this browser, repeat clicks deduped, honeypot sent empty.
 // Server enforces the real limit (>60/min or >300/hr per IP = block).
