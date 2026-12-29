@@ -3727,6 +3727,17 @@ async function searchRulesAll() {
   if (error) { logDbError("search-rules", error); return null; }
   return data ?? [];
 }
+// Brand logo row (Mike Dec 29 2026): stored in search_rules as
+// kind='brandrow', term=brand name, value=position. Staff edits
+// order/list in search control; search page shows one row, no
+// scroll, only logos that fit — order decides which show first.
+// No saved row => page default 26 (fail open).
+const brandRowOf = (rows: any[] | null) => (rows ?? [])
+  .filter((r) => r.kind === "brandrow")
+  .sort((a, b) => (parseInt(a.value) || 0) - (parseInt(b.value) || 0))
+  .map((r) => r.term).filter(Boolean);
+const rulesOnly = (rows: any[] | null) => (rows ?? [])
+  .filter((r) => r.kind !== "brandrow");
 async function searchStockRow() {
   const { data, error } = await db.from("search_stock")
     .select("stock,product_count,variant_count,in_count,backorder_count,out_count,updated_at,updated_by,last_error,last_error_at")
@@ -3743,6 +3754,68 @@ const stockMeta = (row: any) => row ? {
 } : { stockUpdatedAt: null, stockBy: null, stockProducts: null,
   stockVariants: null, stockIn: null, stockBackorder: null, stockOut: null,
   stockError: null, stockErrorAt: null };
+
+// Popular chips (Mike Dec 29 2026 11:42 AM): top people searches,
+// last 30 days, for the search page chips. Normalized terms only;
+// a term qualifies with >=3 searches AND (results>0 on a search OR
+// a click) — no-result-only terms never become chips. Staff-blocked
+// terms excluded. Ranked by searches, clicks break/boost (score =
+// searches + clicks). Page uses them only when >=4 qualify, else
+// its fallback 8. Cached 10 min so search-config stays cheap.
+const TOP_TERM_MIN_SEARCHES = 3;
+const topTermNorm = (v: unknown) => clean(v, 80).toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+const TOP_TERM_DISPLAY: Record<string, string> = {
+  vista: "Vista", "car seat": "Car seat", liing: "Liing",
+  mamaroo: "MamaRoo", bugaboo: "Bugaboo", crib: "Crib",
+  dresser: "Dresser", minu: "Minu", uppababy: "UPPAbaby",
+  doona: "Doona", cybex: "Cybex", clek: "Clek", stokke: "Stokke",
+  "peg perego": "Peg-Perego", "maxi cosi": "Maxi-Cosi",
+  "high chair": "High chair", stroller: "Stroller",
+};
+const topTermDisplay = (t: string) => TOP_TERM_DISPLAY[t] ??
+  t.split(" ").map((w) => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
+function topSearchTerms(rows: any[], blocked: Set<string>) {
+  const m = new Map<string, { searches: number; clicks: number; hasResults: boolean }>();
+  for (const r of rows ?? []) {
+    const term = topTermNorm(r?.term);
+    if (term.length < 2 || term.length > 40 || term.split(" ").length > 5) continue;
+    if (blocked.has(term) || /^\d+$/.test(term)) continue;
+    const e = m.get(term) ?? { searches: 0, clicks: 0, hasResults: false };
+    if (r.kind === "search") {
+      e.searches++;
+      if (Number(r.result_count) > 0) e.hasResults = true;
+    } else if (r.kind === "click") e.clicks++;
+    else continue;
+    m.set(term, e);
+  }
+  return [...m.entries()]
+    .filter(([, e]) => e.searches >= TOP_TERM_MIN_SEARCHES &&
+      (e.hasResults || e.clicks > 0))
+    .map(([term, e]) => ({ term: topTermDisplay(term),
+      count: e.searches, clicks: e.clicks, score: e.searches + e.clicks }))
+    .sort((a, b) => b.score - a.score || b.count - a.count ||
+      a.term.localeCompare(b.term))
+    .slice(0, 8)
+    .map(({ term, count, clicks }) => ({ term, count, clicks }));
+}
+let topTermsCache: { at: number; terms: any[] } | null = null;
+async function searchTopTerms30d(rules: any[] | null) {
+  if (topTermsCache && Date.now() - topTermsCache.at < 10 * 60_000)
+    return topTermsCache.terms;
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString();
+  const { data, error } = await db.from("search_events")
+    .select("kind,term,result_count,created_at")
+    .gte("created_at", since).order("created_at", { ascending: false })
+    .limit(50000);
+  if (error) { logDbError("search-top-terms", error); return []; }
+  const blocked = new Set((rules ?? []).filter((r) => r.kind === "block")
+    .map((r) => topTermNorm(r.term)).filter(Boolean));
+  const terms = topSearchTerms(data ?? [], blocked);
+  topTermsCache = { at: Date.now(), terms };
+  return terms;
+}
 async function searchConfig(req: Request, b: any) {
   const rules = await searchRulesAll();
   const { data: cat } = await db.from("search_catalog")
@@ -3750,7 +3823,8 @@ async function searchConfig(req: Request, b: any) {
   const stockRow = await searchStockRow();
   const builtAt = Date.parse(clean(b.builtAt, 40)) || 0;
   const catAt = cat?.updated_at ? Date.parse(cat.updated_at) : 0;
-  return json(req, { ok: true, rules: rules ?? [],
+  return json(req, { ok: true, rules: rulesOnly(rules), brandRow: brandRowOf(rules),
+    topTerms: await searchTopTerms30d(rules),
     catalogUpdatedAt: cat?.updated_at ?? null,
     catalogCount: cat?.product_count ?? null,
     // Only ship the big catalog when it beats the baked-in one.
@@ -3768,7 +3842,7 @@ async function staffSearchRules(req: Request, b: any) {
   const { data: cat } = await db.from("search_catalog")
     .select("product_count,updated_at,updated_by").eq("id", 1).maybeSingle();
   const stockRow = await searchStockRow();
-  return json(req, { ok: true, rules,
+  return json(req, { ok: true, rules: rulesOnly(rules), brandRow: brandRowOf(rules),
     catalogUpdatedAt: cat?.updated_at ?? null,
     catalogCount: cat?.product_count ?? null,
     catalogBy: cat?.updated_by ?? null, ...stockMeta(stockRow) });
@@ -3790,7 +3864,8 @@ async function staffSearchRulesSave(req: Request, b: any, ip: string) {
     rows.push({ kind, term, value, created_by: staff.name,
       updated_at: new Date().toISOString() });
   }
-  const { error: delErr } = await db.from("search_rules").delete().neq("term", "");
+  const { error: delErr } = await db.from("search_rules").delete()
+    .in("kind", ["pin", "synonym", "block"]); // keep brandrow rows
   if (delErr) { logDbError("search-rules-save", delErr);
     return fail(req, "Save failed. Run the search rules SQL first.", 500); }
   if (rows.length) {
@@ -3801,6 +3876,33 @@ async function staffSearchRulesSave(req: Request, b: any, ip: string) {
   await audit("staff-search-rules-save", `search-rules:${ip}`,
     { by: staff.name, rules: rows.length });
   return json(req, { ok: true, rules: rows.map(({kind,term,value}) => ({kind,term,value})) });
+}
+async function staffSearchBrandRowSave(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  if (!Array.isArray(b.brandRow) || b.brandRow.length < 1 || b.brandRow.length > 60)
+    return fail(req, "Keep at least 1 brand logo (max 60).", 400);
+  const names: string[] = []; const seen = new Set<string>();
+  for (const x of b.brandRow) {
+    const name = clean(x, 80).trim();
+    const k = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!name || !k || seen.has(k)) continue;
+    seen.add(k); names.push(name);
+  }
+  if (!names.length) return fail(req, "Keep at least 1 brand logo.", 400);
+  const { error: delErr } = await db.from("search_rules").delete()
+    .eq("kind", "brandrow");
+  if (delErr) { logDbError("search-brandrow-save", delErr);
+    return fail(req, "Save failed. Run the brand row SQL first.", 500); }
+  const rows = names.map((term, i) => ({ kind: "brandrow", term,
+    value: String(i), created_by: staff.name,
+    updated_at: new Date().toISOString() }));
+  const { error } = await db.from("search_rules").insert(rows);
+  if (error) { logDbError("search-brandrow-save", error);
+    return fail(req, "Save failed. Run the brand row SQL first.", 500); }
+  await audit("staff-search-brandrow-save", `search-brandrow:${ip}`,
+    { by: staff.name, brands: names.length });
+  return json(req, { ok: true, brandRow: names });
 }
 function feedText(xml: string, tag: string): string {
   const m = xml.match(new RegExp(`<(?:[a-z]+:)?${tag}>([\\s\\S]*?)</(?:[a-z]+:)?${tag}>`));
@@ -8405,6 +8507,7 @@ Deno.serve(async (req: Request) => {
       case "search-config": return await searchConfig(req, b);
       case "staff-search-rules": return await staffSearchRules(req, b);
       case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
+      case "staff-search-brandrow-save": return await staffSearchBrandRowSave(req, b, ip);
       case "staff-search-update-now": return await staffSearchUpdateNow(req, b, ip);
       case "staff-search-stock-update": return await staffSearchStockUpdate(req, b, ip);
       case "staff-logout": return await staffLogout(req, b);
