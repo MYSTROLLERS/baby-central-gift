@@ -78,12 +78,40 @@ function pinNote(query){const q=fixQuery(query);const pin=PINS.find(x=>x.q.inclu
   function money(n) { return "$" + Number(n).toLocaleString("en-US",
     { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
 
-  // Hide SiteSearch360 overlay only (never the input itself).
+  // Hide SiteSearch360 overlays only (never header/input/form itself).
+  // Root cause Dec 29 double overlay: SS360 suggestions live in
+  // #unibox-suggest-box.unibox (unibox plugin), not .ss360-suggests
+  // (that is the results layer) — old CSS missed it, so its
+  // "Show all results" + close x peeked around our dropdown.
+  var INPUT_SEL = "header input[type='search'],header input[name='q']," +
+    "header input[role='combobox'],input[placeholder='Search Here']," +
+    "form[action*='/search'] input:not([type='hidden'])," +
+    "input[placeholder*='Search' i]:not([type='hidden'])";
+  var SS360_SAFE = "#unibox-suggest-box,.unibox,#ss360-layer,.ss360-layer," +
+    ".ss360-suggests,.ss360-overlay,.ss360-search-results," +
+    // Exact live DOM Dec 29: header combobox sibling listbox +
+    // SS360 results dialog. Own #bc-sug listbox has no such
+    // aria-label and is explicitly excluded/protected.
+    "header [role='listbox'][aria-label='Search Suggestions']," +
+    "[role='listbox'][aria-label='Search Suggestions']:not(#bc-sug)," +
+    "dialog[aria-label='Search Results']," +
+    "[role='dialog'][aria-label='Search Results']";
+  var SS360_BROAD = "[id*='unibox-'],[class*='unibox__'],[class*='unibox-']," +
+    "[id*='ss360-'],[class*='ss360-suggest'],[class*='ss360-overlay']," +
+    "[class*='ss360-layer'],[class*='ss360-result'],[class*='ss360-search']," +
+    "[class*='ss360-n-'],[data-ss360]";
+  var SS360_HIDE = "display:none!important;visibility:hidden!important;" +
+    "opacity:0!important;pointer-events:none!important;z-index:-1!important";
   var css = document.createElement("style");
   css.id = "bc-search-widget-css";
   css.textContent =
-    ".ss360-suggests,.ss360-overlay,#ss360-layer,[class*='ss360-suggest']," +
-    "[class*='ss360-overlay'],[id*='ss360-layer'],.ss360-search-results{display:none!important}" +
+    SS360_SAFE + "{" + SS360_HIDE + "}" +
+    // Broad nets, guarded: never input/form/header, never an
+    // ancestor of a search input (:has rule separate so old
+    // browsers still get the safe rule above).
+    SS360_BROAD.split(",").map(function (s) {
+      return s + ":not(input):not(form):not(header):not(:has(input))";
+    }).join(",") + "{" + SS360_HIDE + "}" +
     "#bc-sug{position:fixed;z-index:2147483000;background:#fff;border:1px solid #ddd;" +
     "border-radius:16px;box-shadow:0 14px 34px rgba(0,0,0,.2);overflow-y:auto;" +
     "max-height:70vh;display:none;font-family:inherit}" +
@@ -101,6 +129,90 @@ function pinNote(query){const q=fixQuery(query);const pin=PINS.find(x=>x.q.inclu
   box.setAttribute("role", "listbox");
   document.body.appendChild(box);
   var currentInput = null, activeIdx = -1, slowDown = false;
+
+  // Remove/hide SS360 nodes as they appear. Guard: never touch our
+  // box, an input/form/header, or any ancestor containing our
+  // attached header search input.
+  function ss360Protected(el) {
+    if (!el || el === box || box.contains(el)) return true;
+    if (/^(INPUT|FORM|HEADER|BODY|HTML)$/.test(el.tagName || "")) return true;
+    return !!(el.querySelector &&
+      el.querySelector("input[data-bc-search],header input"));
+  }
+  function killSS360() {
+    try {
+      document.querySelectorAll(SS360_SAFE + "," + SS360_BROAD)
+        .forEach(function (el) {
+          if (ss360Protected(el)) return;
+          var removable = el.id === "unibox-suggest-box" ||
+            el.id === "ss360-layer" ||
+            el.getAttribute("aria-label") === "Search Suggestions" ||
+            el.getAttribute("aria-label") === "Search Results" ||
+            (el.classList && (el.classList.contains("unibox") ||
+              el.classList.contains("ss360-suggests") ||
+              el.classList.contains("ss360-overlay")));
+          if (removable && el.remove) {
+            if (el.tagName === "DIALOG" && el.open && el.close) {
+              try { el.close(); } catch (e) {}
+            }
+            el.remove(); return;
+          }
+          if (el.getAttribute("aria-hidden") !== "true")
+            el.setAttribute("aria-hidden", "true");
+          if (el.style.display === "none") return;
+          ["display", "visibility", "opacity", "pointer-events", "z-index"]
+            .forEach(function (prop) {
+              el.style.setProperty(prop,
+                prop === "display" ? "none" :
+                prop === "visibility" ? "hidden" :
+                prop === "pointer-events" ? "none" : prop === "opacity" ? "0" : "-1",
+                "important");
+            });
+        });
+      // Fallback: standalone SS360 "Show all results" link/button
+      // peeking out (its container should already be gone above).
+      document.querySelectorAll("a,button").forEach(function (el) {
+        if (box.contains(el)) return;
+        if (/^show all results/i.test((el.textContent || "").trim()) &&
+            !ss360Protected(el)) {
+          if (el.style.display !== "none")
+            el.style.setProperty("display", "none", "important");
+          var p = el.parentElement;
+          if (p && p.style.display !== "none" && !ss360Protected(p) &&
+              (p.textContent || "").trim().length < 80)
+            p.style.setProperty("display", "none", "important");
+        }
+      });
+      document.querySelectorAll("input[data-bc-search]").forEach(function (inp) {
+        var owns = inp.getAttribute("aria-owns") || "";
+        if (/unibox|ss360/i.test(owns)) inp.removeAttribute("aria-owns");
+        var controls = inp.getAttribute("aria-controls") || "";
+        if (controls && controls !== "bc-sug" &&
+            !document.getElementById(controls))
+          inp.removeAttribute("aria-controls");
+      });
+    } catch (e) {}
+  }
+  var killTimer = null, killObserver = null;
+  function scheduleKill() {
+    if (killTimer) return;
+    killTimer = setTimeout(function () {
+      killTimer = null;
+      if (killObserver) killObserver.disconnect();
+      killSS360();
+      if (killObserver)
+        killObserver.observe(document.documentElement,
+          { childList: true, subtree: true, attributes: true,
+            attributeFilter: ["class", "style", "hidden"] });
+    }, 30);
+  }
+  if (window.MutationObserver) {
+    killObserver = new MutationObserver(scheduleKill);
+    killObserver.observe(document.documentElement,
+      { childList: true, subtree: true, attributes: true,
+        attributeFilter: ["class", "style", "hidden"] });
+  }
+  killSS360();
 
   // Analytics beacon: anonymous, throttled, honeypot empty.
   // 429 (IP auto-block) = stop beaconing, friendly slow-down note.
@@ -143,6 +255,7 @@ function pinNote(query){const q=fixQuery(query);const pin=PINS.find(x=>x.q.inclu
     box.style.top = (r.bottom + 6) + "px";
   }
   function render(input) {
+    killSS360();
     currentInput = input;
     var q = input.value.trim();
     if (q.length < 2) { hide(); return; }
@@ -199,10 +312,8 @@ function pinNote(query){const q=fixQuery(query);const pin=PINS.find(x=>x.q.inclu
     if (input.value.trim().length >= 2 && document.activeElement === input) render(input);
   }
   function findInputs() {
-    var sel = "header input[type='search'],header input[name='q']," +
-      "form[action*='/search'] input:not([type='hidden'])," +
-      "input[placeholder*='Search' i]:not([type='hidden'])";
-    document.querySelectorAll(sel).forEach(attach);
+    document.querySelectorAll(INPUT_SEL).forEach(attach);
+    killSS360();
   }
   box.addEventListener("click", function (e) {
     var a = e.target.closest ? e.target.closest("a") : null;
