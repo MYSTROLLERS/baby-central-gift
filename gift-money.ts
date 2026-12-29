@@ -3559,6 +3559,46 @@ async function searchEvent(req: Request, b: any, ip: string) {
   logDbError("search-event", error);
   return json(req, { ok: true });
 }
+// Variation deep link (Mike Dec 29 2026): search thumb click goes
+// straight to that color. Lightspeed selects a variant with
+// product.html?id=<variantId>. Feed additional images carry only a
+// CDN file id, so match that file id against each variant's
+// featured image id from product ?format=json (same source the
+// kiosk product-variants action uses), cached 6h per product.
+// No match (lifestyle/dimension extra) => variantId null, plain
+// product URL; the search page falls back gracefully.
+const searchVariantCache = new Map<string, { at: number; vars: any[] }>();
+async function searchVariantResolve(req: Request, b: any, ip: string) {
+  let u: URL;
+  try { u = new URL(clean(b.url, 500)); } catch { return fail(req, GENERIC, 400); }
+  if (!/(^|\.)mystrollers\.com$/.test(u.hostname) || !u.pathname.endsWith(".html"))
+    return fail(req, GENERIC, 400);
+  const fileId = (clean(b.image, 500).match(/\/files\/(\d+)\//) || [])[1] || "";
+  const key = u.origin + u.pathname;
+  let hit = searchVariantCache.get(key);
+  if (!hit || Date.now() - hit.at >= 6 * 3600_000) {
+    if (await rateLimited(`search-variant:${ip}`, 120))
+      return fail(req, "Too many tries. Please slow down.", 429);
+    await audit("search-variant-resolve", `search-variant:${ip}`, { url: key });
+    const r = await fetch(key + "?format=json",
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) })
+      .catch(() => null);
+    if (!r?.ok) return json(req, { ok: true, variantId: null, url: key });
+    const prod = (await r.json().catch(() => ({})))?.product;
+    const rawVars = (prod?.variants && typeof prod.variants === "object")
+      ? Object.values(prod.variants) as any[] : [];
+    hit = { at: Date.now(), vars: rawVars.map((v: any) => ({
+      variantId: String(v.id), label: clean(v.title, 160),
+      imageId: v.image ? String(v.image) : "",
+    })) };
+    searchVariantCache.set(key, hit);
+  }
+  const v = fileId ? hit.vars.find((x) => x.imageId === fileId) : undefined;
+  return json(req, v
+    ? { ok: true, variantId: v.variantId, label: v.label,
+        url: `${key}?id=${encodeURIComponent(v.variantId)}` }
+    : { ok: true, variantId: null, url: key });
+}
 async function staffSearchAnalytics(req: Request, b: any) {
   const staff = await staffAuth(b);
   if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
@@ -8009,6 +8049,7 @@ Deno.serve(async (req: Request) => {
       case "funnel-event": return await funnelEvent(req, b, ip);
       case "staff-funnel": return await staffFunnel(req, b);
       case "search-event": return await searchEvent(req, b, ip);
+      case "search-variant-resolve": return await searchVariantResolve(req, b, ip);
       case "staff-search-analytics": return await staffSearchAnalytics(req, b);
       case "staff-search-unblock": return await staffSearchUnblock(req, b);
       case "staff-logout": return await staffLogout(req, b);
