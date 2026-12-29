@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Baby Central Search Analytics — Staff</title>
+<title>Baby Central Search Control — Staff</title>
 <style>*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#222;background:repeating-linear-gradient(90deg,#ffd6e7 0 26px,#cfe8ff 26px 52px,#fff3b0 52px 78px,#d8f3dc 78px 104px)}
 .wrap{max-width:900px;margin:0 auto;background:#fff;min-height:100vh;padding:20px 16px 40px;box-shadow:0 0 24px rgba(0,0,0,.15)}
 h1{margin:0 0 4px;font-size:28px}h1 span{color:#e75480}.sub{color:#555}
@@ -11,10 +11,32 @@ h1{margin:0 0 4px;font-size:28px}h1 span{color:#e75480}.sub{color:#555}
 h2{margin:26px 0 8px;font-size:19px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #f0f0f0;text-align:left}
 .bar{height:14px;background:#f18500;border-radius:7px;min-width:2px}
 #msg{background:#fff8db;border:1px solid #f0d36b;border-radius:12px;padding:12px;display:none}
-a{color:#d96c00;font-weight:700}</style></head><body><div class="wrap">
+a{color:#d96c00;font-weight:700}
+.ctl{border:2px solid #f3b6cb;border-radius:18px;padding:16px;margin:18px 0;background:#fff}
+.ctl h2{margin-top:4px}.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+input{flex:1;min-width:140px;padding:11px;border:1px solid #ddd;border-radius:12px;font-size:15px}
+.btn{border:0;border-radius:999px;padding:11px 18px;font-weight:800;cursor:pointer;background:#f18500;color:#fff}
+.btn.black{background:#111}.btn.pink{background:#ffd6e7;color:#222}
+.rule{display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #f0f0f0}
+.rule span{flex:1}.rule button{border:0;background:#ffe1e1;border-radius:999px;padding:6px 12px;font-weight:700;cursor:pointer}</style></head><body><div class="wrap">
 <h1>Search <span>Analytics</span></h1>
 <p class="sub">What customers search on Baby Central. Counts only — no names, emails or IPs stored.</p>
 <div id="msg"></div>
+
+<div class="ctl"><h2>🔎 Search control</h2>
+<p class="sub">Pin a product first for a word, add a synonym, or block a word/product from search. Save, then it works on search page + header dropdown.</p>
+<h2>📌 Pin product to search word</h2>
+<div class="row"><input id="pinTerm" placeholder="Word — e.g. vista"><input id="pinValue" placeholder="Product name or link — e.g. Vista V3 Stroller"><button class="btn pink" onclick="addRule('pin')">Add pin</button></div>
+<h2>🔁 Synonym word = word</h2>
+<div class="row"><input id="synTerm" placeholder="Customer word — e.g. pushchair"><input id="synValue" placeholder="Means — e.g. stroller"><button class="btn pink" onclick="addRule('synonym')">Add synonym</button></div>
+<h2>🚫 Block word / product</h2>
+<div class="row"><input id="blockTerm" placeholder="Block from search — e.g. closeout"><button class="btn pink" onclick="addRule('block')">Add block</button></div>
+<div id="rules"></div>
+<div class="row"><button class="btn black" onclick="saveRules()">💾 Save search rules</button><span id="ruleMsg" class="sub"></span></div>
+<h2>🔄 Catalog update</h2>
+<p class="sub" id="catMeta">Last manual update: —</p>
+<div class="row"><button class="btn" id="updateBtn" onclick="updateNow()">Update Now — current feed</button><span id="updateMsg" class="sub"></span></div>
+<p class="sub">Also updates automatically every hour. Blocked IPs + Unblock are below.</p></div>
 <div class="tabs">
 <button class="tab on" data-range="today">Today</button>
 <button class="tab" data-range="week">This week</button>
@@ -63,6 +85,41 @@ async function unblock(ipHash){
   if(d.ok){showMsg("Unblocked ✓");load()}else showMsg(esc(d.error||d.message||"Unblock failed."))
  }catch(e){showMsg("Could not unblock. Check connection.")}
 }
+
+let RULES=[];
+function renderRules(){
+ const label={pin:"📌 Pin",synonym:"🔁 Synonym",block:"🚫 Block"};
+ document.getElementById("rules").innerHTML=RULES.length?RULES.map((r,i)=>
+  `<div class="rule"><span><b>${label[r.kind]||r.kind}:</b> ${esc(r.term)}${r.value?" → "+esc(r.value):""}</span><button onclick="RULES.splice(${i},1);renderRules()">Remove</button></div>`).join("")
+  :'<p class="sub">No staff rules yet. Built-in pins (vista, mamaroo, liing…) still work.</p>';
+}
+function addRule(kind){
+ const term=document.getElementById(kind==="pin"?"pinTerm":kind==="synonym"?"synTerm":"blockTerm").value.trim().toLowerCase();
+ const value=kind==="block"?"":document.getElementById(kind==="pin"?"pinValue":"synValue").value.trim();
+ if(!term||(kind!=="block"&&!value)){document.getElementById("ruleMsg").textContent="Fill both boxes first.";return}
+ RULES.push({kind,term,value});renderRules();
+ document.getElementById("ruleMsg").textContent="Added — tap Save.";
+}
+async function api(body){const s=session();if(!s||!s.staffToken)throw new Error("Staff sign-in needed.");
+ const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({...body,staffToken:s.staffToken})});return r.json()}
+function catMeta(d){document.getElementById("catMeta").textContent=d&&d.catalogUpdatedAt?
+ `Last manual update: ${new Date(d.catalogUpdatedAt).toLocaleString()} · ${d.catalogCount} products${d.catalogBy?" · by "+d.catalogBy:""}`:
+ "Last manual update: never — hourly automatic update is running."}
+async function loadRules(){try{const d=await api({action:"staff-search-rules"});
+ if(d.ok){RULES=d.rules||[];renderRules();catMeta(d)}
+ else document.getElementById("ruleMsg").textContent=d.error||"Search control not set up yet.";
+}catch(e){document.getElementById("ruleMsg").textContent="Staff sign-in needed."}}
+async function saveRules(){try{const d=await api({action:"staff-search-rules-save",rules:RULES});
+ document.getElementById("ruleMsg").textContent=d.ok?"Saved ✓ Live on search now.":(d.error||"Save failed.");
+ if(d.ok){RULES=d.rules;renderRules()}}catch(e){document.getElementById("ruleMsg").textContent="Save failed. Check connection."}}
+async function updateNow(){const b=document.getElementById("updateBtn");b.disabled=true;
+ document.getElementById("updateMsg").textContent="Updating from current feed…";
+ try{const d=await api({action:"staff-search-update-now"});
+  document.getElementById("updateMsg").textContent=d.ok?`Done ✓ ${d.catalogCount} products live now.`:(d.error||"Update failed.");
+  if(d.ok)catMeta(d);
+ }catch(e){document.getElementById("updateMsg").textContent="Update failed. Check connection."}
+ b.disabled=false}
 async function load(){
  const s=session();
  if(!s||!s.staffToken){showMsg('Staff sign-in needed. <a href="staff.html">Log in on Staff page</a> first, then come back here.');return}
@@ -83,5 +140,5 @@ if(new URLSearchParams(location.search).get("sample")==="1"){
   perDay:[{day:"Mon",count:80},{day:"Tue",count:96},{day:"Wed",count:74}]});
  DATA={today:mk(96,41,9),week:mk(612,260,54),month:mk(2400,1010,210),
  blockedCount:1,blocked:[{id:"a1b2c3d4e5",ipHash:"a1b2c3d4e5",reason:">60 search events in 1 minute",hits:412,blockCount:1,blockedUntil:new Date(Date.now()+86400000).toISOString()}]}; render();
-} else load();
+} else {load();loadRules()} renderRules();
 </script></body></html>
