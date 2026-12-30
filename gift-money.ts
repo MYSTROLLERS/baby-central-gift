@@ -103,6 +103,13 @@ const ALLOWED_ORIGINS = Array.from(new Set([
   // Own product page (Mike Dec 29, 2026): variant resolver + true
   // stock (search-config) must work from product.mystrollers.com.
   "https://product.mystrollers.com",
+  // Category variation thumbs (Mike Dec 30, 2026): the resolver is
+  // called from Lightspeed category pages on www.mystrollers.com
+  // (apex too). Without these, CORS blocked the response and the
+  // variation row stayed blank even though the resolver returned
+  // variants (verified Dec 30: www origin got ACAO github.io).
+  "https://www.mystrollers.com",
+  "https://mystrollers.com",
 ]));
 function giftPageUrl(req: Request): string {
   const origin = (req.headers.get("origin") ?? "").replace(/\/+$/, "");
@@ -114,6 +121,8 @@ function giftPageUrl(req: Request): string {
   if (origin && origin !== "https://app.mystrollers.com" &&
       origin !== "https://search.mystrollers.com" &&
       origin !== "https://product.mystrollers.com" &&
+      origin !== "https://www.mystrollers.com" &&
+      origin !== "https://mystrollers.com" &&
       ALLOWED_ORIGINS.includes(origin)) {
     return `${origin}/`;
   }
@@ -124,7 +133,7 @@ function giftPageUrl(req: Request): string {
   }
   return TEMP_GIFT_PAGE_URL;
 }
-const MIN_CENTS = Math.max(100, Number(env("GIFT_MIN_CENTS")) || 1000);   // $10
+const MIN_CENTS = Math.max(100, Number(env("GIFT_MIN_CENTS")) || 1500);   // $15 (Mike Dec 30, 2026)
 const MAX_CENTS = Math.min(200000, Number(env("GIFT_MAX_CENTS")) || 100000); // $1,000
 // Text provider: ikeono | twilio | manual (default manual = staff queue,
 // nothing breaks before a provider is connected).
