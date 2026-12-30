@@ -3,6 +3,8 @@
    slug is not in catalog (DOM name/price/image fallback), every
    card instance gets a box (no slug dedupe), per-card errors are
    isolated and retried, MutationObserver always installed.
+   Card detection is main-content only: product links in the
+   header/nav/mini-cart/search dropdown/footer are never cards.
    Oval ADD TO CART / pink registry / NO Compare baked in
    (Mike Dec 30) so entry 49 oval patch is redundant but harmless.
    Category/brand/collection cards only. Wishlist heart, zoom.
@@ -63,11 +65,22 @@
     return (product && product[3]) || '';
   }
   function productPageUrl(slug) { return 'https://product.mystrollers.com/' + slug + '.html'; }
+  /* Never a category card: site chrome that can carry product links
+     (menu/featured item, mini-cart drawer, header search dropdown). */
+  var EXCLUDED_ZONE = 'header,footer,nav,[role="banner"],[role="navigation"],' +
+    '[role="contentinfo"],.header,.site-header,.main-header,#header,' +
+    '.footer,.site-footer,#footer,.mini-cart,.minicart,.cart-drawer,' +
+    '.drawer-cart,.search-dropdown,.search-results,[class*="mini-cart"],' +
+    '[class*="cart-drawer"],[class*="search-dropdown"]';
+  function inExcludedZone(el) {
+    return !!(el && el.closest && el.closest(EXCLUDED_ZONE));
+  }
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { slugFromHref: slugFromHref, isListingPath: isListingPath,
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
-      exactVariant: exactVariant, variantImg: variantImg, productPageUrl: productPageUrl };
+      exactVariant: exactVariant, variantImg: variantImg, productPageUrl: productPageUrl,
+      EXCLUDED_ZONE: EXCLUDED_ZONE, inExcludedZone: inExcludedZone };
   }
   if (typeof document === 'undefined') return;
   if (window.__bcCategoryButtons) return;
@@ -158,14 +171,18 @@
     return Object.keys(set);
   }
   function cardRoot(anchor, slug) {
+    if (inExcludedZone(anchor)) return null;
     var known = anchor.closest && anchor.closest(
-      '.product,.product-item,.product-block,.product-card,.grid-product,.item,[class*="product-"]');
-    if (known && known !== document.body && distinctSlugs(known).length === 1 &&
-        known.querySelector('img')) return known;
+      '.product,.product-item,.product-block,.product-card,.grid-product,' +
+      '.product-grid-item,.collection-product');
+    if (known && known !== document.body && !inExcludedZone(known) &&
+        distinctSlugs(known).length === 1 && known.querySelector('img')) return known;
     var el = anchor, best = null;
     for (var i = 0; i < 9 && el && el !== document.body; i++) {
       el = el.parentElement;
-      if (!el || el === document.body || el.tagName === 'MAIN') break;
+      if (!el || el === document.body || el.tagName === 'MAIN' ||
+          inExcludedZone(el) ||
+          (el.querySelector && el.querySelector('main,[role="main"]'))) break;
       var slugs = distinctSlugs(el);
       if (slugs.length > 1) break;
       if (slugs.length === 1 && slugs[0] === slug && el.querySelector('img')) best = el;
@@ -246,6 +263,7 @@
       (img && (img.currentSrc || img.src)) || '', '', '', '', '', '', '', '', ''];
   }
   function enhance(root, slug) {
+    if (inExcludedZone(root)) return;
     if (root.dataset.bcCatButtons) return;
     if (root.querySelector('.bc-cat-actions')) { root.dataset.bcCatButtons = '1'; return; }
     var p = bySlug[slug] || domProduct(root, slug);
@@ -329,11 +347,25 @@
     resolveVariants([slug]).then(paintRegistry);
   }
 
+  function listingAnchors() {
+    /* Cards live in main content. Only fall back to the whole page
+       when main carries no product links (theme without a real main);
+       excluded-zone checks below still protect header/footer then. */
+    var main = document.querySelector('main,[role="main"]');
+    if (main) {
+      var inMain = main.querySelectorAll('a[href]');
+      for (var i = 0; i < inMain.length; i++) {
+        if (slugFromHref(inMain[i].href) && !inExcludedZone(inMain[i])) return inMain;
+      }
+    }
+    return document.querySelectorAll('a[href]');
+  }
   function scan() {
     if (!bySlug) bySlug = {};
     css();
-    var anchors = document.querySelectorAll('a[href]');
+    var anchors = listingAnchors();
     for (var i = 0; i < anchors.length; i++) {
+      if (inExcludedZone(anchors[i])) continue;
       var slug = slugFromHref(anchors[i].href);
       if (!slug) continue;
       try {
