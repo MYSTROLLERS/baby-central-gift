@@ -39,7 +39,14 @@
 //     registrySeats, furnitureSeats}  (future bookings only; legacy,
 //     syncs the types table seat groups)
 //   staff-type-save {staffToken, id?, label, minutes, seats,
-//     showToCustomers, blurb}  (add/edit appointment types)
+//     showToCustomers, blurb, noticeHours}  (add/edit types;
+//     noticeHours = minimum hours ahead customers must book)
+//   Staff override (Mike Dec 30): staff-add / staff-reschedule /
+//   availability with a valid staffToken + override:true may book
+//   inside the notice window, during Mincha/blocked times, after
+//   closing, and past full seats (double-book). Customer paths
+//   never accept override. SQL first:
+//   sql/appointments-override-notice-fix.sql
 //   staff-buffer-settings {staffToken, bufferMinutes}
 //     (break after each appointment, default 0; future bookings)
 //   staff-block-rule-save {staffToken, id?, label, repeat, startDate,
@@ -140,22 +147,23 @@ const ALLOWED_ORIGINS = (env("APPT_ALLOWED_ORIGINS") ||
 // Types are staff-editable (Mike Dec 28) in appointment_types; these
 // defaults seed/fall back only if the table is empty (pre-SQL).
 type ApptType = { id: string; label: string; minutes: number; blurb: string;
-  seats: number; seatGroup: string; showToCustomers: boolean; sortOrder: number };
+  seats: number; seatGroup: string; showToCustomers: boolean; sortOrder: number;
+  noticeHours: number };
 const DEFAULT_TYPES: ApptType[] = [
   { id: "layette-90", label: "Layette Clothing — 1 Hr 30 Min (1 gender)", minutes: 90,
-    seats: 1, seatGroup: "layette", showToCustomers: true, sortOrder: 10,
+    seats: 1, seatGroup: "layette", showToCustomers: true, sortOrder: 10, noticeHours: 4,
     blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
   { id: "layette-180", label: "Layette Clothing — 3 Hr (2 genders)", minutes: 180,
-    seats: 1, seatGroup: "layette", showToCustomers: true, sortOrder: 20,
+    seats: 1, seatGroup: "layette", showToCustomers: true, sortOrder: 20, noticeHours: 4,
     blurb: "In-person layette appointment at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223." },
   { id: "gear", label: "Gear Consult — 1 Hr", minutes: 60, seats: 2,
-    seatGroup: "gear", showToCustomers: true, sortOrder: 30,
+    seatGroup: "gear", showToCustomers: true, sortOrder: 30, noticeHours: 4,
     blurb: "Strollers, car seats and gear, in person at Baby Central." },
   { id: "registry", label: "Registry Consult — 1 Hr", minutes: 60, seats: 2,
-    seatGroup: "registry", showToCustomers: true, sortOrder: 40,
+    seatGroup: "registry", showToCustomers: true, sortOrder: 40, noticeHours: 4,
     blurb: "Build your baby registry with us in person at Baby Central." },
   { id: "furniture", label: "Furniture Consult — 1 Hr", minutes: 60, seats: 2,
-    seatGroup: "furniture", showToCustomers: true, sortOrder: 50,
+    seatGroup: "furniture", showToCustomers: true, sortOrder: 50, noticeHours: 4,
     blurb: "Nursery furniture, in person at Baby Central." },
 ];
 type SeatGroup = "layette" | "gear" | "registry" | "furniture";
@@ -179,7 +187,10 @@ const HOURS: Record<number, [number, number] | null> = {
 const TZ = "America/New_York";
 const SLOT_STEP_MIN = 30;
 const BUFFER_DEFAULT_MIN = 0;   // Mike Dec 28: default no buffer
-const MIN_NOTICE_MS = 4 * 3600_000;   // book at least 4 hours ahead
+const NOTICE_DEFAULT_HOURS = 4;  // per-type, staff-editable (Mike Dec 30)
+const validNoticeHours = (v: unknown) =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 168 &&
+  Math.abs(v * 4 - Math.round(v * 4)) < 1e-9;  // quarter hours, 0-168
 const MAX_AHEAD_DAYS = 60;
 // Mincha defaults: block sunset-20min for 40 minutes, every day
 // (Mike Dec 24). Staff-editable in appointment_settings; these are the
@@ -211,7 +222,7 @@ const db = createClient(SUPABASE_URL, SERVICE_KEY, {
 const typeView = (t: ApptType) => ({ id: t.id, label: t.label,
   minutes: t.minutes, blurb: t.blurb, seats: t.seats,
   seatGroup: t.seatGroup, showToCustomers: t.showToCustomers,
-  sortOrder: t.sortOrder });
+  sortOrder: t.sortOrder, noticeHours: t.noticeHours });
 const typeMap = (types: ApptType[]) =>
   new Map(types.map((t) => [t.id, t]));
 // Name as booked first (snapshot), then current type name, then the
@@ -240,7 +251,7 @@ async function getTypes(force = false): Promise<ApptType[] | null> {
   if (!force && typesCache && Date.now() - typesCache.at < 10_000)
     return typesCache.value;
   const { data, error } = await db.from("appointment_types")
-    .select("id,label,blurb,minutes,seats,seat_group,show_to_customers,sort_order")
+    .select("*")  // * so notice_hours is optional until its SQL runs
     .order("sort_order", { ascending: true })
     .order("label", { ascending: true }).limit(100);
   if (error) {
@@ -261,7 +272,9 @@ async function getTypes(force = false): Promise<ApptType[] | null> {
     value = data.map((r: any) => ({ id: r.id, label: r.label,
       minutes: r.minutes, blurb: r.blurb ?? "", seats: r.seats,
       seatGroup: r.seat_group, showToCustomers: r.show_to_customers !== false,
-      sortOrder: r.sort_order ?? 100 }))
+      sortOrder: r.sort_order ?? 100,
+      noticeHours: validNoticeHours(Number(r.notice_hours))
+        ? Number(r.notice_hours) : NOTICE_DEFAULT_HOURS }))
       .filter((t: ApptType) => t.id && t.label &&
         Number.isInteger(t.minutes) && t.minutes >= 15 && t.minutes <= 480 &&
         Number.isInteger(t.seats) && t.seats >= 1 && t.seats <= 10 &&
@@ -542,13 +555,15 @@ function seatAvailability(rows: BusyRow[], type: ApptType, sMs: number,
   // Staff block rows are exclusive for every service.
   if (rows.some((r) => r.status === "blocked" &&
       sMs < r.busyUntilMs && busyUntilMs > r.startMs))
-    return { ok: false, seatsLeft: 0, seatsTotal };
+    return { ok: false, seatsLeft: 0, seatsTotal, blockedRow: true };
   const seatsLeft = seatsTotal - maxConcurrent(rows, group, sMs, busyUntilMs, staffBackToBack);
-  return { ok: seatsLeft > 0, seatsLeft: Math.max(0, seatsLeft), seatsTotal };
+  return { ok: seatsLeft > 0, seatsLeft: Math.max(0, seatsLeft), seatsTotal,
+    blockedRow: false };
 }
 async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
     staffBackToBack = false,
-    opts: { allowHidden?: boolean; durationMinutes?: number } = {}) {
+    opts: { allowHidden?: boolean; durationMinutes?: number;
+      override?: boolean } = {}) {
   const types = await getTypes();
   const type = types ? typeMap(types).get(typeId) : undefined;
   if (!type || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
@@ -577,12 +592,17 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
   // existing booking's buffer ends (ends 1:00 + 15 buffer -> a
   // 1:15 PM start is offered, not only the next grid time 1:30).
   const starts = new Set<number>();
-  for (let start = hours[0]; start + minutes <= hours[1]; start += SLOT_STEP_MIN)
+  // Override also offers starts that end after closing (Mike Dec 30).
+  for (let start = hours[0];
+      opts.override ? start < hours[1] : start + minutes <= hours[1];
+      start += SLOT_STEP_MIN)
     starts.add(start);
   for (const r of busy) {
     if (r.status !== "booked" || r.busyUntilMs <= r.endsMs) continue;
     const start = Math.round((r.busyUntilMs - nyWallToUtc(dateStr, 0)) / 60_000);
-    if (start >= hours[0] && start + minutes <= hours[1]) starts.add(start);
+    if (start >= hours[0] &&
+        (opts.override ? start < hours[1] : start + minutes <= hours[1]))
+      starts.add(start);
   }
   for (const start of [...starts].sort((a, b) => a - b)) {
     const sMs = nyWallToUtc(dateStr, start);
@@ -590,18 +610,38 @@ async function slotsFor(dateStr: string, typeId: string, excludeId?: string,
     // back-to-back for everyone, Mike Dec 28 — Dec 30 Layette ends
     // 1:00 PM, next 3 hr starts 1:00 PM, customer page too).
     const busyUntil = sMs + (minutes + settings.bufferMinutes) * 60_000;
-    if (sMs < now + MIN_NOTICE_MS) continue;
+    const reasons: string[] = [];
+    let level = "";
+    if (sMs <= now) continue;  // never offer a past start, even override
+    if (sMs < now + type.noticeHours * 3600_000) {
+      reasons.push(`Less than ${type.noticeHours} hours from now`); level = "warn";
+    }
     if (sMs > now + MAX_AHEAD_DAYS * 86400_000) continue;
-    if (blocked.some(([a, b]) => sMs < b && busyUntil > a)) continue;
+    if (overlapsMincha(sMs, busyUntil, mincha)) {
+      reasons.push("During Mincha"); level = "bad";
+    }
+    if (custom.some((range) => overlapsRange(sMs, busyUntil, range))) {
+      reasons.push("Blocked time"); level = "bad";
+    }
+    if (start + minutes > hours[1]) {
+      reasons.push("Ends after closing"); if (!level) level = "warn";
+    }
     const seat = seatAvailability(busy, type, sMs, busyUntil, staffBackToBack);
-    if (!seat.ok) continue;
+    if (!seat.ok) {
+      reasons.push(seat.blockedRow ? "Blocked time" : "All seats full");
+      level = "bad";
+    }
+    if (reasons.length && !opts.override) continue;
     slots.push({ startsAt: new Date(sMs).toISOString(),
-      seatsLeft: seat.seatsLeft, seatsTotal: seat.seatsTotal });
+      seatsLeft: seat.seatsLeft, seatsTotal: seat.seatsTotal,
+      warning: reasons.length ? [...new Set(reasons)].join(" · ") : null,
+      warningLevel: reasons.length ? level : null });
   }
   return { closed: false, slots };
 }
 async function slotIsFree(typeId: string, startsAtIso: string, excludeId?: string,
-    opts: { allowHidden?: boolean; durationMinutes?: number } = {}) {
+    opts: { allowHidden?: boolean; durationMinutes?: number;
+      override?: boolean } = {}) {
   const sMs = new Date(startsAtIso).getTime();
   if (isNaN(sMs)) return false;
   const res = await slotsFor(nyDateStr(sMs), typeId, excludeId, false, opts);
@@ -728,7 +768,8 @@ function newToken(): string {
 const validPhone = (p: string) => p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "").length === 10;
 const normPhone = (p: string) => p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
 
-async function createBooking(req: Request, b: any, source: "online" | "staff") {
+async function createBooking(req: Request, b: any, source: "online" | "staff",
+    staffName = "") {
   const typeId = clean(b.typeId, 40);
   const types = await getTypes();
   const type = types ? typeMap(types).get(typeId) : undefined;
@@ -758,11 +799,15 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
   const mincha = await minchaRange(nyDateStr(sMs), settings);
   if (!busy || !mincha || !custom)
     return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
-  if (overlapsMincha(sMs, busyUntilMs, mincha))
+  // Staff override (Mike Dec 30: all) skips Mincha/blocked/seats.
+  // Online can never set it: source is server-chosen, staff-add is
+  // staffAuth-gated before it gets here.
+  const override = source === "staff" && b.override === true;
+  if (!override && overlapsMincha(sMs, busyUntilMs, mincha))
     return fail(req, "That time is during Mincha. Pick another time.", 409);
-  if (custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
+  if (!override && custom.some((range) => overlapsRange(sMs, busyUntilMs, range)))
     return fail(req, "That time is blocked. Pick another time.", 409);
-  if (!seatAvailability(busy, type, sMs, busyUntilMs,
+  if (!override && !seatAvailability(busy, type, sMs, busyUntilMs,
       source === "staff").ok)
     return fail(req, "All seats for that time were just taken. Pick another time.", 409);
   const token = newToken();
@@ -776,8 +821,15 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     manage_token: token,
     manage_token_hash: await sha256(token),
     text_status: "manual_pending", reminder_status: "pending",
+    ...(override ? { staff_override: true } : {}),
   };
-  const { data, error } = await db.from("appointments").insert(row).select("*").single();
+  let { data, error } = await db.from("appointments").insert(row).select("*").single();
+  if (error && override && /staff_override/.test(error.message ?? "")) {
+    // SQL not run yet: retry without the flag (seat trigger may
+    // still stop a full-seat override until the SQL runs).
+    const { staff_override: _drop, ...rest } = row as any;
+    ({ data, error } = await db.from("appointments").insert(rest).select("*").single());
+  }
   if (error) {
     // Seat trigger = somebody won the last seat a second earlier.
     if (String(error.code) === "23P01" || /seats full|exclusion|overlap/i.test(error.message ?? ""))
@@ -786,12 +838,14 @@ async function createBooking(req: Request, b: any, source: "online" | "staff") {
     return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
   }
   await audit("appt-booked", `appt-book:${clientIp(req)}`,
-    { code: data.public_code, typeId, source });
+    { code: data.public_code, typeId, source,
+      ...(override ? { override: true, by: staffName } : {}) });
   const emailed = await emailStaff(data, "New appointment booked");
   return json(req, { ok: true, code: data.public_code, typeId,
     label: type.label, startsAt: data.starts_at, endsAt: data.ends_at,
     when: `${fmtWhen(data.starts_at)}–${fmtTime(data.ends_at)}`,
     manageToken: token, manageUrl: manageUrl(data), staffEmailed: emailed,
+    override,
     text: customerText(data, "booked", types) });
 }
 
@@ -852,36 +906,44 @@ async function cancelRow(req: Request, row: any, by: string) {
   return json(req, { ok: true, ...publicView(data, types),
     text: data.type_id !== "block" ? customerText(data, "cancelled", types) : null });
 }
-async function rescheduleRow(req: Request, row: any, startsAt: string, by: string) {
+async function rescheduleRow(req: Request, row: any, startsAt: string, by: string,
+    override = false) {
   const types = await getTypes();
   const type = types ? typeMap(types).get(row.type_id) : undefined;
   if (!type || row.status !== "booked") return fail(req, "This appointment cannot be moved.");
   // Keep the booked length + allow its own type even if now hidden.
   const minutes = bookedMinutes(row, types) ?? type.minutes;
   if (!(await slotIsFree(row.type_id, startsAt, row.id,
-      { allowHidden: true, durationMinutes: minutes })))
+      { allowHidden: true, durationMinutes: minutes, override })))
     return fail(req, "That time was just taken. Pick another time.", 409);
   const sMs = new Date(startsAt).getTime();
   const settings = await getMinchaSettings();
   if (!settings)
     return fail(req, "Could not check the calendar. Please try again or call/text 718-372-2229.", 500);
-  const { data, error } = await db.from("appointments")
-    .update({ starts_at: new Date(sMs).toISOString(),
+  const movePatch: any = { starts_at: new Date(sMs).toISOString(),
       ends_at: new Date(sMs + minutes * 60_000).toISOString(),
       // A move is a future booking: current buffer applies.
       busy_until: new Date(sMs +
         (minutes + settings.bufferMinutes) * 60_000).toISOString(),
       text_status: "manual_pending",
       confirmed_at: null, reminder_status: "pending", reminder_sent_at: null,
-      staff_reminder_email_sent_at: null })
+      staff_reminder_email_sent_at: null };
+  if (override) movePatch.staff_override = true;
+  let { data, error } = await db.from("appointments").update(movePatch)
     .eq("id", row.id).eq("status", "booked").select("*").single();
+  if (error && override && /staff_override/.test(error.message ?? "")) {
+    delete movePatch.staff_override;
+    ({ data, error } = await db.from("appointments").update(movePatch)
+      .eq("id", row.id).eq("status", "booked").select("*").single());
+  }
   if (error || !data) {
     if (String(error?.code) === "23P01")
       return fail(req, "That time was just taken. Pick another time.", 409);
     return fail(req, "Something went wrong. Please call/text 718-372-2229.", 500);
   }
   await audit("appt-rescheduled", `appt-resched:${clientIp(req)}`,
-    { code: data.public_code, by, from: row.starts_at, to: data.starts_at });
+    { code: data.public_code, by, from: row.starts_at, to: data.starts_at,
+      ...(override ? { override: true } : {}) });
   await emailStaff(data, "Appointment moved", types);
   await ensureManageLinks([data]);
   return json(req, { ok: true, ...publicView(data, types), manageUrl: manageUrl(data),
@@ -1117,7 +1179,8 @@ Deno.serve(async (req: Request) => {
           minchaSettingsConfigured: true, blockedTimesConfigured: true,
           seatsConfigured: true, seatSettingsConfigured: true,
           staffBackToBackConfigured: true, bufferControlConfigured: true,
-          appointmentTypesConfigured: true,
+          appointmentTypesConfigured: true, staffOverrideConfigured: true,
+          noticeHoursConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config": {
         // Customers see showing types only. Staff (valid staffToken)
@@ -1148,13 +1211,18 @@ Deno.serve(async (req: Request) => {
             allowHidden: !!staff ||
               (!!ownRow && ownRow.type_id === clean(b.typeId, 40)),
             durationMinutes: ownRow && ownRow.type_id === clean(b.typeId, 40)
-              ? (bookedMinutes(ownRow) ?? undefined) : undefined });
+              ? (bookedMinutes(ownRow) ?? undefined) : undefined,
+            // Override slots only for a valid staff login.
+            override: !!staff && b.override === true });
         if (!res) return fail(req, "Pick a type and date.");
         if ((res as any).dbError) return fail(req, "Times could not load. Please try again or call/text 718-372-2229.", 500);
         return json(req, { ok: true, ...res,
           slots: res.slots.map((s: any) => ({ startsAt: s.startsAt,
             label: fmtTime(s.startsAt), seatsLeft: s.seatsLeft,
-            seatsTotal: s.seatsTotal })) });
+            seatsTotal: s.seatsTotal,
+            // Warnings only ever set on staff-override slots.
+            ...(staff ? { warning: s.warning ?? null,
+              warningLevel: s.warningLevel ?? null } : {}) })) });
       }
       case "book": {
         if (await rateLimited(`appt-book:${ip}`, 10))
@@ -1304,6 +1372,8 @@ Deno.serve(async (req: Request) => {
         const blurb = clean(b.blurb, 300);
         const minutes = Number(b.minutes);
         const seats = Number(b.seats);
+        const noticeHours = b.noticeHours === undefined
+          ? NOTICE_DEFAULT_HOURS : Number(b.noticeHours);
         const showToCustomers = b.showToCustomers !== false;
         if (!label) return fail(req, "Enter an appointment name.");
         if (!Number.isInteger(minutes) || minutes < 15 || minutes > 480 ||
@@ -1311,6 +1381,8 @@ Deno.serve(async (req: Request) => {
           return fail(req, "Enter duration in minutes, 15 to 480 (steps of 5).");
         if (!Number.isInteger(seats) || seats < 1 || seats > 10)
           return fail(req, "Enter whole seats from 1 to 10.");
+        if (!validNoticeHours(noticeHours))
+          return fail(req, "Enter notice hours from 0 to 168 (quarter hours, e.g. 0, 2, 4, 24).");
         const existing = await getTypes(true);
         if (!existing) return fail(req, "Could not load appointment types.", 500);
         const nowIso = new Date().toISOString();
@@ -1321,7 +1393,7 @@ Deno.serve(async (req: Request) => {
           // Seat group never changes on edit (both Layette lengths
           // keep sharing); seats update the whole group together.
           const { data, error } = await db.from("appointment_types")
-            .update({ label, blurb, minutes, seats,
+            .update({ label, blurb, minutes, seats, notice_hours: noticeHours,
               show_to_customers: showToCustomers,
               updated_at: nowIso, updated_by: staff.name })
             .eq("id", id).select("*").single();
@@ -1348,7 +1420,7 @@ Deno.serve(async (req: Request) => {
             newId = `${base}-${n++}`;
           const sortOrder = Math.max(0, ...existing.map((t) => t.sortOrder)) + 10;
           const { data, error } = await db.from("appointment_types")
-            .insert({ id: newId, label,
+            .insert({ id: newId, label, notice_hours: noticeHours,
               blurb: blurb || "In person at Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223.",
               minutes, seats, seat_group: newId,
               show_to_customers: showToCustomers, sort_order: sortOrder,
@@ -1364,7 +1436,7 @@ Deno.serve(async (req: Request) => {
         const types = await getTypes(true);
         await audit(id ? "appt-type-edited" : "appt-type-added",
           `appt-type-save:${ip}`, { by: staff.name, id: saved.id,
-            label, minutes, seats, showToCustomers });
+            label, minutes, seats, showToCustomers, noticeHours });
         return json(req, { ok: true,
           appointmentTypes: (types ?? []).map(typeView),
           type: types ? typeView(typeMap(types).get(saved.id)!) : null });
@@ -1434,7 +1506,7 @@ Deno.serve(async (req: Request) => {
       case "staff-add": {
         const staff = await staffAuth(b);
         if (!staff) return fail(req, "Log in first.", 403);
-        return await createBooking(req, b, "staff");
+        return await createBooking(req, b, "staff", staff.name);
       }
       case "staff-block": {
         const staff = await staffAuth(b);
@@ -1473,7 +1545,8 @@ Deno.serve(async (req: Request) => {
         const { data: row } = await db.from("appointments").select("*")
           .eq("id", clean(b.id, 40)).maybeSingle();
         if (!row) return fail(req, "Not found.", 404);
-        return await rescheduleRow(req, row, clean(b.startsAt, 40), staff.name);
+        return await rescheduleRow(req, row, clean(b.startsAt, 40), staff.name,
+          b.override === true);
       }
       case "staff-change-type": {
         const staff = await staffAuth(b);

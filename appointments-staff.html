@@ -89,6 +89,15 @@ button.pink{background:#e7548c}button.grey{background:#eee;color:#333}button.gre
 a.btn{display:inline-block;border-radius:10px;padding:12px 16px;min-height:46px;font-size:15px;font-weight:600;margin:6px 6px 0 0;background:#2e9e5b;color:#fff;text-decoration:none;position:relative;z-index:2;pointer-events:auto;touch-action:manipulation}
 input,select,textarea{width:100%;padding:12px;border:2px solid #ddd;border-radius:12px;font-size:16px;margin:0 0 10px;background:#fff}
 .slots{display:flex;flex-wrap:wrap;gap:8px}.slot{background:#fff;color:#14587e;border:2px solid #8ec9e8;border-radius:999px}
+.slot.warn{border-color:#e8c96a;background:#fff8e6;color:#7a5b00}
+.slot.bad{border-color:#d9534f;background:#fdecec;color:#b03a2e}
+.overrideBox{background:#fff8e6;border:2px solid #e8c96a;border-radius:14px;padding:12px 16px;margin:12px 0}
+.overrideBox label{display:flex;gap:10px;align-items:flex-start;font-weight:800;font-size:16px;cursor:pointer}
+.overrideBox input{width:24px;height:24px;margin:0;flex:0 0 auto;accent-color:#e7548c}
+.overrideBox p{margin:6px 0 0 34px;color:#555;font-size:14px}
+.warnBox{display:none;background:#fdecec;border:2px solid #d9534f;border-radius:14px;padding:12px 16px;margin:12px 0;font-weight:700}
+.warnBox label{display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin-top:8px}
+.warnBox input{width:24px;height:24px;margin:0;flex:0 0 auto;accent-color:#d9534f}
 .msg{border-radius:12px;padding:13px 15px;margin:12px 0;display:none}.ok{background:#e7f6ec;border:2px solid #2e9e5b}.err{background:#fdecec;border:2px solid #d9534f}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .changebox{background:#f2f9fd;border:2px solid #8ec9e8;border-radius:12px;padding:10px 12px;margin:10px 0 2px}
@@ -166,7 +175,13 @@ h1{text-align:center}
 <div class="card">
 <select id="aType"></select>
 <input type="date" id="aDate">
+<div class="overrideBox">
+<label><input type="checkbox" id="aOverride"> ⚠️ Staff override — book anyway</label>
+<p>Shows times customers cannot book: inside the notice hours, during Mincha / blocked times, ending after closing, and when all seats are full. Staff page only.</p>
+</div>
 <div id="aSlots" class="slots"></div>
+<div class="warnBox" id="aWarn"><span id="aWarnText"></span>
+<label><input type="checkbox" id="aConfirm"> Yes, book it anyway</label></div>
 <input id="aName" placeholder="Customer name">
 <input id="aPhone" type="tel" placeholder="Cell number">
 <input id="aNote" placeholder="Note (optional)">
@@ -212,7 +227,7 @@ h1{text-align:center}
 
 <details class="setupBox blockedBox" id="typesBox">
 <summary>📋 Appointment types</summary>
-<p class="muted">Add or edit appointment names, duration, seats, and whether
+<p class="muted">Add or edit appointment names, duration, seats, notice hours, and whether
 customers see them. Both Layette lengths share the Layette seats.
 Changes apply to future bookings only — existing bookings stay as booked.
 Hide a type instead of deleting it, so old bookings still show right.</p>
@@ -227,6 +242,8 @@ Hide a type instead of deleting it, so old bookings still show right.</p>
 <div><label for="tfSeats">Seats</label>
 <input id="tfSeats" type="number" min="1" max="10" step="1" inputmode="numeric"></div>
 </div>
+<label for="tfNotice">Notice hours — customers must book at least this many hours ahead (0 = same-day ok)</label>
+<input id="tfNotice" type="number" min="0" max="168" step="0.5" inputmode="decimal">
 <label for="tfShow">Show to customers</label>
 <select id="tfShow"><option value="yes">Yes — showing</option>
 <option value="no">No — hidden (staff only)</option></select>
@@ -379,17 +396,28 @@ function copyText(value,label,btn){
       prompt("Copy this:",value);});
   }else prompt("Copy this:",value);
 }
-async function loadSlots(date,typeId,box,onPick,excludeId){
+async function loadSlots(date,typeId,box,onPick,excludeId,override){
   box.innerHTML=""; if(!date||!typeId)return;
   const body={action:"availability",date,typeId,staffToken:token};
   if(excludeId)body.excludeId=excludeId;
+  if(override)body.override=true;
   const r=await call(body);
   if(!r.ok){box.innerHTML='<p class="muted">'+esc(r.error)+"</p>";return;}
   if(r.closed||!r.slots.length){box.innerHTML='<p class="muted">No times that day.</p>';return;}
-  r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";
-    b.textContent=s.label+(s.seatsTotal>1&&s.seatsLeft===1?" • 1 seat left":"");
-    b.onclick=()=>{box.querySelectorAll(".slot").forEach(x=>x.style.background="");b.style.background="#bfe3f5";onPick(s.startsAt);};
+  r.slots.forEach(s=>{const b=document.createElement("button");
+    b.className="slot"+(s.warningLevel?" "+s.warningLevel:"");
+    if(s.warning)b.title=s.warning;
+    b.textContent=s.label+(s.seatsLeft===0?" • full":
+      s.seatsTotal>1&&s.seatsLeft===1?" • 1 seat left":"");
+    b.onclick=()=>{box.querySelectorAll(".slot").forEach(x=>x.style.background="");b.style.background="#bfe3f5";onPick(s);};
     box.appendChild(b);});
+}
+// Override warning + required confirm, shared by Add and Move.
+function overrideWarn(warnEl,textEl,confirmEl,slot){
+  if(slot&&slot.warning){
+    textEl.textContent="⚠️ "+slot.label+" — "+slot.warning+".";
+    confirmEl.checked=false;warnEl.style.display="block";
+  }else warnEl.style.display="none";
 }
 function section(parent,title,hint,cls){
   const d=document.createElement("div");d.className="section"+(cls?" "+cls:"");
@@ -574,6 +602,7 @@ function openTypeForm(t){
   $("tfLabel").value=t?t.label:"";
   $("tfMinutes").value=t?t.minutes:60;
   $("tfSeats").value=t?t.seats:1;
+  $("tfNotice").value=t&&t.noticeHours!==undefined?t.noticeHours:4;
   $("tfShow").value=t&&t.showToCustomers===false?"no":"yes";
   $("tfBlurb").value=t?(t.blurb||""):"";
   $("tfSave").textContent=t?"Save changes":"Add appointment type";
@@ -593,6 +622,7 @@ function renderTypes(list,error){
     grow.innerHTML="<b></b><div class=\"muted\"></div>";
     grow.querySelector("b").textContent=t.label;
     grow.querySelector(".muted").textContent=t.minutes+" min · Seats "+t.seats+shared+
+      " · Notice "+(t.noticeHours!==undefined?t.noticeHours:4)+" hr"+
       " · Showing "+(t.showToCustomers===false?"OFF — hidden from customers":"ON");
     row.appendChild(grow);
     const edit=document.createElement("button");edit.type="button";
@@ -777,11 +807,33 @@ function renderAppointments(){
       move.onclick=()=>{
         if(moveBox.firstChild){moveBox.innerHTML="";return;}
         const d=document.createElement("input");d.type="date";d.style.margin="8px 0";moveBox.appendChild(d);
+        const ovBox=document.createElement("div");ovBox.className="overrideBox";
+        ovBox.innerHTML='<label><input type="checkbox"> ⚠️ Staff override — move anyway</label>'+
+          '<p>Shows times customers cannot book: inside the notice hours, Mincha / blocked, after closing, seats full.</p>';
+        moveBox.appendChild(ovBox);
+        const ov=ovBox.querySelector("input");
         const box2=document.createElement("div");box2.className="slots";moveBox.appendChild(box2);
-        d.onchange=()=>loadSlots(d.value,a.typeId,box2,async s=>{
+        const warn=document.createElement("div");warn.className="warnBox";
+        warn.innerHTML='<span></span><label><input type="checkbox"> Yes, move it anyway</label>';
+        moveBox.appendChild(warn);
+        const warnText=warn.querySelector("span"),warnConfirm=warn.querySelector("input");
+        let picked=null;
+        const goBtn=document.createElement("button");goBtn.type="button";
+        goBtn.className="pink wide";goBtn.textContent="Move to picked time";
+        goBtn.style.display="none";moveBox.appendChild(goBtn);
+        const reload=()=>{picked=null;goBtn.style.display="none";
+          warn.style.display="none";
+          loadSlots(d.value,a.typeId,box2,s=>{picked=s;goBtn.style.display="block";
+            overrideWarn(warn,warnText,warnConfirm,s);},a.id,ov.checked);};
+        d.onchange=reload;ov.onchange=reload;
+        goBtn.onclick=async()=>{
+          if(!picked)return;
+          if(picked.warning&&!warnConfirm.checked)
+            return show("Check \u201cYes, move it anyway\u201d first.",false);
           if(!confirm("Move to that time?"))return;
-          const x=await call({action:"staff-reschedule",staffToken:token,id:a.id,startsAt:s});
-          show(x.ok?"Moved: "+x.when:x.error,x.ok);loadList();},a.id);};
+          const x=await call({action:"staff-reschedule",staffToken:token,id:a.id,
+            startsAt:picked.startsAt,override:ov.checked});
+          show(x.ok?"Moved: "+x.when:x.error,x.ok);loadList();};};
       change.appendChild(move);change.appendChild(moveBox);
     }
     if(a.status==="booked"||a.status==="blocked"){
@@ -857,8 +909,11 @@ async function enter(){
   // Staff config returns every type, hidden included.
   const r=await call({action:"config",staffToken:token});types=r.types||[];
   refreshTypeDropdown();
-  const upd=()=>{addSlot=null;loadSlots($("aDate").value,$("aType").value,$("aSlots"),s=>addSlot=s);};
-  $("aDate").onchange=upd;$("aType").onchange=upd;
+  const upd=()=>{addSlot=null;$("aWarn").style.display="none";
+    loadSlots($("aDate").value,$("aType").value,$("aSlots"),s=>{addSlot=s;
+      overrideWarn($("aWarn"),$("aWarnText"),$("aConfirm"),s);},
+      null,$("aOverride").checked);};
+  $("aDate").onchange=upd;$("aType").onchange=upd;$("aOverride").onchange=upd;
   $("brDays").innerHTML=DAY_NAMES.map((d,i)=>
     '<label><input type="checkbox" value="'+i+'">'+d+"</label>").join("");
   resetBlockForm();
@@ -870,8 +925,12 @@ $("aBtn").onclick=async()=>{
     m.style.border="2px solid "+(ok?"#16a34a":"#dc2626");
     m.scrollIntoView({behavior:"smooth",block:"center"});};
   if(!addSlot){show("Pick a time first.",false);return aMsg("Pick a time first.",false);}
+  if(addSlot.warning&&!$("aConfirm").checked){
+    show("Check \u201cYes, book it anyway\u201d first.",false);
+    return aMsg("Check \u201cYes, book it anyway\u201d first.",false);}
   $("aBtn").disabled=true;
-  const r=await call({action:"staff-add",staffToken:token,typeId:$("aType").value,startsAt:addSlot,
+  const r=await call({action:"staff-add",staffToken:token,typeId:$("aType").value,
+    startsAt:addSlot.startsAt,override:$("aOverride").checked,
     name:$("aName").value,phone:$("aPhone").value,note:$("aNote").value});
   $("aBtn").disabled=false;
   const who=$("aName").value.trim();
@@ -946,14 +1005,18 @@ $("tfSave").onclick=async()=>{
   const label=$("tfLabel").value.trim();
   const minutes=Number($("tfMinutes").value);
   const seats=Number($("tfSeats").value);
+  const noticeHours=Number($("tfNotice").value);
   if(!label)return show("Enter an appointment name.",false);
   if(!Number.isInteger(minutes)||minutes<15||minutes>480||minutes%5!==0)
     return show("Enter duration in minutes, 15 to 480 (steps of 5).",false);
   if(!Number.isInteger(seats)||seats<1||seats>10)
     return show("Enter whole seats from 1 to 10.",false);
+  if(!Number.isFinite(noticeHours)||noticeHours<0||noticeHours>168||
+     Math.abs(noticeHours*4-Math.round(noticeHours*4))>1e-9)
+    return show("Enter notice hours from 0 to 168 (e.g. 0, 2, 4, 24).",false);
   $("tfSave").disabled=true;$("tfSave").textContent="Saving…";
   const x=await call({action:"staff-type-save",staffToken:token,
-    id:editingTypeId||undefined,label,minutes,seats,
+    id:editingTypeId||undefined,label,minutes,seats,noticeHours,
     showToCustomers:$("tfShow").value==="yes",blurb:$("tfBlurb").value});
   $("tfSave").disabled=false;
   show(x.ok?(editingTypeId?"Appointment type saved. Existing bookings stay as booked."
