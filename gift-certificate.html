@@ -102,13 +102,20 @@ details .accBody a{color:#c2185b;font-weight:700}
 .msgOptions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .msgOptions button{background:#fff;border:1.5px solid #ccc;border-radius:999px;padding:10px 14px;font-size:15px;font-weight:700;cursor:pointer;color:#222;font-family:inherit}
 .msgOptions button.picked{border-color:#d81b73;background:#fdeef4;color:#c2185b}
-.acctBox{display:none;margin-top:18px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:16px}
+.acctBox{display:none;margin-top:18px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:16px;position:relative;transition:box-shadow .3s,border-color .3s}
 .acctBox.show{display:block}
 .acctBox .acctTitle{font-weight:800;font-size:17px;margin:0 0 10px}
 .acct{display:block;width:100%;text-align:left;background:#fffaf5;border:1.5px solid #ccc;border-radius:12px;padding:13px 14px;font-size:17px;font-weight:700;cursor:pointer;color:#222;margin:0 0 10px}
 .acct small{display:block;font-weight:400;color:#666;font-size:14px;margin-top:2px}
 .acct.picked{border-color:#d81b73;background:#fdeef4}
-.confirmLab{display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:16px;margin:12px 0 4px;cursor:pointer}
+.confirmLab{display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:16px;margin:12px 0 4px;cursor:pointer;padding:10px;border-radius:12px;transition:background .3s,box-shadow .3s}
+/* BC confirm scroll highlight 2026-12-30: pulse + Tap here tag */
+@keyframes bcPulse{0%,100%{box-shadow:0 0 0 0 rgba(216,27,115,.55)}50%{box-shadow:0 0 0 12px rgba(216,27,115,0)}}
+.acctBox.hl,.confirmLab.hl{border-color:#d81b73!important;animation:bcPulse 1s ease-in-out 3}
+.confirmLab.hl{background:#fdeef4}
+.tapHere{display:none;position:absolute;top:-16px;right:14px;background:#d81b73;color:#fff;font-weight:800;font-size:14px;padding:6px 12px;border-radius:999px;box-shadow:0 3px 10px rgba(0,0,0,.25);z-index:2}
+.tapHere.show{display:block;animation:bcBounce 1s ease-in-out 3}
+@keyframes bcBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(5px)}}
 .confirmLab input{width:22px;height:22px;flex:0 0 22px;margin-top:1px}
 .groupLink{display:inline-block;margin-top:12px;color:#c2185b;font-weight:700;font-size:15px}
 .cardBox{display:none;margin-top:16px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:16px}
@@ -339,11 +346,56 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     if(customMode){var v=parseInt($("custom").value,10);return isNaN(v)?0:v;}
     return pickedAmount;
   }
-  function showErr(msg){
+  function showErr(msg,noScroll){
     var err=$("err");
     if(!msg){err.classList.remove("show");err.textContent="";return;}
     err.textContent=msg;err.classList.add("show");
-    err.scrollIntoView({behavior:"smooth",block:"center"});
+    if(!noScroll)err.scrollIntoView({behavior:"smooth",block:"center"});
+  }
+  // BC confirm scroll highlight 2026-12-30 (Mike approved sample):
+  // the error sits at the bottom by Send, the account/confirm box far
+  // above — scroll up to it and pulse it pink with a Tap here tag.
+  var hlTimers=[];
+  function clearHl(){
+    hlTimers.forEach(clearTimeout);hlTimers=[];
+    var box=$("acctBox");if(box)box.classList.remove("hl");
+    var lab=$("confirmLabel");if(lab)lab.classList.remove("hl");
+    var tag=$("tapHere");if(tag)tag.classList.remove("show");
+  }
+  function scrollHighlight(target){
+    if(!target)return;
+    clearHl();
+    target.scrollIntoView({behavior:"smooth",block:"center"});
+    hlTimers.push(setTimeout(function(){
+      target.classList.add("hl");
+      var box=$("acctBox");
+      if(box){
+        var tag=$("tapHere");
+        if(!tag){tag=document.createElement("div");tag.className="tapHere";
+          tag.id="tapHere";tag.textContent="👇 Tap here";box.appendChild(tag);}
+        tag.classList.add("show");
+      }
+      hlTimers.push(setTimeout(clearHl,3400));
+    },450));
+  }
+  // Picked but box unchecked (or no confirm row yet): point at the
+  // exact thing still needed instead of only erroring at the bottom.
+  function confirmErr(){
+    var lab=$("confirmLabel");
+    if(picked&&lab){
+      showErr("Almost there — please check the box that this is the right customer.",true);
+      scrollHighlight(lab);
+    }else{
+      showErr("Please tap the right account and check the box that this is the right customer.",true);
+      scrollHighlight($("acctBox"));
+    }
+  }
+  // Results shown but account not tapped: scroll up + highlight box.
+  function acctErr(){
+    showErr($("acctBox").querySelector(".acct")
+      ? "Please tap the right account and check the box that this is the right customer."
+      : "Customer not found. Please call or text Baby Central and we will add them.",true);
+    scrollHighlight($("acctBox"));
   }
   // ---- anonymous gift funnel (Mike Dec 28 2026) ----
   // Counts only, no names/cells/amounts: started -> searched ->
@@ -769,16 +821,16 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
         $("confirmText").textContent="This is the right customer: "+c.displayName+
           (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
         $("confirmWrap").classList.remove("hidden");
-        showErr("");updatePayLabel();
-        // Gentle: only move if the confirm box is off-screen.
-        $("confirmWrap").scrollIntoView({behavior:"smooth",block:"nearest"});
+        showErr("");updatePayLabel();clearHl();
+        // Nudge to the confirm checkbox, highlighted once.
+        setTimeout(function(){scrollHighlight($("confirmLabel"));},150);
       };
       wrap.appendChild(b);
     });
     var cw=document.createElement("div");cw.id="confirmWrap";cw.className="hidden";
     var lab=document.createElement("label");lab.className="confirmLab";lab.id="confirmLabel";
     var chk=document.createElement("input");chk.type="checkbox";chk.id="confirm";
-    chk.onchange=updatePayLabel;
+    chk.onchange=function(){if(chk.checked)clearHl();updatePayLabel();};
     var span=document.createElement("span");span.id="confirmText";
     span.textContent="This is the right customer.";
     lab.append(chk,span);cw.appendChild(lab);wrap.appendChild(cw);
@@ -865,10 +917,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     var shown=(resultsSource==="cell"&&lastSearchedCell===digits($("cell").value))||
               (resultsSource==="name"&&lastSearchedName===normName());
     if(shown&&$("acctBox").classList.contains("show")){
-      $("acctBox").scrollIntoView({behavior:"smooth",block:"center"});
-      showErr($("acctBox").querySelector(".acct")
-        ? "Please tap the right account and check the box that this is the right customer."
-        : "Customer not found. Please call or text Baby Central and we will add them.");
+      acctErr();
       return true;
     }
     searchCustomer(digits($("cell").value).length!==10&&fullName());
@@ -882,7 +931,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     var msg=validateGiftOnly();if(msg)return showErr(msg);
     if(needPicked())return;
     if(!$("confirm")||!$("confirm").checked)
-      return showErr("Please tap the right account and check the box that this is the right customer.");
+      return confirmErr();
     cart.push({picked:picked,displayName:picked.displayName,
       phoneLast4:picked.phoneLast4,selectionToken:picked.selectionToken,
       amountCents:currentAmount()*100,fromName:$("from").value.trim(),
@@ -910,7 +959,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       var msg=validate();if(msg)return showErr(msg);
       if(needPicked())return;
       if(!$("confirm")||!$("confirm").checked)
-        return showErr("Please tap the right account and check the box that this is the right customer.");
+        return confirmErr();
       gifts.push({selectionToken:picked.selectionToken,
         amountCents:currentAmount()*100,fromName:$("from").value.trim(),
         message:$("message").value.trim(),
@@ -964,15 +1013,13 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       var shown=(resultsSource==="cell"&&lastSearchedCell===digits($("cell").value))||
                 (resultsSource==="name"&&lastSearchedName===normName());
       if(shown&&$("acctBox").classList.contains("show")){
-        $("acctBox").scrollIntoView({behavior:"smooth",block:"center"});
-        return showErr($("acctBox").querySelector(".acct")
-          ? "Please tap the right account and check the box that this is the right customer."
-          : "Customer not found. Please call or text Baby Central and we will add them.");
+        acctErr();
+        return;
       }
       return searchCustomer(digits($("cell").value).length!==10&&fullName());
     }
     if(!$("confirm")||!$("confirm").checked)
-      return showErr("Please tap the right account and check the box that this is the right customer.");
+      return confirmErr();
     var btn=$("sendBtn");btn.disabled=true;btn.textContent="Starting your group gift…";
     var payload={selectionToken:picked.selectionToken,
       goalCents:currentAmount()*100,
@@ -1010,15 +1057,13 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       var shown=(resultsSource==="cell"&&lastSearchedCell===digits($("cell").value))||
                 (resultsSource==="name"&&lastSearchedName===normName());
       if(shown&&$("acctBox").classList.contains("show")){
-        $("acctBox").scrollIntoView({behavior:"smooth",block:"center"});
-        return showErr($("acctBox").querySelector(".acct")
-          ? "Please tap the right account and check the box that this is the right customer."
-          : "Customer not found. Please call or text Baby Central and we will add them.");
+        acctErr();
+        return;
       }
       return searchCustomer(digits($("cell").value).length!==10&&fullName());
     }
     if(!$("confirm")||!$("confirm").checked)
-      return showErr("Please tap the right account and check the box that this is the right customer.");
+      return confirmErr();
     // Same gift + same method already created: show the same QR again.
     if(payMethod!=="card"&&unpaidOrder&&unpaidOrder.method===payMethod&&
        unpaidOrder.snapshot===snapshot()&&manualOrder&&manualOrder.code===unpaidOrder.code)
