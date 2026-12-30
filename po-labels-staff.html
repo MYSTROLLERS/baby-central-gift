@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PO Labels — Baby Central Staff</title>
+<style>*{box-sizing:border-box;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif}body{margin:0;background:#fff7fb;padding:18px;color:#26324a}
+.card{max-width:760px;margin:auto;background:#fff;border:3px solid #f3d7e4;border-radius:20px;padding:20px}
+input,button{font-size:18px;padding:12px;border-radius:12px;border:2px solid #ccc}button{background:#f18500;color:#fff;font-weight:900;border:0;cursor:pointer}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row input{flex:1}.item{border:2px solid #eee;border-radius:14px;padding:14px;margin:12px 0}
+.cust{display:flex;gap:10px;align-items:center;margin:8px 0}.err{color:#b00020;font-weight:700}
+.label{width:6in;height:4in;border:2px solid #000;padding:.25in;margin:10px auto;background:#fff;color:#000}
+@media print{body{background:#fff;padding:0}.card{display:none}.label{margin:0;border:0;page-break-after:always}@page{size:6in 4in;margin:0}}
+</style></head><body><div class="card">
+<a href="staff.html">← Staff</a><h1>🏷️ PO labels</h1>
+<p>Type PO number. Special-order customers show automatically. Check who to print, then Print.</p>
+<div class="row"><input id="po" inputmode="numeric" placeholder="PO # e.g. 10422"><input id="pin" type="password" inputmode="numeric" placeholder="Staff PIN"><button onclick="pull()">Pull PO</button></div>
+<p class="err" id="err"></p><div id="out"></div>
+<div class="row"><label>Copies <input id="copies" type="number" value="3" min="1" max="10" style="width:80px"></label>
+<label>Arrival <input id="arrival" type="date"></label><button onclick="printLabels()">🖨️ Print labels</button></div>
+</div><div id="labels"></div>
+<script>
+const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/kiosk-quote";let data=null;
+arrival.value=new Date().toISOString().slice(0,10);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function pull(){err.textContent="Pulling…";
+ const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"staff-po-labels",poNumber:po.value,pin:pin.value})});
+ data=await r.json().catch(()=>({})); if(!r.ok){err.textContent=data.error||"Could not pull PO.";out.innerHTML="";return}
+ err.textContent=data.specialError||"";
+ out.innerHTML=`<h2>PO #${esc(data.poNumber)} ${esc(data.vendor)}</h2>`+data.items.map((it,i)=>`
+ <div class="item"><b>${esc(it.description)}</b><br>SKU ${esc(it.customSku)} · Manufact. SKU ${esc(it.manufacturerSku)} · Ordered ${it.quantity} · Received ${it.numReceived}
+ ${it.customers.length?it.customers.map((c,j)=>`<label class="cust"><input type="checkbox" checked data-i="${i}" data-j="${j}"> <b>${esc(c.name)}</b> — qty ${c.qty}</label>`).join(""):'<p>No special-order customer on this item. <input placeholder="Type customer name" data-manual="'+i+'"></p>'}
+ </div>`).join("");
+}
+function printLabels(){if(!data){err.textContent="Pull a PO first.";return}
+ const copies=Math.max(1,Math.min(10,+document.getElementById("copies").value||3));
+ const date=new Date(arrival.value+"T12:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
+ let html="";
+ document.querySelectorAll("input[type=checkbox][data-i]:checked").forEach(cb=>{
+  const it=data.items[+cb.dataset.i],c=it.customers[+cb.dataset.j];
+  for(let k=0;k<copies;k++)html+=label(it,c.name,c.qty,date);});
+ document.querySelectorAll("[data-manual]").forEach(inp=>{if(inp.value.trim()){
+  const it=data.items[+inp.dataset.manual];for(let k=0;k<copies;k++)html+=label(it,inp.value.trim(),1,date);}});
+ if(!html){err.textContent="Check at least one customer.";return}
+ labels.innerHTML=html;window.print();
+}
+function label(it,name,qty,date){return `<div class="label"><h1 style="margin:0">ORDER ON HOLD — DO NOT SELL</h1>
+<h2>${esc(name)}</h2><p style="font-size:22px"><b>${esc(it.description)}</b></p>
+<p>Qty: ${qty} &nbsp; PO #${esc(data.poNumber)} &nbsp; Arrival: ${esc(date)}</p>
+<p>SKU: ${esc(it.customSku)} &nbsp; Manufact. SKU: ${esc(it.manufacturerSku)}</p>
+<p>☐ Received &nbsp;&nbsp; ☐ Checked</p></div>`}
+</script></body></html>

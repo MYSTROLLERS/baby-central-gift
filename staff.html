@@ -124,7 +124,7 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <div id="payList"></div></section>
 
 <section class="view" id="v-pricematch"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🏷️ Price Match</div><p class="vsub">Customer found it cheaper. Tap their link to check. Approve = customer gets an email with the matched price and a PM discount code locked to this product only, 1 use, good 7 days. Decline = pick 1 of 13 reasons, customer gets that reason by email.</p>
+<div class="vtitle">🏷️ Price Match</div><p class="vsub">Customer found it cheaper. Tap their link to check. Approve = customer gets an email with the matched price and a PM discount code locked to this product only, 1 use, good 7 days. Decline = pick 1 of 12 reasons, customer gets that reason by email.</p>
 <label class="check"><input type="checkbox" id="showArchivedPm"> Show archived</label>
 <div id="pmList"></div></section>
 
@@ -140,11 +140,6 @@ textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-rad
 <button class="btn white" id="funnelWeekBtn">This week</button>
 <button class="btn white" id="funnelRefreshBtn">↻ Refresh</button></div>
 <div id="funnelList"></div></section>
-
-<section class="view" id="v-notify"><button class="back" onclick="go('home')">← All boxes</button>
-<div class="vtitle">🔔 Notify requests</div><p class="vsub">Customers waiting for an item to come back. Nothing is sent automatically — contact them by hand when it is back, then tap Done.</p>
-<button class="btn white" id="notifyRefreshBtn">↻ Refresh</button>
-<div id="notifyList" style="margin-top:14px"></div></section>
 
 <section class="view" id="v-balance"><button class="back" onclick="go('home')">← All boxes</button>
 <div class="vtitle">🔎 Check balance</div><p class="vsub">Last name OR phone number. No need for both.</p>
@@ -177,8 +172,8 @@ const $=(id)=>document.getElementById(id);
 const DEMO=new URLSearchParams(location.search).has("demo");
 const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
 let staffToken="",expiresAt=0,lockTimer=null;
-let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[],tvBoard:[],tvEdits:[],searchStats:null};
-const PM_REASONS=["Different model","Different color or size","Out of stock at the other store","Not an authorized dealer","Marketplace / third-party seller","Clearance, open-box, or floor sample","Price needs a coupon or promo code","Members-only / loyalty price","With shipping, their total is not lower","That sale already ended","Bundle or free-gift deal — not the same offer","Cannot verify — link/photo unclear, please resend","We are out of stock"];
+let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[],tvBoard:[],tvEdits:[]};
+const PM_REASONS=["Different model","Different color or size","Out of stock at the other store","Not an authorized dealer","Marketplace / third-party seller","Clearance, open-box, or floor sample","Price needs a coupon or promo code","Members-only / loyalty price","With shipping, their total is not lower","That sale already ended","Bundle or free-gift deal — not the same offer","Cannot verify — link/photo unclear, please resend"];
 let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false,showArchivedPm=false,showArchivedTexts=false,showArchivedPay=false;
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const moneyNum=(t)=>{const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;};
@@ -310,9 +305,6 @@ function demoApi(action,body){
   if(action==="staff-funnel")return Promise.resolve({ok:true,
     today:{started:42,searched:31,found:24,send:18,checkout:14,paid:11},
     week:{started:210,searched:160,found:128,send:96,checkout:74,paid:58}});
-  if(action==="staff-search-analytics")return Promise.resolve({ok:true,
-    today:{total:128,clicks:64,zero:9},week:{total:640,clicks:310,zero:41},
-    month:{total:2100,clicks:980,zero:130},blocked:[],blockedCount:0});
   if(action==="staff-search"){
     const q=String(body.query||"").toLowerCase();
     const rows=D.orders.filter(o=>(body.archivedOnly?o.archived:(body.showArchived||!o.archived))&&(!q||
@@ -326,7 +318,7 @@ function demoApi(action,body){
   const pm=D.priceMatch.find(r=>r.id===body.requestId);
   if(pm&&action==="staff-price-match-approve"){pm.status="approved";pm.matchedPrice=pm.theirPrice;pm.approvalCode="PM-DEMO01";pm.discount="$50.00";pm.discountReady=true;pm.decidedBy="Mike";
     return Promise.resolve({ok:true,message:"Approved ✓ Discount code PM-DEMO01 takes $50.00 off automatically at checkout. Customer emailed. (demo)"});}
-  if(pm&&action==="staff-price-match-decline"){if(!body.reasonIndex)return Promise.reject(new Error("Pick 1 of the 13 decline reasons first."));
+  if(pm&&action==="staff-price-match-decline"){if(!body.reasonIndex)return Promise.reject(new Error("Pick 1 of the 12 decline reasons first."));
     pm.status="declined";pm.declineReason=PM_REASONS[body.reasonIndex-1];pm.decidedBy="Mike";
     return Promise.resolve({ok:true,message:"Declined. Customer emailed the reason. (demo)"});}
   if(pm&&action==="staff-price-match-archive"){if(pm.status==="waiting")return Promise.reject(new Error("Still waiting. Approve or decline first."));pm.archived=true;}
@@ -537,8 +529,7 @@ async function loadAll(){
     ["priceMatch",api("staff-price-match-list",{})],
     ["appointments",apptApi("staff-list",{from:new Date(Date.now()-3600e3).toISOString(),to:new Date(Date.now()+2*86400e3).toISOString()})],
     ["tvBoard",fetch("https://raw.githubusercontent.com/Mystrollers/baby-central-tv/main/index.html").then(r=>r.text())],
-    ["tvEdits",api("tv-babies",{})],
-    ["searchStats",api("staff-search-analytics",{})]];
+    ["tvEdits",api("tv-babies",{})]];
   const res=await Promise.allSettled(jobs.map(j=>j[1]));
   const errs=[];
   res.forEach((r,i)=>{
@@ -554,14 +545,11 @@ async function loadAll(){
       if(k==="priceMatch")DATA.priceMatch=d.requests||[];
       if(k==="appointments")DATA.appointments=d.appointments||[];
       if(k==="tvEdits")DATA.tvEdits=d.edits||[];
-      if(k==="searchStats")DATA.searchStats=d.today?{total:d.today.total||0,
-        zero:d.today.zero||0,clicks:d.today.clicks||0}:null;
       if(k==="tvBoard"){DATA.tvBoard=[];
         const re=/\{names:"((?:[^"\\]|\\.)*)",label:"((?:[^"\\]|\\.)*)",date:"[^"]*",iso:"([^"]*)",boy:(true|false)/g;
         let mm;while((mm=re.exec(String(d))))DATA.tvBoard.push({
           names:mm[1].replace(/\\"/g,'"'),label:mm[2].replace(/\\'/g,"'"),
           iso:mm[3],boy:mm[4]==="true"});}
-    }else if(jobs[i][0]==="searchStats"){DATA.searchStats=null;
     }else{const lbl={orders:"Gift orders",archivedOrders:"Archived gifts",groups:"Group gifts",births:"Birth approvals",registries:"Gift Registry",priceMatch:"Price Match",appointments:"Appointment reminders"}[jobs[i][0]]||jobs[i][0];errs.push(lbl+": "+(r.reason&&r.reason.message||"load failed"));}
   });
   if(errs.some(m=>/expired|Log in/i.test(m))){logout(true);return;}
@@ -982,7 +970,7 @@ function pmCard(r){
   if(r.productUrl)a.push('<a class="btn white" target="_blank" rel="noopener" href="'+esc(r.productUrl)+'">Our product page ↗</a>');
   if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
   if(r.status==="waiting"){
-    h+='<label>Decline reason (pick 1 of 13)</label><select id="pmReason-'+esc(r.id)+
+    h+='<label>Decline reason (pick 1 of 12)</label><select id="pmReason-'+esc(r.id)+
       '" style="width:100%;font-size:16px;padding:13px;border:2px solid #f3d7e4;border-radius:12px;background:#fff">'+
       '<option value="">— pick a reason to decline —</option>'+
       PM_REASONS.map((t,i)=>'<option value="'+(i+1)+'">'+(i+1)+". "+esc(t)+"</option>").join("")+"</select>"+
@@ -1094,8 +1082,7 @@ function renderAll(){
   const box=(view,cls,ic,t,d,n)=>'<div class="box '+cls+'" onclick="go(\''+view+'\')">'+
     (n===null?"":'<span class="count'+(n===0?" zero":"")+'">'+n+"</span>")+
     '<div class="ic">'+ic+'</div><div class="t">'+t+'</div><div class="d">'+d+"</div></div>";
-  const linkBox=(href,cls,ic,t,d,n)=>'<a class="box '+cls+'" href="'+href+'">'+
-    (n===null||n===undefined?"":'<span class="count'+(n===0?" zero":"")+'">'+n+"</span>")+
+  const linkBox=(href,cls,ic,t,d)=>'<a class="box '+cls+'" href="'+href+'">'+
     '<div class="ic">'+ic+'</div><div class="t">'+t+'</div><div class="d">'+d+"</div></a>";
   $("boxes").innerHTML=
     box("needs","urgent","🔔","Needs action","Everything waiting for staff, in one list",c.needs)+
@@ -1106,14 +1093,9 @@ function renderAll(){
     box("texts","yel","💬","Text waiting","Text customer by hand, then tap Done",c.texts)+
     box("pay","pink","💵","Payment seen","Check Zelle / Venmo arrived",c.pay)+
     box("pricematch","yel","🏷️","Price Match","Found it cheaper? Approve or decline",c.pm)+
-    linkBox("appointments-staff.html","blue","📅","Appointments","See, add, move or cancel appointments")+
+    linkBox("po-labels-staff.html","yel","🏷️","PO labels","Type PO #, print hold labels")+linkBox("appointments-staff.html","blue","📅","Appointments","See, add, move or cancel appointments")+
     box("today","mint","🧮","Today's gift total","Admin only — password needed",null)+
     box("funnel","blue","📊","Gift funnel","Started vs completed — today / week",null)+
-    linkBox("search-analytics.html","mint","🔎","Search analytics / control",
-      DATA.searchStats?("Today "+DATA.searchStats.total+" searches · "+
-        DATA.searchStats.zero+" no results")
-        :"Top searches, no results, pins + inventory")+
-    box("notify","yel","🔔","Notify requests","Waiting for back-in-stock items",null)+
     box("balance","blue","🔎","Check balance","Last name or phone number",null)+
     box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
       DATA.regStats?DATA.regStats.registries:null)+
@@ -1175,23 +1157,6 @@ function renderAll(){
   paintGiftPreviews();
 }
 
-/* ---------- notify requests (Mike Dec 29 2026) ---------- */
-async function loadNotify(){
-  $("notifyList").innerHTML=empty("Loading…");
-  try{const d=await api("staff-notify-list",{});
-    const rows=d.requests||[];
-    $("notifyList").innerHTML=rows.length?rows.map(r=>
-      '<div class="note'+(r.status==="waiting"?" y":"")+'"><b>'+esc(r.product_name)+'</b>'+
-      (r.color?" · "+esc(r.color):"")+'<br>'+esc(r.email||r.phone||"")+
-      ' · '+esc(String(r.created_at||"").slice(0,10))+' · '+esc(r.status)+
-      (r.status==="waiting"?' <button class="btn pinkb" onclick="notifyDone(\''+r.id+'\')">Done</button>':"")+
-      '</div>').join(""):empty("No notify requests yet.");
-  }catch(e){$("notifyList").innerHTML='<div class="note y">⚠️ '+esc(e.message)+"</div>";}
-}
-async function notifyDone(id){
-  try{await api("staff-notify-done",{id});loadNotify();}
-  catch(e){alert(e.message);}
-}
 /* ---------- gift funnel (Mike Dec 28 2026) ---------- */
 let funnelRange="today",funnelData=null;
 const FUNNEL_LABELS=[["started","Started"],["searched","Searched"],
@@ -1230,7 +1195,6 @@ function go(v){
   $("v-"+v).classList.add("on");
   document.querySelectorAll(".bottomnav button").forEach(b=>b.classList.remove("on"));
   const n=$("nav-"+v);if(n)n.classList.add("on");
-  if(v==="notify"){loadNotify();$("notifyRefreshBtn").onclick=loadNotify;}
   if(v==="funnel"){loadFunnel();
     $("funnelTodayBtn").onclick=()=>{funnelRange="today";renderFunnel();};
     $("funnelWeekBtn").onclick=()=>{funnelRange="week";renderFunnel();};
@@ -1343,7 +1307,7 @@ document.addEventListener("click",async(e)=>{
   const pmD=e.target.closest("[data-pm-decline]");
   if(pmD){const card=pmD.closest(".card");
     const sel=card?card.querySelector("select[id^='pmReason-']"):null;
-    if(!sel||!sel.value){show("err","Pick 1 of the 13 decline reasons first.");return;}
+    if(!sel||!sel.value){show("err","Pick 1 of the 12 decline reasons first.");return;}
     if(!confirm("Decline with reason: "+sel.options[sel.selectedIndex].text+"? Customer gets this reason by email."))return;
     const note=card?card.querySelector("input[id^='pmNote-']"):null;
     runAction("staff-price-match-decline",{requestId:pmD.dataset.pmDecline,
