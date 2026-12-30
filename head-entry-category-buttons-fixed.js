@@ -1,13 +1,6 @@
-/* BC category buttons match product page — entry 46 FIX 2026-12-30
-   Missing-boxes fix: boxes render even if catalog fetch fails or
-   slug is not in catalog (DOM name/price/image fallback), every
-   card instance gets a box (no slug dedupe), per-card errors are
-   isolated and retried, MutationObserver always installed.
-   Card detection is main-content only: product links in the
-   header/nav/mini-cart/search dropdown/footer are never cards.
-   Oval ADD TO CART / pink registry / NO Compare baked in
-   (Mike Dec 30) so entry 49 oval patch is redundant but harmless.
-   Category/brand/collection cards only. Wishlist heart, zoom.
+/* BC category buttons match product page 2026-12-29 (SAMPLE FIRST)
+   Category/brand/collection cards only. Pink Add to Registry pill,
+   Compare checkbox + qty + orange cart, wishlist heart, zoom.
    Exact variant only for cart/wishlist/registry color; unresolved
    color goes to the new product page to pick — never guessed.
    Fail-open: catalog/resolve failure leaves the card as today.
@@ -32,6 +25,29 @@
     if (/\.html$/i.test(p)) return false; /* product/content page */
     if (/^\/(cart|checkout|checkouts|account|login|register|search)(\/|$)/.test(p)) return false;
     return /\/$/.test(p);
+  }
+  /* Lightspeed collections can be single-segment .html pages
+     (e.g. a 1-product Bento Collection), indistinguishable by
+     path alone from a product page. Those are only confirmed as
+     listings after the catalog loads: slug NOT in the catalog
+     plus a listing signal in the DOM (see start()). */
+  function maybeCollectionPath(p) {
+    p = String(p || '/');
+    return /^\/[a-z0-9-]+\.html$/i.test(p) && p !== '/index.html';
+  }
+  function pathSlug(p) {
+    var m = String(p || '').match(/^\/([a-z0-9-]+)\.html$/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+  /* Grid/list/collection wrappers also match [class*="product-"];
+     on a 1-product page they contain exactly one slug, so the old
+     check accepted the whole list as the "card" and the buttons
+     landed at the page bottom. Never accept a container. */
+  function isContainerClass(cls) {
+    cls = ' ' + String(cls || '') + ' ';
+    if (/grid-product|product-card|product-item|product-block/i.test(cls)) return false;
+    return /product-(grid|list)(?![-\w]*item)|products|collection|category|results?|wrapper|container/i
+      .test(cls);
   }
   function clampQty(n) { return Math.max(1, Math.min(9, parseInt(n, 10) || 1)); }
   function cleanColor(v) { return String(v || '').replace(/^Color\s*:\s*/i, '').trim(); }
@@ -65,27 +81,20 @@
     return (product && product[3]) || '';
   }
   function productPageUrl(slug) { return 'https://product.mystrollers.com/' + slug + '.html'; }
-  /* Never a category card: site chrome that can carry product links
-     (menu/featured item, mini-cart drawer, header search dropdown). */
-  var EXCLUDED_ZONE = 'header,footer,nav,[role="banner"],[role="navigation"],' +
-    '[role="contentinfo"],.header,.site-header,.main-header,#header,' +
-    '.footer,.site-footer,#footer,.mini-cart,.minicart,.cart-drawer,' +
-    '.drawer-cart,.search-dropdown,.search-results,[class*="mini-cart"],' +
-    '[class*="cart-drawer"],[class*="search-dropdown"]';
-  function inExcludedZone(el) {
-    return !!(el && el.closest && el.closest(EXCLUDED_ZONE));
-  }
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { slugFromHref: slugFromHref, isListingPath: isListingPath,
+      maybeCollectionPath: maybeCollectionPath, pathSlug: pathSlug,
+      isContainerClass: isContainerClass, cardRoot: cardRoot,
+      _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
-      exactVariant: exactVariant, variantImg: variantImg, productPageUrl: productPageUrl,
-      EXCLUDED_ZONE: EXCLUDED_ZONE, inExcludedZone: inExcludedZone };
+      exactVariant: exactVariant, variantImg: variantImg, productPageUrl: productPageUrl };
   }
   if (typeof document === 'undefined') return;
   if (window.__bcCategoryButtons) return;
   window.__bcCategoryButtons = true;
-  if (!window.__BC_CAT_SAMPLE__ && !isListingPath(location.pathname)) return;
+  if (!window.__BC_CAT_SAMPLE__ && !isListingPath(location.pathname) &&
+      !maybeCollectionPath(location.pathname)) return;
 
   var bySlug = null, variantsBySlug = {}, resolvePromise = null, timer = null;
 
@@ -96,22 +105,21 @@
       '.bc-cat-hide{display:none!important}' +
       '.bc-cat-actions{margin:12px 0 4px;font-family:inherit}' +
       '.bc-cat-reg{display:flex;align-items:center;justify-content:center;gap:8px;background:#ffd6e7;' +
-      'border:0;color:#222;border-radius:999px;padding:14px;min-height:52px;box-sizing:border-box;font-size:17px;' +
+      'border:2px solid #e75480;color:#222;border-radius:999px;padding:12px 14px;font-size:16px;' +
       'font-weight:900;text-decoration:none;line-height:1.2}' +
       '.bc-cat-reg:hover{background:#ffc7dd}' +
       '.bc-cat-row{display:flex;align-items:center;gap:10px;margin-top:12px}' +
       '.bc-cat-compare{display:flex;align-items:center;gap:7px;font-size:15px;color:#333;cursor:pointer;margin-right:auto}' +
       '.bc-cat-compare input{width:20px;height:20px;accent-color:#333;cursor:pointer}' +
-      '.bc-cat-qty{width:56px;height:52px;flex:none;border:1px solid #bbb;border-radius:999px;text-align:center;font-weight:800;box-sizing:border-box;' +
+      '.bc-cat-qty{width:56px;height:48px;border:1px solid #ccc;border-radius:9px;text-align:center;' +
       'font-size:16px;font-family:inherit;background:#fff;color:#222}' +
-      '.bc-cat-cart{flex:1 1 auto;height:52px;min-height:52px;border:0;border-radius:999px;background:#F18500;color:#000;cursor:pointer;' +
-      'display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;white-space:nowrap;font-size:17px;font-weight:900}' +
-      '.bc-cat-cart:hover{background:#d97700}' +
+      '.bc-cat-cart{width:64px;height:48px;border:0;border-radius:10px;background:#F18500;cursor:pointer;' +
+      'display:flex;align-items:center;justify-content:center;flex:none}' +
       '.bc-cat-cart svg{width:27px;height:27px;fill:#fff}' +
       '.bc-cat-cart[aria-busy="true"]{opacity:.65}' +
       '.bc-cat-cart.bc-cat-added{background:#137333;color:#fff;font-size:22px;font-weight:900}' +
       '.bc-cat-imgwrap{position:relative!important}' +
-      '.bc-cat-heart,.bc-cat-zoom{position:absolute;z-index:5;border:0;border-radius:50%;cursor:pointer;opacity:1!important;visibility:visible!important;' +
+      '.bc-cat-heart,.bc-cat-zoom{position:absolute;z-index:5;border:0;border-radius:50%;cursor:pointer;' +
       'display:flex;align-items:center;justify-content:center;padding:0}' +
       '.bc-cat-heart{top:10px;left:10px;width:42px;height:42px;background:#fff;color:#333;font-size:22px;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.18)}' +
@@ -166,28 +174,46 @@
     var set = {}, a = root.querySelectorAll('a[href]');
     for (var i = 0; i < a.length; i++) {
       var s = slugFromHref(a[i].href);
-      if (s) set[s] = 1;
+      if (s && bySlug[s]) set[s] = 1;
     }
     return Object.keys(set);
   }
+  /* A complete card: this product's image + title link + a price.
+     The SMALLEST such ancestor is the card. The old code kept the
+     LARGEST single-slug ancestor, which on multi-product pages is
+     stopped by the second product, but on a 1-product page (Bento
+     Collection) climbs to the grid/section wrapper — buttons then
+     append to the page bottom and heart/zoom land on the first
+     image in the wrapper. */
+  function isCompleteCard(el, slug) {
+    if (!el || !el.querySelector('img')) return false;
+    var txt = el.textContent || '';
+    return /\$\s?\d/.test(txt) && txt.length < 1200;
+  }
+  function isPageChrome(el) {
+    return !el || (typeof document !== 'undefined' && el === document.body) ||
+      el.tagName === 'MAIN' ||
+      el.tagName === 'HEADER' || el.tagName === 'FOOTER' ||
+      isContainerClass(el.className) ||
+      !!el.querySelector('h1,form[action*="search"],nav');
+  }
   function cardRoot(anchor, slug) {
-    if (inExcludedZone(anchor)) return null;
     var known = anchor.closest && anchor.closest(
-      '.product,.product-item,.product-block,.product-card,.grid-product,' +
-      '.product-grid-item,.collection-product');
-    if (known && known !== document.body && !inExcludedZone(known) &&
-        distinctSlugs(known).length === 1 && known.querySelector('img')) return known;
-    var el = anchor, best = null;
-    for (var i = 0; i < 9 && el && el !== document.body; i++) {
+      '.product-item,.product-block,.product-card,.grid-product');
+    if (known && !isPageChrome(known) && distinctSlugs(known).length === 1 &&
+        isCompleteCard(known, slug)) return known;
+    var el = anchor, fallback = null;
+    for (var i = 0; i < 9 && el; i++) {
       el = el.parentElement;
-      if (!el || el === document.body || el.tagName === 'MAIN' ||
-          inExcludedZone(el) ||
-          (el.querySelector && el.querySelector('main,[role="main"]'))) break;
+      if (!el || el.tagName === 'BODY' || el.tagName === 'MAIN') break;
       var slugs = distinctSlugs(el);
       if (slugs.length > 1) break;
-      if (slugs.length === 1 && slugs[0] === slug && el.querySelector('img')) best = el;
+      if (slugs.length !== 1 || slugs[0] !== slug) continue;
+      if (isPageChrome(el)) break; /* climbed past the card */
+      if (el.querySelector('img')) fallback = el; /* largest non-chrome */
+      if (isCompleteCard(el, slug)) return el; /* smallest complete */
     }
-    return best;
+    return fallback;
   }
 
   function nativeControl(root, re, hrefRe) {
@@ -205,7 +231,7 @@
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.closest('.bc-cat-actions')) continue;
-      if (el.tagName === 'A' && slugFromHref(el.href)) continue;
+      if (el.tagName === 'A' && slugFromHref(el.href) && bySlug[slugFromHref(el.href)]) continue;
       var txt = (el.textContent || el.value || el.getAttribute('aria-label') || '').trim();
       var href = el.href || el.action || '';
       if (/add to cart|add to registry|compare|wishlist|quick view/i.test(txt) ||
@@ -221,18 +247,44 @@
     var todo = slugs.filter(function (s) { return !(s in variantsBySlug); });
     if (!todo.length) return Promise.resolve();
     todo.forEach(function (s) { variantsBySlug[s] = null; });
-    var urls = todo.map(function (s) { return (bySlug[s] && bySlug[s][2]) || ('https://www.mystrollers.com/' + s + '.html'); });
+    var urls = todo.map(function (s) { return bySlug[s][2]; });
     return fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'search-variant-resolve', urls: urls }) })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (d) {
         todo.forEach(function (s) {
-          var url = (bySlug[s] && bySlug[s][2]) || ('https://www.mystrollers.com/' + s + '.html');
+          var url = bySlug[s][2];
           var hit = d && d.results && (d.results[url] || d.results[url.replace(/\/$/, '')]);
           var all = (hit && (hit.allVariants || hit.variants)) || [];
           variantsBySlug[s] = exactVariant(bySlug[s], all);
         });
       }).catch(function () { /* unresolved: pick color on product page */ });
+  }
+
+  function compareSet() {
+    try { return JSON.parse(sessionStorage.getItem('bc-compare-slugs') || '[]'); }
+    catch (e) { return []; }
+  }
+  function saveCompare(list) {
+    try { sessionStorage.setItem('bc-compare-slugs', JSON.stringify(list)); } catch (e) {}
+    var bar = document.getElementById('bc-cat-comparebar');
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'bc-cat-comparebar';
+      bar.className = 'bc-cat-comparebar';
+      bar.innerHTML = '<span></span><a href="#">⇄ Compare</a><button type="button">Clear</button>';
+      document.body.appendChild(bar);
+      bar.querySelector('button').onclick = function () {
+        saveCompare([]);
+        document.querySelectorAll('.bc-cat-compare input').forEach(function (c) { c.checked = false; });
+      };
+    }
+    bar.classList.toggle('show', list.length > 0);
+    if (list.length) {
+      bar.querySelector('span').textContent = list.length + ' to compare';
+      var first = bySlug[list[0]];
+      bar.querySelector('a').href = 'https://search.mystrollers.com/?q=' +
+        encodeURIComponent((first && first[4]) || 'stroller');
+    }
   }
 
   function openZoom(src, alt) {
@@ -250,23 +302,11 @@
     ov.classList.add('open');
   }
 
-  function domProduct(root, slug) {
-    var img = root.querySelector('img');
-    var name = (img && (img.alt || '').trim()) || '';
-    if (!name) {
-      var a = root.querySelector('a[href]');
-      name = a ? (a.textContent || '').replace(/\s+/g, ' ').trim() : slug;
-    }
-    var m = (root.textContent || '').match(/\$\s*([0-9][0-9,]*\.[0-9]{2})/);
-    return [name, m ? parseFloat(m[1].replace(/,/g, '')) : 0,
-      'https://www.mystrollers.com/' + slug + '.html',
-      (img && (img.currentSrc || img.src)) || '', '', '', '', '', '', '', '', ''];
-  }
   function enhance(root, slug) {
-    if (inExcludedZone(root)) return;
     if (root.dataset.bcCatButtons) return;
-    if (root.querySelector('.bc-cat-actions')) { root.dataset.bcCatButtons = '1'; return; }
-    var p = bySlug[slug] || domProduct(root, slug);
+    root.dataset.bcCatButtons = '1';
+    var p = bySlug[slug];
+    var nativeCompare = nativeControl(root, /compare/i, /\/compare/i);
     var nativeWish = nativeControl(root, /wishlist/i, /wishlistAdd/i);
     hideOldControls(root);
 
@@ -303,10 +343,13 @@
     var box = document.createElement('div');
     box.className = 'bc-cat-actions';
     box.innerHTML =
-      '<a class="bc-cat-reg" href="#">Add to Registry</a>' +
+      '<a class="bc-cat-reg" href="#">🎁 Add to Registry</a>' +
       '<div class="bc-cat-row">' +
+      '<label class="bc-cat-compare"><input type="checkbox"> Compare</label>' +
       '<input class="bc-cat-qty" type="number" min="1" max="9" value="1" aria-label="Quantity">' +
-      '<button type="button" class="bc-cat-cart" aria-label="Add to Cart">🛒 ADD TO CART</button></div>';
+      '<button type="button" class="bc-cat-cart" aria-label="Add to cart">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM3 2h3l2.6 12.4a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.6L22 7H6"/></svg>' +
+      '</button></div>';
     root.appendChild(box);
 
     var reg = box.querySelector('.bc-cat-reg');
@@ -318,11 +361,24 @@
     }
     paintRegistry();
 
+    var cmp = box.querySelector('.bc-cat-compare input');
+    cmp.checked = compareSet().indexOf(slug) >= 0;
+    cmp.onchange = function () {
+      if (nativeCompare && nativeCompare !== cmp) {
+        if (nativeCompare.type === 'checkbox') {
+          if (nativeCompare.checked !== cmp.checked) nativeCompare.click();
+        } else nativeCompare.click();
+        return;
+      }
+      var list = compareSet().filter(function (s) { return s !== slug; });
+      if (cmp.checked) list.push(slug);
+      saveCompare(list);
+    };
 
     var qty = box.querySelector('.bc-cat-qty');
     qty.onchange = function () { qty.value = clampQty(qty.value); };
     var cart = box.querySelector('.bc-cat-cart');
-    var cartSvg = cart.textContent;
+    var cartSvg = cart.innerHTML;
     cart.onclick = function () {
       if (cart.dataset.busy) return;
       cart.dataset.busy = '1'; cart.setAttribute('aria-busy', 'true');
@@ -336,74 +392,71 @@
             cart.classList.add('bc-cat-added'); cart.textContent = '✓';
             toast('Added to cart ✓ (' + count + ')');
             setTimeout(function () {
-              cart.classList.remove('bc-cat-added'); cart.textContent = cartSvg;
+              cart.classList.remove('bc-cat-added'); cart.innerHTML = cartSvg;
             }, 2200);
           });
       }).catch(function () { toast('Could not add — tap again'); })
         .then(function () { delete cart.dataset.busy; cart.removeAttribute('aria-busy'); });
     };
 
-    root.dataset.bcCatButtons = '1';
     resolveVariants([slug]).then(paintRegistry);
   }
 
-  function listingAnchors() {
-    /* Cards live in main content. Only fall back to the whole page
-       when main carries no product links (theme without a real main);
-       excluded-zone checks below still protect header/footer then. */
-    var main = document.querySelector('main,[role="main"]');
-    if (main) {
-      var inMain = main.querySelectorAll('a[href]');
-      for (var i = 0; i < inMain.length; i++) {
-        if (slugFromHref(inMain[i].href) && !inExcludedZone(inMain[i])) return inMain;
-      }
-    }
-    return document.querySelectorAll('a[href]');
-  }
   function scan() {
-    if (!bySlug) bySlug = {};
+    if (!bySlug) return;
     css();
-    var anchors = listingAnchors();
+    var anchors = document.querySelectorAll('a[href]'), seen = {};
     for (var i = 0; i < anchors.length; i++) {
-      if (inExcludedZone(anchors[i])) continue;
       var slug = slugFromHref(anchors[i].href);
-      if (!slug) continue;
-      try {
-        var root = cardRoot(anchors[i], slug);
-        if (!root || root.dataset.bcCatButtons) continue;
-        if (root.closest && root.closest('[data-bc-cat-buttons]')) continue;
-        if (root.querySelector('.bc-cat-actions')) continue;
-        enhance(root, slug);
-      } catch (e) { /* one bad card never blocks the rest; retried next scan */ }
+      if (!slug || !bySlug[slug] || seen[slug]) continue;
+      var root = cardRoot(anchors[i], slug);
+      if (!root || root.dataset.bcCatButtons) continue;
+      seen[slug] = 1;
+      enhance(root, slug);
     }
+    saveCompare(compareSet());
   }
   function schedule() {
     if (timer) return;
     timer = setTimeout(function () { timer = null; scan(); }, 150);
+  }
+  function hasListingSignal() {
+    if (!document.body) return false;
+    if (/\b\d+\s+Products?\b/i.test(document.body.textContent || '')) return true;
+    return !!document.querySelector(
+      '[class*="product-grid"],[class*="product-list"],[class*="products"],' +
+      '[class*="collection"],[class*="category"]');
   }
   function start(products) {
     bySlug = {};
     (products || []).forEach(function (p) {
       var s = slugFromHref(p[2]); if (s) bySlug[s] = p;
     });
-    function boot() {
-      scan();
-      if (window.MutationObserver && document.body)
-        new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+    if (!Object.keys(bySlug).length) return;
+    /* .html page: a real product page (slug in catalog) and plain
+       content pages stay untouched; only a collection listing
+       (slug not a product + listing signal, e.g. "1 Products")
+       gets category buttons. */
+    if (!window.__BC_CAT_SAMPLE__ && maybeCollectionPath(location.pathname)) {
+      if (bySlug[pathSlug(location.pathname)]) return;
+      if (document.body && !hasListingSignal()) return;
+      if (!document.body) {
+        document.addEventListener('DOMContentLoaded', function () {
+          if (hasListingSignal()) start(products);
+        });
+        return;
+      }
     }
-    if (document.body) boot();
-    else document.addEventListener('DOMContentLoaded', boot);
+    if (document.body) {
+      scan();
+      if (window.MutationObserver)
+        new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+    } else document.addEventListener('DOMContentLoaded', scan);
   }
 
   if (window.__BC_CAT_SAMPLE_CATALOG__) { start(window.__BC_CAT_SAMPLE_CATALOG__); return; }
-  function loadCatalog(attempt) {
-    fetch(CATALOG_URL + '?v=' + Math.floor(Date.now() / 3600000))
-      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (d) { start(d.products || []); })
-      .catch(function () {
-        if (attempt < 1) setTimeout(function () { loadCatalog(attempt + 1); }, 800);
-        else start([]); /* boxes still render from card DOM */
-      });
-  }
-  loadCatalog(0);
+  fetch(CATALOG_URL + '?v=' + Math.floor(Date.now() / 3600000))
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (d) { start(d.products || []); })
+    .catch(function () { /* fail open: cards stay exactly as today */ });
 })();
