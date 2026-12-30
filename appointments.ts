@@ -41,6 +41,11 @@
 //   staff-type-save {staffToken, id?, label, minutes, seats,
 //     showToCustomers, blurb, noticeHours}  (add/edit types;
 //     noticeHours = minimum hours ahead customers must book)
+//   staff-type-delete-check {staffToken, id} (counts + canDelete)
+//   staff-type-delete {staffToken, id, confirm:"DELETE"}
+//     (Mike Dec 30 safeguards: staff only; blocked while upcoming
+//     booked appointments use the type; last type cannot be deleted;
+//     past/cancelled rows keep their booked type_label snapshot)
 //   Staff override (Mike Dec 30): staff-add / staff-reschedule /
 //   availability with a valid staffToken + override:true may book
 //   inside the notice window, during Mincha/blocked times, after
@@ -112,8 +117,12 @@
 // type_label as booked and keeps its starts_at/ends_at (a move keeps
 // the booked length, even if the type duration was edited since).
 // Hidden types stop NEW customer bookings only; staff can still book
-// them and existing customers can still confirm/move/cancel. Types
-// are hidden, never deleted, so old bookings always resolve.
+// them and existing customers can still confirm/move/cancel. Delete
+// (Mike Dec 30, sample approved): staff may delete any type incl. the
+// original styles, but only with typed DELETE, never the last type,
+// and never while an upcoming booked appointment uses it (that row
+// could no longer be moved/type-changed). Past/cancelled rows keep
+// their type_label snapshot, so history still shows the booked name.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -1158,6 +1167,23 @@ async function reminderEmailCheck(req: Request, b: any) {
   return json(req, { ok: true, emailed: claimed.length });
 }
 
+// Delete-type safeguards (Mike Dec 30): counts for the confirm sheet
+// and the delete itself. Upcoming = booked and not yet ended
+// (in-progress counts too). Past = booked and already ended.
+async function typeDeleteCounts(id: string) {
+  const nowIso = new Date().toISOString();
+  const base = () => db.from("appointments")
+    .select("id", { count: "exact", head: true }).eq("type_id", id);
+  const [up, past, canc] = await Promise.all([
+    base().eq("status", "booked").gt("ends_at", nowIso),
+    base().eq("status", "booked").lte("ends_at", nowIso),
+    base().eq("status", "cancelled"),
+  ]);
+  if (up.error || past.error || canc.error) return null;
+  return { upcoming: up.count ?? 0, past: past.count ?? 0,
+    cancelled: canc.count ?? 0 };
+}
+
 // ---------- dispatch ----------
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
@@ -1180,7 +1206,7 @@ Deno.serve(async (req: Request) => {
           seatsConfigured: true, seatSettingsConfigured: true,
           staffBackToBackConfigured: true, bufferControlConfigured: true,
           appointmentTypesConfigured: true, staffOverrideConfigured: true,
-          noticeHoursConfigured: true,
+          noticeHoursConfigured: true, deleteTypeConfigured: true,
           staffReminderEmailConfigured: !!APPT_CRON_SECRET && !!RESEND_API_KEY });
       case "config": {
         // Customers see showing types only. Staff (valid staffToken)
@@ -1440,6 +1466,43 @@ Deno.serve(async (req: Request) => {
         return json(req, { ok: true,
           appointmentTypes: (types ?? []).map(typeView),
           type: types ? typeView(typeMap(types).get(saved.id)!) : null });
+      }
+
+      case "staff-type-delete-check":
+      case "staff-type-delete": {
+        const staff = await staffAuth(b);
+        if (!staff) return fail(req, "Log in first.", 403);
+        const id = clean(b.id, 40);
+        if (!id) return fail(req, "Pick an appointment type.");
+        const existing = await getTypes(true);
+        if (!existing) return fail(req, "Could not load appointment types.", 500);
+        const cur = typeMap(existing).get(id);
+        if (!cur) return fail(req, "Appointment type not found.", 404);
+        const counts = await typeDeleteCounts(id);
+        if (!counts) return fail(req, "Could not check appointments for this type.", 500);
+        const isLast = existing.length <= 1;
+        const canDelete = !isLast && counts.upcoming === 0;
+        if (action === "staff-type-delete-check")
+          return json(req, { ok: true, id, label: cur.label, ...counts,
+            isLast, canDelete });
+        if (clean(b.confirm, 20) !== "DELETE")
+          return fail(req, "Type DELETE to confirm.");
+        if (isLast)
+          return fail(req, "Cannot delete. At least one appointment style must remain.", 409);
+        if (counts.upcoming > 0)
+          return fail(req, `Cannot delete yet. This style has ${counts.upcoming} upcoming appointment${counts.upcoming === 1 ? "" : "s"}. Move or cancel those first, or hide the type instead.`, 409);
+        const { data, error } = await db.from("appointment_types")
+          .delete().eq("id", id).select("id,label").single();
+        if (error || !data) {
+          console.error("appointments type delete", error?.code ?? "");
+          return fail(req, "Could not delete appointment type.", 500);
+        }
+        typesCache = null; minchaSettingsCache = null;
+        const types = await getTypes(true);
+        await audit("appt-type-deleted", `appt-type-delete:${ip}`,
+          { by: staff.name, id, label: cur.label, ...counts });
+        return json(req, { ok: true, deletedId: id, label: cur.label,
+          ...counts, appointmentTypes: (types ?? []).map(typeView) });
       }
       case "staff-block-rule-save": {
         const staff = await staffAuth(b);

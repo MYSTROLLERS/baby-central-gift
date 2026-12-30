@@ -69,6 +69,14 @@ details.card.type-blocked[open]{background:#f2f2f2}
 .days input{width:auto;margin:0}
 .ruleRow{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid #ecd9a0;padding:9px 0}
 .ruleRow .grow{flex:1}.ruleRow button{margin:0;padding:9px 12px;min-height:40px}
+.delModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);padding:18px;box-sizing:border-box;z-index:50}
+.delSheet{max-width:560px;margin:8vh auto;background:#fff;border-radius:18px;padding:20px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.delSheet h2{margin:0 0 10px;font-size:20px}
+.delBlocked{background:#fff0f0;border:1px solid #f3b3ad;border-radius:12px;padding:12px}
+.delWarn{background:#fff7e6;border:1px solid #f2d492;border-radius:12px;padding:12px}
+.delSheet label{display:block;font-weight:700;margin:14px 0 6px}
+.delSheet input{margin:0}
+button.dangerBtn{background:#b42318;color:#fff}
 .minchaSettings{border-top:1px solid #ddd0f2;margin-top:10px;padding-top:8px}
 .minchaSettings summary{font-weight:700;cursor:pointer}
 .minchaSettings label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
@@ -231,7 +239,10 @@ h1{text-align:center}
 <p class="muted">Add or edit appointment names, duration, seats, notice hours, and whether
 customers see them. Both Layette lengths share the Layette seats.
 Changes apply to future bookings only — existing bookings stay as booked.
-Hide a type instead of deleting it, so old bookings still show right.</p>
+Delete is blocked while upcoming appointments use a type — move or
+cancel those first, or hide the type instead. Past and cancelled
+appointments stay in history with the name they were booked with.
+The last type cannot be deleted.</p>
 <div id="typesList"><p class="muted">Loading…</p></div>
 <button class="pink wide" id="typeAddBtn" type="button">+ Add new appointment type</button>
 <div id="typeForm" style="display:none">
@@ -254,6 +265,14 @@ Hide a type instead of deleting it, so old bookings still show right.</p>
 <button class="grey wide" id="tfCancel" type="button">Cancel</button>
 </div>
 </details>
+
+<div class="delModal" id="delTypeModal"><div class="delSheet" role="dialog" aria-modal="true">
+<h2 id="delTypeTitle"></h2><div id="delTypeBody"></div>
+<div id="delTypeConfirmBox"><label for="delTypeTyped">Type DELETE to confirm</label>
+<input id="delTypeTyped" autocomplete="off" placeholder="DELETE"></div>
+<div class="row"><button class="dangerBtn" id="delTypeConfirm" type="button" disabled>Delete type</button>
+<button class="grey" id="delTypeCancel" type="button">Cancel</button></div>
+</div></div>
 
 <details class="setupBox blockedBox" id="bufferBox">
 <summary>⏱ Appointment buffer</summary>
@@ -629,9 +648,41 @@ function renderTypes(list,error){
     const edit=document.createElement("button");edit.type="button";
     edit.className="grey";edit.textContent="Edit";
     edit.onclick=()=>openTypeForm(t);row.appendChild(edit);
+    const del=document.createElement("button");del.type="button";
+    del.className="red";del.textContent="Delete";
+    del.onclick=()=>openDeleteType(t);row.appendChild(del);
     host.appendChild(row);
   });
 }
+
+let deletingType=null;
+async function openDeleteType(t){
+  deletingType=t;
+  $("delTypeTyped").value="";$("delTypeConfirm").disabled=true;
+  $("delTypeTitle").textContent='Delete \u201c'+t.label+'\u201d?';
+  $("delTypeBody").innerHTML='<p class="muted">Checking appointments\u2026</p>';
+  $("delTypeConfirmBox").style.display="none";
+  $("delTypeModal").style.display="block";
+  const x=await call({action:"staff-type-delete-check",staffToken:token,id:t.id});
+  if(!deletingType||deletingType.id!==t.id)return;
+  if(!x.ok){$("delTypeBody").innerHTML='<div class="delBlocked"></div>';
+    $("delTypeBody").querySelector(".delBlocked").textContent=x.error||"Could not check this type.";return;}
+  if(x.isLast){
+    $("delTypeBody").innerHTML='<div class="delBlocked"><b>Cannot delete.</b> At least one appointment style must remain.</div>';
+    return;
+  }
+  if(x.upcoming>0){
+    $("delTypeBody").innerHTML='<div class="delBlocked"><b>Cannot delete yet.</b> This style has <b>'+
+      x.upcoming+' upcoming appointment'+(x.upcoming===1?"":"s")+'</b>.<br><br>'+
+      'Move or cancel those appointments first \u2014 or Edit this type and set <b>Show to customers: No</b> to hide it instead. Existing appointments will not be touched.</div>';
+    return;
+  }
+  $("delTypeConfirmBox").style.display="block";
+  $("delTypeBody").innerHTML='<div class="delWarn">No upcoming appointments use this style.<br><br>'+
+    x.past+' past and '+x.cancelled+' cancelled appointment'+((x.past+x.cancelled)===1?"":"s")+
+    ' will <b>stay in history with this name</b>. Customers and staff will no longer be able to book this style.</div>';
+}
+function closeDeleteType(){deletingType=null;$("delTypeModal").style.display="none";}
 async function loadList(){
   // Show All = every upcoming appointment, not only the next 14 days
   // (backend default). Far-future "to" — Mincha list stays capped
@@ -1005,6 +1056,28 @@ $("bufferSave").onclick=async()=>{
   $("bufferSave").disabled=false;$("bufferSave").textContent="Save buffer";
   show(x.ok?"Buffer saved: "+bufferMinutes+" minutes. Future bookings only — existing bookings stay as booked.":x.error,x.ok);
   if(x.ok&&x.bufferSettings)renderBuffer(x.bufferSettings,false);
+  loadList();
+};
+
+$("delTypeCancel").onclick=closeDeleteType;
+$("delTypeTyped").oninput=()=>{$("delTypeConfirm").disabled=$("delTypeTyped").value.trim()!=="DELETE";};
+$("delTypeConfirm").onclick=async()=>{
+  if(!deletingType||$("delTypeTyped").value.trim()!=="DELETE")return;
+  const t=deletingType;
+  $("delTypeConfirm").disabled=true;$("delTypeConfirm").textContent="Deleting\u2026";
+  const x=await call({action:"staff-type-delete",staffToken:token,id:t.id,confirm:"DELETE"});
+  $("delTypeConfirm").textContent="Delete type";
+  if(x.ok){
+    closeDeleteType();
+    if(editingTypeId===t.id)closeTypeForm();
+    if(x.appointmentTypes)renderTypes(x.appointmentTypes,false);
+    show("Appointment type deleted: "+t.label+". Past and cancelled appointments stay in history.",true);
+  }else{
+    show(x.error,false);
+    $("delTypeBody").innerHTML='<div class="delBlocked"></div>';
+    $("delTypeBody").querySelector(".delBlocked").textContent=x.error||"Could not delete this type.";
+    $("delTypeConfirmBox").style.display="none";
+  }
   loadList();
 };
 $("typeAddBtn").onclick=()=>openTypeForm(null);
