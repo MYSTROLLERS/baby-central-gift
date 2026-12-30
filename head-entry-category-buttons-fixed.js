@@ -1,6 +1,10 @@
-/* BC category buttons match product page 2026-12-29 (SAMPLE FIRST)
-   Category/brand/collection cards only. Pink Add to Registry pill,
-   Compare checkbox + qty + orange cart, wishlist heart, zoom.
+/* BC category buttons match product page — v20261230d
+   Category/brand/collection cards only. Pink oval Add to Registry,
+   qty pill + oval ADD TO CART, NO Compare, wishlist heart, zoom.
+   v d: header/nav/mini-cart/search/footer product links are never
+   cards (they won the slug dedupe on 1-product Bento, so the real
+   card got no buttons and boxes landed in the header/page bottom);
+   card = smallest complete ancestor; no slug dedupe.
    Exact variant only for cart/wishlist/registry color; unresolved
    color goes to the new product page to pick — never guessed.
    Fail-open: catalog/resolve failure leaves the card as today.
@@ -49,6 +53,12 @@
     return /product-(grid|list)(?![-\w]*item)|products|collection|category|results?|wrapper|container/i
       .test(cls);
   }
+  var EXCLUDED_ZONE = 'header,footer,nav,[role="banner"],[role="navigation"],' +
+    '[role="contentinfo"],.header,.site-header,#header,.mini-cart,.cart-drawer,' +
+    '[class*="search-dropdown"],[class*="search-results"],.bc-cat-actions';
+  function inExcludedZone(el) {
+    return !!(el && el.closest && el.closest(EXCLUDED_ZONE));
+  }
   function clampQty(n) { return Math.max(1, Math.min(9, parseInt(n, 10) || 1)); }
   function cleanColor(v) { return String(v || '').replace(/^Color\s*:\s*/i, '').trim(); }
   function registryUrl(name, price, image, link, color) {
@@ -86,6 +96,7 @@
     module.exports = { slugFromHref: slugFromHref, isListingPath: isListingPath,
       maybeCollectionPath: maybeCollectionPath, pathSlug: pathSlug,
       isContainerClass: isContainerClass, cardRoot: cardRoot,
+      inExcludedZone: inExcludedZone, EXCLUDED_ZONE: EXCLUDED_ZONE,
       _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
       exactVariant: exactVariant, variantImg: variantImg, productPageUrl: productPageUrl };
@@ -105,19 +116,19 @@
       '.bc-cat-hide{display:none!important}' +
       '.bc-cat-actions{margin:12px 0 4px;font-family:inherit}' +
       '.bc-cat-reg{display:flex;align-items:center;justify-content:center;gap:8px;background:#ffd6e7;' +
-      'border:2px solid #e75480;color:#222;border-radius:999px;padding:12px 14px;font-size:16px;' +
+      'border:0;color:#222;border-radius:999px;padding:14px;min-height:52px;box-sizing:border-box;font-size:17px;' +
       'font-weight:900;text-decoration:none;line-height:1.2}' +
       '.bc-cat-reg:hover{background:#ffc7dd}' +
-      '.bc-cat-row{display:flex;align-items:center;gap:10px;margin-top:12px}' +
+      '.bc-cat-row{display:flex;align-items:stretch;gap:10px;margin-top:12px}' +
       '.bc-cat-compare{display:flex;align-items:center;gap:7px;font-size:15px;color:#333;cursor:pointer;margin-right:auto}' +
       '.bc-cat-compare input{width:20px;height:20px;accent-color:#333;cursor:pointer}' +
-      '.bc-cat-qty{width:56px;height:48px;border:1px solid #ccc;border-radius:9px;text-align:center;' +
+      '.bc-cat-qty{width:56px;height:52px;flex:none;border:1px solid #bbb;border-radius:999px;text-align:center;font-weight:800;box-sizing:border-box;' +
       'font-size:16px;font-family:inherit;background:#fff;color:#222}' +
-      '.bc-cat-cart{width:64px;height:48px;border:0;border-radius:10px;background:#F18500;cursor:pointer;' +
-      'display:flex;align-items:center;justify-content:center;flex:none}' +
+      '.bc-cat-cart{flex:1 1 auto;height:52px;min-height:52px;border:0;border-radius:999px;background:#F18500;color:#000;' +
+      'font-size:17px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;white-space:nowrap}' +
       '.bc-cat-cart svg{width:27px;height:27px;fill:#fff}' +
       '.bc-cat-cart[aria-busy="true"]{opacity:.65}' +
-      '.bc-cat-cart.bc-cat-added{background:#137333;color:#fff;font-size:22px;font-weight:900}' +
+      '.bc-cat-cart.bc-cat-added{background:#137333;color:#fff}' +
       '.bc-cat-imgwrap{position:relative!important}' +
       '.bc-cat-heart,.bc-cat-zoom{position:absolute;z-index:5;border:0;border-radius:50%;cursor:pointer;' +
       'display:flex;align-items:center;justify-content:center;padding:0}' +
@@ -198,9 +209,10 @@
       !!el.querySelector('h1,form[action*="search"],nav');
   }
   function cardRoot(anchor, slug) {
+    if (inExcludedZone(anchor)) return null;
     var known = anchor.closest && anchor.closest(
       '.product-item,.product-block,.product-card,.grid-product');
-    if (known && !isPageChrome(known) && distinctSlugs(known).length === 1 &&
+    if (known && !inExcludedZone(known) && !isPageChrome(known) && distinctSlugs(known).length === 1 &&
         isCompleteCard(known, slug)) return known;
     var el = anchor, fallback = null;
     for (var i = 0; i < 9 && el; i++) {
@@ -209,8 +221,8 @@
       var slugs = distinctSlugs(el);
       if (slugs.length > 1) break;
       if (slugs.length !== 1 || slugs[0] !== slug) continue;
-      if (isPageChrome(el)) break; /* climbed past the card */
-      if (el.querySelector('img')) fallback = el; /* largest non-chrome */
+      if (inExcludedZone(el) || isPageChrome(el)) break; /* climbed past the card */
+      if (el.querySelector('img') && (el.textContent || '').length < 1200) fallback = el;
       if (isCompleteCard(el, slug)) return el; /* smallest complete */
     }
     return fallback;
@@ -303,8 +315,7 @@
   }
 
   function enhance(root, slug) {
-    if (root.dataset.bcCatButtons) return;
-    root.dataset.bcCatButtons = '1';
+    if (!root || inExcludedZone(root) || root.dataset.bcCatButtons) return;
     var p = bySlug[slug];
     var nativeCompare = nativeControl(root, /compare/i, /\/compare/i);
     var nativeWish = nativeControl(root, /wishlist/i, /wishlistAdd/i);
@@ -343,14 +354,12 @@
     var box = document.createElement('div');
     box.className = 'bc-cat-actions';
     box.innerHTML =
-      '<a class="bc-cat-reg" href="#">🎁 Add to Registry</a>' +
+      '<a class="bc-cat-reg" href="#">Add to Registry</a>' +
       '<div class="bc-cat-row">' +
-      '<label class="bc-cat-compare"><input type="checkbox"> Compare</label>' +
       '<input class="bc-cat-qty" type="number" min="1" max="9" value="1" aria-label="Quantity">' +
-      '<button type="button" class="bc-cat-cart" aria-label="Add to cart">' +
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM3 2h3l2.6 12.4a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.6L22 7H6"/></svg>' +
-      '</button></div>';
+      '<button type="button" class="bc-cat-cart" aria-label="Add to Cart">🛒 ADD TO CART</button></div>';
     root.appendChild(box);
+    root.dataset.bcCatButtons = '1';
 
     var reg = box.querySelector('.bc-cat-reg');
     function paintRegistry() {
@@ -361,24 +370,10 @@
     }
     paintRegistry();
 
-    var cmp = box.querySelector('.bc-cat-compare input');
-    cmp.checked = compareSet().indexOf(slug) >= 0;
-    cmp.onchange = function () {
-      if (nativeCompare && nativeCompare !== cmp) {
-        if (nativeCompare.type === 'checkbox') {
-          if (nativeCompare.checked !== cmp.checked) nativeCompare.click();
-        } else nativeCompare.click();
-        return;
-      }
-      var list = compareSet().filter(function (s) { return s !== slug; });
-      if (cmp.checked) list.push(slug);
-      saveCompare(list);
-    };
-
     var qty = box.querySelector('.bc-cat-qty');
     qty.onchange = function () { qty.value = clampQty(qty.value); };
     var cart = box.querySelector('.bc-cat-cart');
-    var cartSvg = cart.innerHTML;
+    var cartLabel = cart.innerHTML;
     cart.onclick = function () {
       if (cart.dataset.busy) return;
       cart.dataset.busy = '1'; cart.setAttribute('aria-busy', 'true');
@@ -389,10 +384,10 @@
         return fetch(cartAddUrl(v.variantId, n), { credentials: 'include', mode: 'no-cors' })
           .then(function () {
             var count = bumpCart(n);
-            cart.classList.add('bc-cat-added'); cart.textContent = '✓';
+            cart.classList.add('bc-cat-added'); cart.textContent = '✓ Added';
             toast('Added to cart ✓ (' + count + ')');
             setTimeout(function () {
-              cart.classList.remove('bc-cat-added'); cart.innerHTML = cartSvg;
+              cart.classList.remove('bc-cat-added'); cart.innerHTML = cartLabel;
             }, 2200);
           });
       }).catch(function () { toast('Could not add — tap again'); })
@@ -402,19 +397,31 @@
     resolveVariants([slug]).then(paintRegistry);
   }
 
+  function listingAnchors() {
+    var main = document.querySelector('main,[role="main"]');
+    if (main) {
+      var inMain = main.querySelectorAll('a[href]');
+      for (var i = 0; i < inMain.length; i++) {
+        var sl = slugFromHref(inMain[i].href);
+        if (sl && bySlug[sl] && !inExcludedZone(inMain[i])) return inMain;
+      }
+    }
+    return document.querySelectorAll('a[href]');
+  }
   function scan() {
     if (!bySlug) return;
     css();
-    var anchors = document.querySelectorAll('a[href]'), seen = {};
+    var anchors = listingAnchors();
     for (var i = 0; i < anchors.length; i++) {
-      var slug = slugFromHref(anchors[i].href);
-      if (!slug || !bySlug[slug] || seen[slug]) continue;
-      var root = cardRoot(anchors[i], slug);
-      if (!root || root.dataset.bcCatButtons) continue;
-      seen[slug] = 1;
-      enhance(root, slug);
+      try {
+        if (inExcludedZone(anchors[i])) continue;
+        var slug = slugFromHref(anchors[i].href);
+        if (!slug || !bySlug[slug]) continue;
+        var root = cardRoot(anchors[i], slug);
+        if (!root || root.dataset.bcCatButtons) continue;
+        enhance(root, slug);
+      } catch (e) { /* one bad card never blocks the rest */ }
     }
-    saveCompare(compareSet());
   }
   function schedule() {
     if (timer) return;
