@@ -3756,8 +3756,22 @@ async function searchProductVariants(key: string): Promise<any | null> {
     .catch(() => null);
   if (!r?.ok) return null;
   const prod = (await r.json().catch(() => ({})))?.product;
-  const rawVars = (prod?.variants && typeof prod.variants === "object")
+  let rawVars = (prod?.variants && typeof prod.variants === "object")
     ? Object.values(prod.variants) as any[] : [];
+  // Sole-variant products (Mike Dec 30 2026, Bugaboo Butterfly1
+  // Car Seat Adaptor $69.95: every button said "Could not check
+  // this item"): Lightspeed ?format=json returns variants:false
+  // (no options/matrix) for a one-variant product — its only
+  // variant id is product.vid (adaptor: id 52523402, vid
+  // 86369297, sku 100045001, image 48126926). Synthesize that
+  // sole variant ONLY when variants is literally false, so a
+  // multi-variant product whose variants failed to parse never
+  // guesses its default color (vid there is just the first
+  // color, e.g. Vista V3). Fixes search + product + accessories,
+  // which all share this resolver.
+  if (!rawVars.length && prod?.variants === false && prod?.vid)
+    rawVars = [{ id: prod.vid, title: prod.variant ?? "",
+      sku: prod.sku ?? "", image: prod.image ?? "" }];
   // Add to Cart (Mike Dec 29 10:19 AM, sample A): mystrollers.com
   // cart-add is /cart/add/<variantId>/ (saved product pages show
   // that exact anchor + product_configure_form action; Lightspeed
