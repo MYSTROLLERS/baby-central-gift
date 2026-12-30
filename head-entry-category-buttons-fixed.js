@@ -1,4 +1,4 @@
-/* BC category buttons match product page — v20261230e
+/* BC category buttons match product page — v20261230f
    Category/brand/collection cards only. Variation images under
    price (tap = exact color), pink oval Add to Registry,
    qty pill + oval ADD TO CART, NO Compare, wishlist heart, zoom.
@@ -134,7 +134,7 @@
     var s = document.createElement('style'); s.id = 'bc-cat-btn-css';
     s.textContent =
       '.bc-cat-hide{display:none!important}' +
-      '.bc-cat-actions{margin:12px 0 4px;font-family:inherit}' +
+      '.bc-cat-actions{margin:10px 0 4px;font-family:inherit}' +
       '.bc-cat-reg{display:flex;align-items:center;justify-content:center;gap:8px;background:#ffd6e7;' +
       'border:0;color:#222;border-radius:999px;padding:14px;min-height:52px;box-sizing:border-box;font-size:17px;' +
       'font-weight:900;text-decoration:none;line-height:1.2}' +
@@ -158,16 +158,17 @@
       '.bc-cat-zoom{right:10px;bottom:10px;width:46px;height:46px;background:#F18500;color:#fff;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.20)}' +
       '.bc-cat-zoom svg{width:22px;height:22px;fill:#fff}' +
-      '.bc-cat-vars{display:flex;gap:8px;align-items:flex-start;padding:8px 2px 0;height:68px;' +
-      'min-height:68px;max-height:68px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;margin-top:4px}' +
+      '.bc-cat-vars{display:none;gap:8px;align-items:flex-start;padding:8px 2px 0;' +
+      'overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;margin-top:4px}' +
+      '.bc-cat-vars.bc-show{display:flex}' +
       '.bc-cat-vars::-webkit-scrollbar{height:6px}' +
       '.bc-cat-varthumb{display:block;position:relative;flex:none;width:52px;height:52px;padding:3px;' +
       'border:1px solid #ddd;border-radius:8px;background:#f7f7f7;cursor:pointer;box-sizing:border-box}' +
       '.bc-cat-varthumb img{width:100%!important;height:100%!important;object-fit:contain;display:block}' +
       '.bc-cat-varthumb:hover,.bc-cat-varthumb:focus-visible{border-color:#222;outline:2px solid #222;outline-offset:-2px}' +
       '.bc-cat-varthumb.bc-active{border-color:#F18500;outline:3px solid #F18500;outline-offset:-3px}' +
-      '.bc-cat-varstatus{color:#888;font-size:14px;padding-top:14px;white-space:nowrap}' +
-      '.bc-cat-colorline{min-height:24px;font-size:15px;margin:2px 0 0;color:#222}' +
+      '.bc-cat-colorline{font-size:15px;line-height:1.35;margin:4px 0 0;color:#222}' +
+      '.bc-cat-colorline:empty{display:none}' +
       '.bc-cat-toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);z-index:9999;' +
       'background:#137333;color:#fff;border-radius:999px;padding:13px 18px;font-size:16px;font-weight:900;' +
       'box-shadow:0 10px 30px rgba(0,0,0,.25);opacity:0;visibility:hidden;transition:.2s;display:flex;gap:14px;align-items:center}' +
@@ -421,7 +422,7 @@
     var varsRow = document.createElement('div');
     varsRow.className = 'bc-cat-vars';
     varsRow.setAttribute('aria-label', 'Variations');
-    varsRow.innerHTML = '<span class="bc-cat-varstatus">Loading colors\u2026</span>';
+    /* Hidden (no blank gap) until resolver confirms 2+ variants. */
     var colorLine = document.createElement('div');
     colorLine.className = 'bc-cat-colorline';
     root.appendChild(varsRow);
@@ -466,8 +467,8 @@
       var vars = allVariantsBySlug[slug] || [];
       paintRegistry();
       if (vars.length < 2) {
-        varsRow.innerHTML = '<span class="bc-cat-varstatus">' +
-          (vars.length ? 'One color' : '') + '</span>';
+        varsRow.classList.remove('bc-show');
+        varsRow.innerHTML = '';
         if (vars.length === 1) {
           selectedVariant = vars[0];
           var only = cleanColor(vars[0].label);
@@ -509,6 +510,7 @@
         paintRegistry();
       }
       varsRow.innerHTML = '';
+      varsRow.classList.add('bc-show');
       vars.forEach(function (v) {
         var label = cleanColor(v.label);
         var b = document.createElement('button');
