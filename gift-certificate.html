@@ -118,6 +118,9 @@ details .accBody a{color:#c2185b;font-weight:700}
 @keyframes bcBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(5px)}}
 .confirmLab input{width:22px;height:22px;flex:0 0 22px;margin-top:1px}
 .groupLink{display:inline-block;margin-top:12px;color:#c2185b;font-weight:700;font-size:15px}
+/* BC done button + $15 min 2026-12-30 */
+.againBtn{display:block;text-align:center;margin:18px 0 6px;background:#db2777;color:#fff;border-radius:999px;padding:18px 14px;font-size:20px;font-weight:800;text-decoration:none;box-shadow:0 4px 14px rgba(219,39,119,.35)}
+.againSub{display:block;text-align:center;color:#666;font-size:14px;margin:0 0 6px}
 .cardBox{display:none;margin-top:16px;background:#fff;border:1.5px solid #f0dcea;border-radius:16px;padding:16px}
 .cardBox.show{display:block}
 .cardErr{display:none;margin-top:12px;background:#fff0f0;border:1.5px solid #e57373;border-radius:12px;padding:12px 14px;color:#8b1a1a;font-weight:600}
@@ -176,7 +179,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       <div class="howStep s1">
         <div class="howNum" aria-hidden="true">1</div>
         <div><h4 id="howAmountTitle">Pick an amount</h4>
-        <p id="howAmountText">Anywhere from $10 to $1,000. Choose a set amount or enter your own.</p>
+        <p id="howAmountText">Anywhere from $15 to $1,000. Choose a set amount or enter your own.</p>
         <span class="howPill" id="howAmountPill">● $101</span></div>
       </div>
       <div class="howStep s2">
@@ -223,8 +226,8 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     <p class="hint hidden" id="goalHint" style="margin:0 0 10px">This is the total you want to collect together — not what you pay alone.</p>
     <div class="amounts" id="amounts"></div>
     <div class="customWrap" id="customWrap">
-      <label for="custom" id="customLabel">Custom amount ($10–$1,000)</label>
-      <input id="custom" type="number" inputmode="numeric" min="10" max="1000" step="1" placeholder="Enter amount, like 52">
+      <label for="custom" id="customLabel">Custom amount ($15–$1,000)</label>
+      <input id="custom" type="number" inputmode="numeric" min="15" max="1000" step="1" placeholder="Enter amount, like 52">
     </div>
 
     <label for="cell">Their cell number</label>
@@ -281,7 +284,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     <button type="button" class="multiLink" id="addAnotherBtn">➕ Add another gift certificate</button>
     <span class="multiSub" id="multiSub">Send to someone else too — stay on this page, pay once together</span>
     <button class="send" id="sendBtn" type="button">Send Gift Certificate &nbsp;→</button>
-    <p class="small" id="smallLine">No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top</p>
+    <p class="small" id="smallLine">No email needed &nbsp;•&nbsp; $15–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top</p>
     <div class="result" id="result"></div>
   </div>
 
@@ -314,7 +317,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
 (function(){
   "use strict";
   var CFG = window.GIFT_CONFIG || {};
-  var singleAmounts=[10,26,52,101,152,201,252,301,501];
+  var singleAmounts=[15,26,52,101,152,201,252,301,501];
   var groupAmounts=[26,52,101,152,201,252,301,501];   // Mike Dec 25: goal $20-$1,000, no $10 button
   var groupMode=false;                  // "Who is this gift from?" choice
   var pickedAmount=101, customMode=false;
@@ -470,11 +473,11 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     });
     $("amountLabel").textContent=on?"Group goal amount":"Amount";
     $("howAmountTitle").textContent=on?"Pick a goal":"Pick an amount";
-    $("howAmountText").textContent=on?"The total you want to collect together ($20\u2013$1,000) \u2014 not what you pay alone.":"Anywhere from $10 to $1,000. Choose a set amount or enter your own.";
+    $("howAmountText").textContent=on?"The total you want to collect together ($20\u2013$1,000) \u2014 not what you pay alone.":"Anywhere from $15 to $1,000. Choose a set amount or enter your own.";
     $("goalHint").classList.toggle("hidden",!on);
-    $("customLabel").textContent=on?"Custom goal ($20–$1,000)":"Custom amount ($10–$1,000)";
-    $("custom").min=on?"20":"10";
-    $("smallLine").innerHTML=on?"No email needed &nbsp;•&nbsp; Group goal $20–$1,000 &nbsp;•&nbsp; 2 or more people chip in together":"No email needed &nbsp;•&nbsp; $10–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top";
+    $("customLabel").textContent=on?"Custom goal ($20–$1,000)":"Custom amount ($15–$1,000)";
+    $("custom").min=on?"20":"15";
+    $("smallLine").innerHTML=on?"No email needed &nbsp;•&nbsp; Group goal $20–$1,000 &nbsp;•&nbsp; 2 or more people chip in together":"No email needed &nbsp;•&nbsp; $15–$1,000 &nbsp;•&nbsp; Just you, or group gift — pick at the top";
     // Mike Dec 25: group mode "Instead of from. message from group"
     $("fromLabel").textContent=on?"Message from group":"From";
     $("from").placeholder=on?"Group name, like: The Cohen Family":"Your name";
@@ -684,7 +687,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
   function validate(){
     var a=currentAmount();
     if(groupMode&&(a<20||a>1000))return "Please pick a goal from $20 to $1000.";
-    if(!groupMode&&(a<10||a>1000))return "Please choose an amount from $10 to $1,000.";
+    if(!groupMode&&(a<15||a>1000))return "Please choose an amount from $15 to $1,000.";
     // Name box is hidden when found by cell — never ask for it then.
     if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
       return "Please enter their name.";
@@ -900,7 +903,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
   }
   function validateGiftOnly(){
     var a=currentAmount();
-    if(a<10||a>1000)return "Please choose an amount from $10 to $1,000.";
+    if(a<15||a>1000)return "Please choose an amount from $15 to $1,000.";
     if(!$("to").value.trim()&&!picked&&resultsSource!=="cell")
       return "Please enter their name.";
     if(!$("from").value.trim())return "Please enter who it is from.";
@@ -1208,12 +1211,10 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       r.appendChild(line);
     });
     appendDoneCards(r,d.gifts||[]);
-    var again=document.createElement("a");again.href=location.pathname;
-    again.textContent="Send another gift";again.className="groupLink";
-    again.style.display="block";
-    r.appendChild(again);r.classList.add("show");
+    makeAgain(r);r.classList.add("show");
     requestAnimationFrame(function(){r.scrollIntoView({behavior:"smooth",block:"center"});});
   }
+  function makeAgain(r){var again=document.createElement("a");again.href=location.pathname;again.textContent="\u2795 Send another gift certificate";again.className="againBtn";var sub=document.createElement("span");sub.className="againSub";sub.textContent="Use the form again \u2014 starts fresh, nothing is charged again.";r.append(again,sub);}
   function markDone(){
     paidDone=true;var btn=$("sendBtn");
     btn.disabled=true;btn.textContent="Done \u2713";btn.classList.add("done");
@@ -1228,10 +1229,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
         "'s Baby Central account."+(d.textSent?" We texted them.":"")
       : "Your payment went through. We are adding "+d.amount+" to "+
         d.recipientFirstName+"'s account now — gift "+d.code+".";
-    var again=document.createElement("a");again.href=location.pathname;
-    again.textContent="Send another gift";again.className="groupLink";
-    again.style.display="block";
-    r.append(h,p,again);r.classList.add("show");
+    r.append(h,p);makeAgain(r);r.classList.add("show");
     requestAnimationFrame(function(){r.scrollIntoView({behavior:"smooth",block:"center"});});
   }
   // ---- Venmo / Zelle QR (same as send.html) ----
@@ -1299,13 +1297,10 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
         (d.paymentMethod==="venmo"?"Venmo":"Zelle")+" payment, then add "+d.amount+
         (d.multi?" total to your friends' Baby Central accounts and text them."
                 :" to your friend's Baby Central account and text them.");
-      var again=document.createElement("a");again.href=location.pathname;
-      again.textContent="Send another gift";again.className="groupLink";
-      again.style.display="block";
       r.append(h,p);
       if(d.multi)appendDoneCards(r,loadDoneGifts().length?loadDoneGifts():doneGiftSnapshot(),
         function(){return false;});
-      r.appendChild(again);r.classList.add("show");
+      makeAgain(r);r.classList.add("show");
       requestAnimationFrame(function(){r.scrollIntoView({behavior:"smooth",block:"center"});});
     }catch(e){showErr(e.message);
       if(btn){btn.disabled=false;btn.textContent="I Paid — Send to Store";}}
@@ -1357,5 +1352,5 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
 (function(){var of=window.fetch;if(of&&!window.__bcFetchV4){window.__bcFetchV4=1;window.fetch=function(u,o){var url=String(u&&u.url||u);var manual=url.indexOf('/create-manual')>-1||url.indexOf('/manual-claim')>-1;if(!manual||url.indexOf('gift-money')<0)return of.call(this,u,o);var self=this;function attempt(n){var oo=Object.assign({},o||{});var ctl=new AbortController();oo.signal=ctl.signal;var t=setTimeout(function(){ctl.abort();},25000);return of.call(self,u,oo).then(function(r){clearTimeout(t);return r;},function(e){clearTimeout(t);if(n<1)return attempt(n+1);throw e;});}return attempt(0);};}setInterval(function(){document.querySelectorAll('button[disabled]').forEach(function(b){if(/Sending/.test(b.textContent)){var now=Date.now();if(!b.dataset.bcSince)b.dataset.bcSince=now;else if(now-Number(b.dataset.bcSince)>8000&&!/Still/.test(b.textContent))b.textContent='Still sending\u2026 please wait';}else if(b.dataset.bcSince)delete b.dataset.bcSince;});},1000);})();
 </script>
 <script>/* BC card Paid direct no pending flash v7 done-leftover fix 2026-12-30 */
-(function(){var st=document.createElement('style');st.textContent='#result{background:#fff;min-height:55vh}.bcDoneCard{display:flex!important;visibility:visible!important;opacity:1!important}';document.head.appendChild(st);function txt(id){var n=document.getElementById(id);return n?n.textContent.trim():'';}var obs=null,busy=false,card=null;function check(){if(busy)return;var r=document.getElementById('result');if(!r||!/Thank you/.test(r.textContent))return;if(r.querySelector('.bcMultiCard')){try{var html2=r.innerHTML;if(sessionStorage.getItem('bcDoneHtml')!==html2)sessionStorage.setItem('bcDoneHtml',html2);}catch(e){}return;}busy=true;if(obs)obs.disconnect();try{var raw=r.textContent;var manual=/once your|Venmo|Zelle|sent your gift|sent gift/i.test(raw);var cardPaid=/payment went through/i.test(raw)&&/adding/i.test(raw);var paid=!manual&&((/is now in/.test(raw)&&!/adding/i.test(raw))||cardPaid);var amt=(raw.match(/\$[\d,]+(?:\.\d{2})?/)||[])[0]||txt('pvAmount');var m=raw.match(/from\s+(.+?)\s+is now in\s+(.+?)'s/);var m2=raw.match(/adding\s+\$[\d,.]+\s+to\s+(.+?)'s account/);var fromName=m?m[1]:txt('pvFrom');var toName=m?m[2]:(m2?m2[1]:txt('pvTo'));var walker=document.createTreeWalker(r,NodeFilter.SHOW_TEXT);var nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);nodes.forEach(function(n){var v=n.nodeValue;if(cardPaid&&/payment went through|adding/i.test(v)){v=amt+(fromName&&fromName!=='Your name'?' from '+fromName:'')+' is now in '+toName+"'s Baby Central account.";}else if(/GM-/.test(v)){v=v.replace(/\s*[\u2014-]\s*gift\s+GM-[A-Za-z0-9-]+/g,'').replace(/gift\s+GM-[A-Za-z0-9-]+\s*/g,'your gift ').replace(/GM-[A-Za-z0-9-]+/g,'');if(fromName&&fromName!=='Your name')v=v.replace(/(adding\s+\$[\d,.]+)\s+to\s+/,"$1 from "+fromName+" to ");}if(v!==n.nodeValue)n.nodeValue=v;});if(!card){var src=document.querySelector('.previewBox .card');if(src){card=src.cloneNode(true);card.classList.add('bcDoneCard');card.querySelectorAll('[id]').forEach(function(n){n.removeAttribute('id')});card.style.cssText+=';position:relative;overflow:hidden;margin:18px auto;max-width:520px;display:flex';var s=document.createElement('div');s.className='bcStamp';s.textContent=paid?'Paid !!':'Pending';s.style.cssText='position:absolute;top:52%;left:50%;transform:translate(-50%,-50%) rotate(-24deg);font-size:42px;font-weight:800;letter-spacing:3px;padding:2px 20px;border-radius:10px;white-space:nowrap;pointer-events:none;z-index:5;border:4px solid '+(paid?'rgba(26,127,55,.75);color:rgba(26,127,55,.75)':'rgba(217,119,6,.85);color:rgba(217,119,6,.85)');card.appendChild(s);}}if(card){var a=card.querySelector('.amountBig');if(a&&amt&&a.textContent!==amt)a.textContent=amt;var lines=card.querySelectorAll('.line');if(lines[0]&&toName&&lines[0].textContent!==toName)lines[0].textContent=toName;if(lines[1]&&fromName&&lines[1].textContent!==fromName)lines[1].textContent=fromName;var stamp=card.querySelector('.bcStamp');var want=paid?'Paid !!':'Pending';if(stamp&&stamp.textContent!==want){stamp.textContent=want;stamp.style.borderColor=paid?'rgba(26,127,55,.75)':'rgba(217,119,6,.85)';stamp.style.color=paid?'rgba(26,127,55,.75)':'rgba(217,119,6,.85)';}if(card.parentNode!==r){var again=r.querySelector('button');if(again)r.insertBefore(card,again);else r.appendChild(card);}}try{var html=r.innerHTML;if(sessionStorage.getItem('bcDoneHtml')!==html)sessionStorage.setItem('bcDoneHtml',html);}catch(e){}}catch(e){}busy=false;if(obs){var r2=document.getElementById('result');if(r2)obs.observe(r2,{childList:true,subtree:true,characterData:true});}}function start(){var r=document.getElementById('result');if(!r)return;try{var q=new URLSearchParams(location.search);var returning=q.has('paid')||q.has('mpaid');var saved=sessionStorage.getItem('bcDoneHtml');if(saved&&returning&&!/Thank you/.test(r.textContent)&&!q.has('cancelled')){r.innerHTML=saved;r.classList.add('show');var c=r.querySelector('.bcDoneCard');if(c)card=c;}else if(!returning){sessionStorage.removeItem('bcDoneHtml');sessionStorage.removeItem('bcDoneGifts');r.innerHTML='';r.classList.remove('show');}}catch(e){}r.addEventListener('click',function(ev){var t=ev.target&&ev.target.closest?ev.target.closest('a,button'):ev.target;if(t&&/Send another gift|Send Again/i.test(t.textContent||'')){try{sessionStorage.removeItem('bcDoneHtml');sessionStorage.removeItem('bcDoneGifts');}catch(e){}}});obs=new MutationObserver(check);obs.observe(r,{childList:true,subtree:true,characterData:true});check();}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();})();
+(function(){var st=document.createElement('style');st.textContent='#result{background:#fff;min-height:55vh}.bcDoneCard{display:flex!important;visibility:visible!important;opacity:1!important}';document.head.appendChild(st);function txt(id){var n=document.getElementById(id);return n?n.textContent.trim():'';}var obs=null,busy=false,card=null;function check(){if(busy)return;var r=document.getElementById('result');if(!r||!/Thank you/.test(r.textContent))return;if(r.querySelector('.bcMultiCard')){try{var html2=r.innerHTML;if(sessionStorage.getItem('bcDoneHtml')!==html2)sessionStorage.setItem('bcDoneHtml',html2);}catch(e){}return;}busy=true;if(obs)obs.disconnect();try{var raw=r.textContent;var manual=/once your|Venmo|Zelle|sent your gift|sent gift/i.test(raw);var cardPaid=/payment went through/i.test(raw)&&/adding/i.test(raw);var paid=!manual&&((/is now in/.test(raw)&&!/adding/i.test(raw))||cardPaid);var amt=(raw.match(/\$[\d,]+(?:\.\d{2})?/)||[])[0]||txt('pvAmount');var m=raw.match(/from\s+(.+?)\s+is now in\s+(.+?)'s/);var m2=raw.match(/adding\s+\$[\d,.]+\s+to\s+(.+?)'s account/);var fromName=m?m[1]:txt('pvFrom');var toName=m?m[2]:(m2?m2[1]:txt('pvTo'));var walker=document.createTreeWalker(r,NodeFilter.SHOW_TEXT);var nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);nodes.forEach(function(n){var v=n.nodeValue;if(cardPaid&&/payment went through|adding/i.test(v)){v=amt+(fromName&&fromName!=='Your name'?' from '+fromName:'')+' is now in '+toName+"'s Baby Central account.";}else if(/GM-/.test(v)){v=v.replace(/\s*[\u2014-]\s*gift\s+GM-[A-Za-z0-9-]+/g,'').replace(/gift\s+GM-[A-Za-z0-9-]+\s*/g,'your gift ').replace(/GM-[A-Za-z0-9-]+/g,'');if(fromName&&fromName!=='Your name')v=v.replace(/(adding\s+\$[\d,.]+)\s+to\s+/,"$1 from "+fromName+" to ");}if(v!==n.nodeValue)n.nodeValue=v;});if(!card){var src=document.querySelector('.previewBox .card');if(src){card=src.cloneNode(true);card.classList.add('bcDoneCard');card.querySelectorAll('[id]').forEach(function(n){n.removeAttribute('id')});card.style.cssText+=';position:relative;overflow:hidden;margin:18px auto;max-width:520px;display:flex';var s=document.createElement('div');s.className='bcStamp';s.textContent=paid?'Paid !!':'Pending';s.style.cssText='position:absolute;top:52%;left:50%;transform:translate(-50%,-50%) rotate(-24deg);font-size:42px;font-weight:800;letter-spacing:3px;padding:2px 20px;border-radius:10px;white-space:nowrap;pointer-events:none;z-index:5;border:4px solid '+(paid?'rgba(26,127,55,.75);color:rgba(26,127,55,.75)':'rgba(217,119,6,.85);color:rgba(217,119,6,.85)');card.appendChild(s);}}if(card){var a=card.querySelector('.amountBig');if(a&&amt&&a.textContent!==amt)a.textContent=amt;var lines=card.querySelectorAll('.line');if(lines[0]&&toName&&lines[0].textContent!==toName)lines[0].textContent=toName;if(lines[1]&&fromName&&lines[1].textContent!==fromName)lines[1].textContent=fromName;var stamp=card.querySelector('.bcStamp');var want=paid?'Paid !!':'Pending';if(stamp&&stamp.textContent!==want){stamp.textContent=want;stamp.style.borderColor=paid?'rgba(26,127,55,.75)':'rgba(217,119,6,.85)';stamp.style.color=paid?'rgba(26,127,55,.75)':'rgba(217,119,6,.85)';}if(card.parentNode!==r){var again=r.querySelector('.againBtn');if(again)r.insertBefore(card,again);else r.appendChild(card);}}try{var html=r.innerHTML;if(sessionStorage.getItem('bcDoneHtml')!==html)sessionStorage.setItem('bcDoneHtml',html);}catch(e){}}catch(e){}busy=false;if(obs){var r2=document.getElementById('result');if(r2)obs.observe(r2,{childList:true,subtree:true,characterData:true});}}function start(){var r=document.getElementById('result');if(!r)return;try{var q=new URLSearchParams(location.search);var returning=q.has('paid')||q.has('mpaid');var saved=sessionStorage.getItem('bcDoneHtml');if(saved&&returning&&!/Thank you/.test(r.textContent)&&!q.has('cancelled')){r.innerHTML=saved;r.classList.add('show');var c=r.querySelector('.bcDoneCard');if(c)card=c;}else if(!returning){sessionStorage.removeItem('bcDoneHtml');sessionStorage.removeItem('bcDoneGifts');r.innerHTML='';r.classList.remove('show');}}catch(e){}r.addEventListener('click',function(ev){var t=ev.target&&ev.target.closest?ev.target.closest('a,button'):ev.target;if(t&&/Send another gift|Send Again/i.test(t.textContent||'')){try{sessionStorage.removeItem('bcDoneHtml');sessionStorage.removeItem('bcDoneGifts');}catch(e){}}});obs=new MutationObserver(check);obs.observe(r,{childList:true,subtree:true,characterData:true});check();}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();})();
 </script>
