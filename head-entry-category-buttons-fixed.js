@@ -1,5 +1,6 @@
-/* BC category buttons match product page — v20261230d
-   Category/brand/collection cards only. Pink oval Add to Registry,
+/* BC category buttons match product page — v20261230e
+   Category/brand/collection cards only. Variation images under
+   price (tap = exact color), pink oval Add to Registry,
    qty pill + oval ADD TO CART, NO Compare, wishlist heart, zoom.
    v d: header/nav/mini-cart/search/footer product links are never
    cards (they won the slug dedupe on 1-product Bento, so the real
@@ -55,12 +56,16 @@
   }
   var EXCLUDED_ZONE = 'header,footer,nav,[role="banner"],[role="navigation"],' +
     '[role="contentinfo"],.header,.site-header,#header,.mini-cart,.cart-drawer,' +
-    '[class*="search-dropdown"],[class*="search-results"],.bc-cat-actions';
+    '[class*="search-dropdown"],[class*="search-results"],.bc-cat-actions,.bc-cat-vars';
   function inExcludedZone(el) {
     return !!(el && el.closest && el.closest(EXCLUDED_ZONE));
   }
   function clampQty(n) { return Math.max(1, Math.min(9, parseInt(n, 10) || 1)); }
-  function cleanColor(v) { return String(v || '').replace(/^Color\s*:\s*/i, '').trim(); }
+  function cleanColor(v) {
+    return String(v || '').replace(/\s+/g, ' ').trim()
+      .replace(/^(color|colour|finish|fabric|style)\s*:\s*/i, '')
+      .replace(/\s*\/\s*/g, ' / ');
+  }
   function registryUrl(name, price, image, link, color) {
     color = cleanColor(color);
     var named = color && String(name).toLowerCase().indexOf(color.toLowerCase()) < 0
@@ -84,6 +89,19 @@
     var hits = vars.filter(function (v) { return String(v.imageId || '') === main; });
     return hits.length === 1 ? hits[0] : null;
   }
+  /* Main color first, then resolver order; one thumb per exact
+     variant with an image. Gallery extras are never mixed in. */
+  function orderVariants(product, all) {
+    var seen = {}, main = fileIdOf(product && product[3]);
+    var vars = (all || []).filter(function (v) {
+      var id = String((v && v.variantId) || '');
+      if (!/^\d+$/.test(id) || seen[id] || !v.imageId) return false;
+      seen[id] = 1; return true;
+    });
+    return vars.sort(function (a, b) {
+      return (String(b.imageId) === main) - (String(a.imageId) === main);
+    });
+  }
   function variantImg(product, v) {
     var shop = String((product && product[3]) || '').match(/\/shops\/(\d+)\/files\//);
     if (v && v.imageId && shop)
@@ -99,7 +117,8 @@
       inExcludedZone: inExcludedZone, EXCLUDED_ZONE: EXCLUDED_ZONE,
       _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
-      exactVariant: exactVariant, variantImg: variantImg, productPageUrl: productPageUrl };
+      exactVariant: exactVariant, orderVariants: orderVariants, cleanColor: cleanColor,
+      variantImg: variantImg, productPageUrl: productPageUrl };
   }
   if (typeof document === 'undefined') return;
   if (window.__bcCategoryButtons) return;
@@ -107,7 +126,8 @@
   if (!window.__BC_CAT_SAMPLE__ && !isListingPath(location.pathname) &&
       !maybeCollectionPath(location.pathname)) return;
 
-  var bySlug = null, variantsBySlug = {}, resolvePromise = null, timer = null;
+  var bySlug = null, variantsBySlug = {}, allVariantsBySlug = {}, timer = null;
+  var resolveQueue = {}, resolveWaiters = {}, resolveTimer = null;
 
   function css() {
     if (document.getElementById('bc-cat-btn-css')) return;
@@ -138,6 +158,16 @@
       '.bc-cat-zoom{right:10px;bottom:10px;width:46px;height:46px;background:#F18500;color:#fff;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.20)}' +
       '.bc-cat-zoom svg{width:22px;height:22px;fill:#fff}' +
+      '.bc-cat-vars{display:flex;gap:8px;align-items:flex-start;padding:8px 2px 0;height:68px;' +
+      'min-height:68px;max-height:68px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;margin-top:4px}' +
+      '.bc-cat-vars::-webkit-scrollbar{height:6px}' +
+      '.bc-cat-varthumb{display:block;position:relative;flex:none;width:52px;height:52px;padding:3px;' +
+      'border:1px solid #ddd;border-radius:8px;background:#f7f7f7;cursor:pointer;box-sizing:border-box}' +
+      '.bc-cat-varthumb img{width:100%!important;height:100%!important;object-fit:contain;display:block}' +
+      '.bc-cat-varthumb:hover,.bc-cat-varthumb:focus-visible{border-color:#222;outline:2px solid #222;outline-offset:-2px}' +
+      '.bc-cat-varthumb.bc-active{border-color:#F18500;outline:3px solid #F18500;outline-offset:-3px}' +
+      '.bc-cat-varstatus{color:#888;font-size:14px;padding-top:14px;white-space:nowrap}' +
+      '.bc-cat-colorline{min-height:24px;font-size:15px;margin:2px 0 0;color:#222}' +
       '.bc-cat-toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);z-index:9999;' +
       'background:#137333;color:#fff;border-radius:999px;padding:13px 18px;font-size:16px;font-weight:900;' +
       'box-shadow:0 10px 30px rgba(0,0,0,.25);opacity:0;visibility:hidden;transition:.2s;display:flex;gap:14px;align-items:center}' +
@@ -255,22 +285,51 @@
     }
   }
 
+  /* Batch-resolve: cards enhanced in the same scan share calls,
+     max 24 slugs per call (resolver cap). Results cached per slug:
+     variantsBySlug = exact shown variant (or null, never guessed),
+     allVariantsBySlug = ordered true variants for the thumb row. */
+  function flushResolve() {
+    resolveTimer = null;
+    var todo = Object.keys(resolveQueue);
+    resolveQueue = {};
+    for (var i = 0; i < todo.length; i += 24) {
+      (function (chunk) {
+        var urls = chunk.map(function (slug) { return bySlug[slug][2]; });
+        fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'search-variant-resolve', urls: urls }) })
+          .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+          .then(function (d) {
+            chunk.forEach(function (slug) {
+              var url = bySlug[slug][2];
+              var hit = d && d.results && (d.results[url] || d.results[url.replace(/\/$/, '')]);
+              var all = (hit && (hit.allVariants || hit.variants)) || [];
+              allVariantsBySlug[slug] = orderVariants(bySlug[slug], all);
+              variantsBySlug[slug] = exactVariant(bySlug[slug], all);
+            });
+          }).catch(function () {
+            chunk.forEach(function (slug) {
+              if (!(slug in allVariantsBySlug)) allVariantsBySlug[slug] = [];
+              if (!(slug in variantsBySlug)) variantsBySlug[slug] = null;
+            });
+          }).then(function () {
+            chunk.forEach(function (slug) {
+              (resolveWaiters[slug] || []).forEach(function (fn) { fn(); });
+              delete resolveWaiters[slug];
+            });
+          });
+      })(todo.slice(i, i + 24));
+    }
+  }
   function resolveVariants(slugs) {
-    var todo = slugs.filter(function (s) { return !(s in variantsBySlug); });
-    if (!todo.length) return Promise.resolve();
-    todo.forEach(function (s) { variantsBySlug[s] = null; });
-    var urls = todo.map(function (s) { return bySlug[s][2]; });
-    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'search-variant-resolve', urls: urls }) })
-      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (d) {
-        todo.forEach(function (s) {
-          var url = bySlug[s][2];
-          var hit = d && d.results && (d.results[url] || d.results[url.replace(/\/$/, '')]);
-          var all = (hit && (hit.allVariants || hit.variants)) || [];
-          variantsBySlug[s] = exactVariant(bySlug[s], all);
-        });
-      }).catch(function () { /* unresolved: pick color on product page */ });
+    return Promise.all((slugs || []).map(function (slug) {
+      if (slug in allVariantsBySlug) return Promise.resolve();
+      return new Promise(function (done) {
+        (resolveWaiters[slug] = resolveWaiters[slug] || []).push(done);
+        resolveQueue[slug] = 1;
+        if (!resolveTimer) resolveTimer = setTimeout(flushResolve, 60);
+      });
+    }));
   }
 
   function compareSet() {
@@ -317,6 +376,7 @@
   function enhance(root, slug) {
     if (!root || inExcludedZone(root) || root.dataset.bcCatButtons) return;
     var p = bySlug[slug];
+    var selectedVariant = null;
     var nativeCompare = nativeControl(root, /compare/i, /\/compare/i);
     var nativeWish = nativeControl(root, /wishlist/i, /wishlistAdd/i);
     hideOldControls(root);
@@ -333,7 +393,7 @@
         heart.classList.add('bc-on'); heart.textContent = '♥';
         if (nativeWish && nativeWish !== heart) { nativeWish.click(); return; }
         resolveVariants([slug]).then(function () {
-          var v = variantsBySlug[slug];
+          var v = selectedVariant || variantsBySlug[slug];
           location.href = (/^\d+$/.test(String(p[11] || '')) && v)
             ? 'https://www.mystrollers.com/account/wishlistAdd/' + p[11] +
               '/?variant_id=' + encodeURIComponent(v.variantId)
@@ -358,12 +418,20 @@
       '<div class="bc-cat-row">' +
       '<input class="bc-cat-qty" type="number" min="1" max="9" value="1" aria-label="Quantity">' +
       '<button type="button" class="bc-cat-cart" aria-label="Add to Cart">🛒 ADD TO CART</button></div>';
+    var varsRow = document.createElement('div');
+    varsRow.className = 'bc-cat-vars';
+    varsRow.setAttribute('aria-label', 'Variations');
+    varsRow.innerHTML = '<span class="bc-cat-varstatus">Loading colors\u2026</span>';
+    var colorLine = document.createElement('div');
+    colorLine.className = 'bc-cat-colorline';
+    root.appendChild(varsRow);
+    root.appendChild(colorLine);
     root.appendChild(box);
     root.dataset.bcCatButtons = '1';
 
     var reg = box.querySelector('.bc-cat-reg');
     function paintRegistry() {
-      var v = variantsBySlug[slug];
+      var v = selectedVariant || variantsBySlug[slug];
       reg.href = registryUrl(p[0], p[1], variantImg(p, v),
         v ? productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId) : productPageUrl(slug),
         v ? v.label : '');
@@ -378,7 +446,7 @@
       if (cart.dataset.busy) return;
       cart.dataset.busy = '1'; cart.setAttribute('aria-busy', 'true');
       resolveVariants([slug]).then(function () {
-        var v = variantsBySlug[slug];
+        var v = selectedVariant || variantsBySlug[slug];
         if (!v) { location.href = productPageUrl(slug); return; }
         var n = clampQty(qty.value); qty.value = n;
         return fetch(cartAddUrl(v.variantId, n), { credentials: 'include', mode: 'no-cors' })
@@ -394,7 +462,82 @@
         .then(function () { delete cart.dataset.busy; cart.removeAttribute('aria-busy'); });
     };
 
-    resolveVariants([slug]).then(paintRegistry);
+    function paintVariations() {
+      var vars = allVariantsBySlug[slug] || [];
+      paintRegistry();
+      if (vars.length < 2) {
+        varsRow.innerHTML = '<span class="bc-cat-varstatus">' +
+          (vars.length ? 'One color' : '') + '</span>';
+        if (vars.length === 1) {
+          selectedVariant = vars[0];
+          var only = cleanColor(vars[0].label);
+          colorLine.innerHTML = only ? 'Color: <b></b>' : '';
+          if (only) colorLine.querySelector('b').textContent = only;
+          paintRegistry();
+        }
+        return;
+      }
+      var origSrc = img ? (img.currentSrc || img.src) : '';
+      var origSrcset = img ? img.getAttribute('srcset') : null;
+      function showPhoto(v) {
+        if (!img) return;
+        if (origSrcset) img.removeAttribute('srcset');
+        img.src = variantImg(p, v);
+        var label = cleanColor(v.label);
+        colorLine.innerHTML = label ? 'Color: <b></b>' : '';
+        if (label) colorLine.querySelector('b').textContent = label;
+      }
+      function restorePhoto() {
+        if (selectedVariant) { showPhoto(selectedVariant); return; }
+        if (img && origSrc) {
+          img.src = origSrc;
+          if (origSrcset) img.setAttribute('srcset', origSrcset);
+        }
+        colorLine.innerHTML = '';
+      }
+      function choose(v, btn) {
+        selectedVariant = v;
+        showPhoto(v);
+        varsRow.querySelectorAll('.bc-cat-varthumb').forEach(function (x) {
+          x.classList.toggle('bc-active', x === btn);
+        });
+        var links = root.querySelectorAll('a[href]');
+        for (var i = 0; i < links.length; i++) {
+          if (slugFromHref(links[i].href) === slug)
+            links[i].href = productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId);
+        }
+        paintRegistry();
+      }
+      varsRow.innerHTML = '';
+      vars.forEach(function (v) {
+        var label = cleanColor(v.label);
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'bc-cat-varthumb';
+        if (label) b.title = label;
+        b.setAttribute('aria-label', (label || 'Variation') + ' — tap to select this color');
+        var t = document.createElement('img');
+        t.alt = label || ''; t.loading = 'lazy'; t.src = variantImg(p, v);
+        b.appendChild(t);
+        b.addEventListener('mouseenter', function () { showPhoto(v); });
+        b.addEventListener('focus', function () { showPhoto(v); });
+        b.addEventListener('mouseleave', restorePhoto);
+        b.addEventListener('blur', restorePhoto);
+        b.addEventListener('click', function (e) {
+          e.preventDefault(); e.stopPropagation(); choose(v, b);
+        });
+        varsRow.appendChild(b);
+      });
+      /* Pre-select the shown main color only when it is unique —
+         the same exact variant cart would use today. */
+      var exact = variantsBySlug[slug];
+      if (exact) {
+        var idx = vars.indexOf(vars.filter(function (v) {
+          return String(v.variantId) === String(exact.variantId);
+        })[0]);
+        if (idx >= 0) choose(vars[idx], varsRow.children[idx]);
+      }
+    }
+    resolveVariants([slug]).then(paintVariations);
   }
 
   function listingAnchors() {
