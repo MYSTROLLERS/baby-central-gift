@@ -9344,6 +9344,7 @@ Deno.serve(async (req: Request) => {
         staffCancelOrderConfigured: true, staffCancelCodeConfigured: true,
         singleLeanTextConfigured: true,
         giftFunnelConfigured: true,
+        storePhoneConfigured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -9415,6 +9416,14 @@ Deno.serve(async (req: Request) => {
       case "staff-group-close": return await staffGroupAction(req, b, ip, b.action);
       case "staff-login": return await staffLogin(req, b, ip);
       case "staff-admin-verify": return await staffAdminVerify(req, b, ip);
+      case "store-check": {
+        // Mike Dec 31 2026: gift page auto-fills store phone in store.
+        // Boolean only — never return the IP (staff-only display rule).
+        if (await rateLimited(`gift-store-check:${ip}`, 600))
+          return json(req, { ok: true, inStore: false });
+        await audit("gift-store-check", `gift-store-check:${ip}`, {});
+        return json(req, { ok: true, inStore: ip === BABY_CENTRAL_POS_IP });
+      }
       case "funnel-event": return await funnelEvent(req, b, ip);
       case "staff-funnel": return await staffFunnel(req, b);
       case "notify-back-in-stock": return await notifyBackInStock(req, b, ip);

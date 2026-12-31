@@ -255,6 +255,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     <p class="hint hidden" id="fromHint">This is who the gift is from, shown on the certificate. Your cell below is how we reach you.</p>
     <label for="buyerCell">Your cell number</label>
     <input id="buyerCell" type="tel" inputmode="tel" autocomplete="tel" placeholder="(718) 555-0123">
+    <p class="hint hidden" id="storePhoneHint" style="color:#1a7f37;font-weight:700">🏪 In store — store number filled for you. Type over it if the buyer wants their own number.</p>
     <p class="hint">For your receipt, and so we can reach you if needed.</p>
     <label for="buyerEmail">Your email (optional)</label>
     <input id="buyerEmail" type="email" inputmode="email" autocomplete="email" placeholder="Only if you want an email receipt">
@@ -421,6 +422,17 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       .catch(function(){});}catch(e){}
   }
   if(!/[?&](paid|mpaid|cancelled)=/.test(location.search))funnel("started");
+  // Mike Dec 31 2026: in store, auto-fill store phone so staff
+  // don't type it. Editable, never overwrites a typed number,
+  // fails silently at home / on any error / on payment return.
+  if(!/[?&](paid|mpaid|cancelled)=/.test(location.search)){
+    api("store-check",{}).then(function(d){
+      if(d&&d.inStore&&!$("buyerCell").value.trim()){
+        $("buyerCell").value="718-372-2229";
+        $("storePhoneHint").classList.remove("hidden");
+      }
+    }).catch(function(){});
+  }
   async function api(action,body){
     var r=await fetch(CFG.apiBase,{method:"POST",
       headers:{"Content-Type":"application/json"},
