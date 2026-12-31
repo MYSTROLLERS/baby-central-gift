@@ -4154,7 +4154,28 @@ async function searchConfig(req: Request, b: any) {
     // True stock always ships (compact slug/variant map): it can be
     // newer than either catalog. No row/SQL yet => null, page falls
     // back to feed availability and says so in staff, never fakes.
-    stock: stockRow?.stock ?? null, ...stockMeta(stockRow) });
+    // skuIndex stays server-side (search-sku) so this payload and
+    // the page localStorage cache do not grow by ~5,000 entries.
+    stock: stockRow?.stock ? { p: stockRow.stock.p, v: stockRow.stock.v } : null,
+    ...stockMeta(stockRow) });
+}
+async function searchSku(req: Request, b: any, ip: string) {
+  const code = clean(b.q, 40).toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (code.length < 4 || !/\d/.test(code))
+    return json(req, { ok: true, hits: [] });
+  if (await rateLimited(`search-sku:${ip}`, 300))
+    return json(req, { ok: true, hits: [] });
+  const stockRow = await searchStockRow();
+  const idx = stockRow?.stock?.skuIndex ?? {};
+  const toHit = (a: any[]) => ({ slug: a[0], variantId: a[1],
+    label: a[2], code: a[3], kind: a[4] });
+  if (idx[code]) return json(req, { ok: true, hits: [toHit(idx[code])] });
+  const hits: any[] = [];
+  for (const k of Object.keys(idx)) {
+    if (k.startsWith(code)) { hits.push(toHit(idx[k]));
+      if (hits.length >= 8) break; }
+  }
+  return json(req, { ok: true, hits });
 }
 async function staffSearchRules(req: Request, b: any) {
   const staff = await staffAuth(b);
@@ -4336,7 +4357,7 @@ function variantStockCode(v: any): [number, number] {
 async function fetchTrueStock() {
   const [products, variants] = await Promise.all([
     ecomStockPages("products", "id,url,title,visibility"),
-    ecomStockPages("variants", "id,title,stockLevel,stockTracking,product"),
+    ecomStockPages("variants", "id,title,stockLevel,stockTracking,product,sku,ean"),
   ]);
   if (products.length < 1000 || variants.length < 1000)
     throw new Error(`Lightspeed inventory looked wrong (${products.length} products, ${variants.length} variants); stock kept as-is.`);
@@ -4353,6 +4374,12 @@ async function fetchTrueStock() {
   }
   const bySlug: Record<string, [number, number, number]> = {};
   const byVariant: Record<string, [number, number, number]> = {};
+  // SKU search (Mike Dec 31 2026): feed has no variant SKU, so the
+  // hourly true-stock refresh also indexes every variant sku+ean.
+  // normCode -> [slug, variantId, label, displayCode, kind]
+  const skuIndex: Record<string, any[]> = {};
+  const normCode = (x: any) => clean(x, 40).toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
   const agg = new Map<string, { code: number; qty: number; auto: number }>();
   for (const v of variants) {
     if (!v?.id) continue;
@@ -4362,6 +4389,12 @@ async function fetchTrueStock() {
     byVariant[String(v.id)] = [code, qty, autoById.get(pid) ?? 0];
     const slug = slugById.get(pid);
     if (!slug) continue;
+    for (const [raw, kind] of [[v?.sku, "SKU"], [v?.ean, "Barcode"]]) {
+      const display = clean(raw, 40), key = normCode(raw);
+      if (key.length >= 4 && !skuIndex[key])
+        skuIndex[key] = [slug, String(v.id),
+          clean(v?.title, 120), display, kind];
+    }
     const cur = agg.get(slug) ?? { code: 0, qty: 0, auto: autoById.get(pid) ?? 0 };
     cur.qty += Math.max(0, qty);
     // in/untracked beats backorder beats out
@@ -4376,7 +4409,10 @@ async function fetchTrueStock() {
   }
   if (agg.size < 1000)
     throw new Error(`Lightspeed inventory matched only ${agg.size} products; stock kept as-is.`);
-  return { stock: { p: bySlug, v: byVariant },
+  const skuCount = Object.keys(skuIndex).length;
+  if (skuCount < 1000)
+    throw new Error(`Lightspeed SKU index looked wrong (${skuCount} codes); stock kept as-is.`);
+  return { stock: { p: bySlug, v: byVariant, skuIndex }, skuCount,
     productCount: agg.size, variantCount: Object.keys(byVariant).length,
     inCount, backCount, outCount };
 }
@@ -9478,6 +9514,7 @@ Deno.serve(async (req: Request) => {
       case "staff-search-allow-ip": return await staffSearchAllowIp(req, b, ip);
       case "staff-search-allow-remove": return await staffSearchAllowRemove(req, b, ip);
       case "search-config": return await searchConfig(req, b);
+      case "search-sku": return await searchSku(req, b, ip);
       case "staff-search-rules": return await staffSearchRules(req, b);
       case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
       case "staff-search-brandrow-save": return await staffSearchBrandRowSave(req, b, ip);
