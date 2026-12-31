@@ -13,7 +13,7 @@ body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ari
 .testbar{background:#222;color:#fff;text-align:center;font-weight:800;letter-spacing:.06em;padding:9px 12px;font-size:14px}
 .wrap{max-width:1100px;margin:0 auto;padding:18px 16px 22px;display:grid;grid-template-columns:1fr;gap:22px}
 @media(min-width:860px){.wrap{grid-template-columns:1.05fr .95fr;align-items:start}}
-@media(max-width:859px){.previewCol{display:contents}.previewBox{order:1}.formCol{order:2}.howBox{order:3}}
+@media(max-width:859px){.previewCol{display:contents}.previewBox{order:1}.last10Box{order:2}.formCol{order:3}.howBox{order:4}}
 .previewBox{background:#fdeef4;border-radius:22px;padding:18px}
 .card{background:#fff;border-radius:18px;padding:22px 22px 18px;box-shadow:0 4px 18px rgba(0,0,0,.08);min-height:340px;display:flex;flex-direction:column}
 .card .stripes{height:8px;border-radius:4px;margin-bottom:16px}
@@ -153,6 +153,15 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
 .resumeBox button{display:block;width:100%;margin-top:10px;border-radius:999px;padding:13px;font-size:16px;font-weight:800;cursor:pointer}
 .resumeBox .rPaid{background:#d81b73;color:#fff;border:0}
 .resumeBox .rNo{background:#fff;color:#222;border:1.5px solid #ccc}
+/* BC last-10 in-store list 2026-12-31 (Mike approved sample):
+   left column, store connection only, hidden everywhere else. */
+.last10Box{margin-top:18px;background:#fff;border:1.5px solid #f0dcea;border-radius:22px;padding:18px;box-shadow:0 4px 18px rgba(0,0,0,.06)}
+.last10Box h3{font-family:Georgia,"Times New Roman",serif;font-size:24px;margin:0 0 4px}
+.last10Box .l10sub{color:#666;font-size:14.5px;margin:0 0 10px}
+.last10Cust{display:block;width:100%;text-align:left;background:#fffaf5;border:1.5px solid #eee;border-radius:12px;padding:11px 13px;margin:7px 0;cursor:pointer;color:#222;font-family:inherit}
+.last10Cust b{display:block;font-size:16px}
+.last10Cust span{color:#666;font-size:14px}
+.last10Cust:hover,.last10Cust.sel{border-color:#d81b73;background:#fdeef4}
 </style>
 </head>
 <body>
@@ -172,6 +181,11 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       </div>
       <p class="live">● <b>Live preview</b> — what they receive by text. Type below and watch it fill in.</p>
     </div>
+  <div class="last10Box hidden" id="last10Box">
+    <h3>🏪 Last 10 gift customers</h3>
+    <p class="l10sub">Most recent first · tap one to use again</p>
+    <div id="last10List"></div>
+  </div>
   <div class="howBox">
     <div class="howHead"><h3>How it works</h3><span>Takes about a minute</span></div>
     <div class="howStripe" aria-hidden="true"></div>
@@ -431,6 +445,40 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
         $("buyerCell").value="718-372-2229";
         $("storePhoneHint").classList.remove("hidden");
       }
+    }).catch(function(){});
+    // Mike Dec 31 2026: in store only, left side lists the last 10
+    // gift-certificate recipients; tap fills name + cell and the
+    // normal account search runs. Backend returns empty outside
+    // the store, so the box never shows at home.
+    api("store-last10",{}).then(function(d){
+      if(!d||!d.inStore||!(d.customers||[]).length)return;
+      var list=$("last10List");list.innerHTML="";
+      d.customers.slice(0,10).forEach(function(c){
+        var b=document.createElement("button");b.type="button";b.className="last10Cust";
+        var nm=document.createElement("b");nm.textContent=c.name;
+        var cell=String(c.cell||"");
+        var pretty=cell.length===10?"("+cell.slice(0,3)+") "+cell.slice(3,6)+"-"+cell.slice(6):cell;
+        var when="";
+        if(c.lastAt){
+          var days=Math.floor((Date.now()-new Date(c.lastAt).getTime())/86400000);
+          when=days<=0?" · Today":days===1?" · Yesterday":days<30?" · "+days+" days ago"
+            :" · "+new Date(c.lastAt).toLocaleDateString("en-US",{month:"short",day:"numeric"});
+        }
+        var sp=document.createElement("span");sp.textContent=pretty+when;
+        b.appendChild(nm);b.appendChild(sp);
+        b.onclick=function(){
+          Array.prototype.forEach.call(list.children,function(x){
+            x.classList.toggle("sel",x===b);});
+          clearResults();setStatus("cellStatus","");setStatus("nameStatus","");
+          $("to").value=c.name;$("cell").value=cell;
+          $("to").dispatchEvent(new Event("input",{bubbles:true}));
+          $("cell").dispatchEvent(new Event("input",{bubbles:true}));
+          changed();
+          $("cell").scrollIntoView({behavior:"smooth",block:"center"});
+        };
+        list.appendChild(b);
+      });
+      $("last10Box").classList.remove("hidden");
     }).catch(function(){});
   }
   async function api(action,body){
@@ -1352,7 +1400,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
 
 <script>/* BC live gift preview how closed buttons open 2026-12-27 */(function(){function tog(el,id,label,css){if(!el||document.getElementById(id))return;el.style.display='none';var b=document.createElement('button');b.type='button';b.id=id;b.textContent=label+' +';b.style.cssText=css;b.onclick=function(){var open=el.style.display!=='none';el.style.display=open?'none':'block';b.textContent=label+(open?' +':' −')};el.parentNode.insertBefore(b,el)}tog(document.querySelector('.previewBox'),'bcPvBtn','Gift Preview','display:block;width:100%;margin:18px 0 6px;padding:14px;border:1.5px solid #f3a8c8;border-radius:14px;background:#fff5f9;color:#d81b74;font-weight:800;font-size:16px;cursor:pointer');tog(document.querySelector('.howBox'),'bcHowBtn','How It Works','display:block;width:100%;margin:18px 0 6px;padding:14px;border:1.5px solid #a8d8f3;border-radius:14px;background:#f2faff;color:#2477a8;font-weight:800;font-size:16px;cursor:pointer')})();</script>
 
-<style>/* BC mobile how bottom gift 2026-12-27 */@media(max-width:859px){#bcPvBtn{order:1!important}.previewBox{order:1!important}.formCol{order:2!important}#bcHowBtn{order:3!important;width:100%}.howBox{order:4!important}}</style></style>
+<style>/* BC mobile how bottom gift 2026-12-27 */@media(max-width:859px){#bcPvBtn{order:1!important}.previewBox{order:1!important}.last10Box{order:2!important}.formCol{order:3!important}#bcHowBtn{order:4!important;width:100%}.howBox{order:5!important}}</style></style>
 
 <script>/* BC gift find by name cell box disappear 2026-12-27 */(function(){function fix(){var found=document.querySelector('.searchStatus.found.show,.searchStatus.found,.acct.picked');var tels=document.querySelectorAll('input[type=tel]');var cell=tels[0];if(!cell)return;var els=[cell];var lab=cell.id?document.querySelector('label[for="'+cell.id+'"]'):null;if(!lab){var p=cell.previousElementSibling;while(p&&p.tagName!=='LABEL')p=p.previousElementSibling;lab=p}if(lab)els.push(lab);var hint=cell.nextElementSibling;if(hint&&/hint|note/i.test(hint.className||''))els.push(hint);els.forEach(function(el){el.style.display=found?'none':''})}fix();setInterval(fix,500)})();</script>
 

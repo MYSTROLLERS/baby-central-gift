@@ -9345,6 +9345,7 @@ Deno.serve(async (req: Request) => {
         singleLeanTextConfigured: true,
         giftFunnelConfigured: true,
         storePhoneConfigured: true,
+        storeLast10Configured: true,
         museTextConfigured: !!(MUSE_TEXT_PUBLIC_JWK.x && MUSE_TEXT_PUBLIC_JWK.y),
       });
       case "daily-summary": return await dailySummary(req, b);
@@ -9423,6 +9424,35 @@ Deno.serve(async (req: Request) => {
           return json(req, { ok: true, inStore: false });
         await audit("gift-store-check", `gift-store-check:${ip}`, {});
         return json(req, { ok: true, inStore: ip === BABY_CENTRAL_POS_IP });
+      }
+      case "store-last10": {
+        // Mike Dec 31 2026: in store only, left side shows the last
+        // 10 gift-certificate recipients, tap to reuse. The store-IP
+        // gate is the privacy rule: outside the store this returns
+        // an empty list, always. No amounts/messages/buyers/balances.
+        if (await rateLimited(`gift-store-last10:${ip}`, 600))
+          return json(req, { ok: true, inStore: false, customers: [] });
+        await audit("gift-store-last10", `gift-store-last10:${ip}`, {});
+        if (ip !== BABY_CENTRAL_POS_IP)
+          return json(req, { ok: true, inStore: false, customers: [] });
+        const { data: rows } = await db.from("gift_money_orders")
+          .select("recipient_name,recipient_phone,recipient_customer_id,paid_at,created_at")
+          .in("status", ["paid", "fulfilling", "fulfilled", "needs_staff"])
+          .order("paid_at", { ascending: false, nullsFirst: false })
+          .limit(200);
+        const seen = new Set<string>(); const customers: any[] = [];
+        for (const r of rows ?? []) {
+          const name = clean(r.recipient_name, 80);
+          const cell = digits(r.recipient_phone);
+          if (!name || cell.length !== 10 || cell === "7183722229") continue;
+          if (/test/i.test(name)) continue;
+          const key = String(r.recipient_customer_id || cell);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          customers.push({ name, cell, lastAt: r.paid_at || r.created_at || null });
+          if (customers.length >= 10) break;
+        }
+        return json(req, { ok: true, inStore: true, customers });
       }
       case "funnel-event": return await funnelEvent(req, b, ip);
       case "staff-funnel": return await staffFunnel(req, b);
