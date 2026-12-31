@@ -1,4 +1,4 @@
-/* BC category buttons match product page — v20261230f
+/* BC category buttons match product page — v20261230g
    Category/brand/collection cards only. Variation images under
    price (tap = exact color), pink oval Add to Registry,
    qty pill + oval ADD TO CART, NO Compare, wishlist heart, zoom.
@@ -74,6 +74,23 @@
       '&product_url=' + encodeURIComponent(link || '') +
       (Number(price) > 0 ? '&price=' + encodeURIComponent(price) : '') +
       (image ? '&image=' + encodeURIComponent(image) : '');
+  }
+  var stockByVariant = null, stockPromise = null;
+  function loadStock() {
+    if (stockPromise) return stockPromise;
+    stockPromise = fetch('https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'search-config' })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      stockByVariant = (d && d.stock && d.stock.v) || {};
+    }).catch(function () { stockByVariant = {}; });
+    return stockPromise;
+  }
+  // Only Visible-when-in-stock (stock[2]===1) caps; fail open.
+  function capFor(variantId) {
+    var s = stockByVariant && stockByVariant[String(variantId)];
+    return Array.isArray(s) && s[2] === 1 && s[0] !== 3 && Number(s[1]) >= 0
+      ? Math.floor(Number(s[1])) : null;
   }
   function cartAddUrl(variantId, qty) {
     if (!/^\d+$/.test(String(variantId || ''))) return '';
@@ -440,7 +457,17 @@
     paintRegistry();
 
     var qty = box.querySelector('.bc-cat-qty');
-    qty.onchange = function () { qty.value = clampQty(qty.value); };
+    qty.onchange = function () {
+      qty.value = clampQty(qty.value);
+      loadStock().then(function () {
+        var v = selectedVariant || variantsBySlug[slug];
+        var cap = v && capFor(v.variantId);
+        if (cap !== null && cap !== false && Number(qty.value) > cap) {
+          qty.value = Math.max(1, cap);
+          toast('Only ' + cap + ' available — quantity set to ' + qty.value);
+        }
+      });
+    };
     var cart = box.querySelector('.bc-cat-cart');
     var cartLabel = cart.innerHTML;
     cart.onclick = function () {
@@ -449,7 +476,14 @@
       resolveVariants([slug]).then(function () {
         var v = selectedVariant || variantsBySlug[slug];
         if (!v) { location.href = productPageUrl(slug); return; }
-        var n = clampQty(qty.value); qty.value = n;
+        return loadStock().then(function () {
+        var n = clampQty(qty.value);
+        var cap = capFor(v.variantId);
+        if (cap !== null && n > cap) {
+          n = Math.max(1, cap);
+          toast('Only ' + cap + ' available — quantity set to ' + n);
+        }
+        qty.value = n;
         return fetch(cartAddUrl(v.variantId, n), { credentials: 'include', mode: 'no-cors' })
           .then(function () {
             var count = bumpCart(n);
@@ -459,6 +493,7 @@
               cart.classList.remove('bc-cat-added'); cart.innerHTML = cartLabel;
             }, 2200);
           });
+        });
       }).catch(function () { toast('Could not add — tap again'); })
         .then(function () { delete cart.dataset.busy; cart.removeAttribute('aria-busy'); });
     };
