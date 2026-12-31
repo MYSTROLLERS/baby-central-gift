@@ -154,14 +154,15 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
 .resumeBox .rPaid{background:#d81b73;color:#fff;border:0}
 .resumeBox .rNo{background:#fff;color:#222;border:1.5px solid #ccc}
 /* BC last-10 in-store list 2026-12-31 (Mike approved sample):
-   left column, store connection only, hidden everywhere else. */
-.last10Box{margin-top:18px;background:#fff;border:1.5px solid #f0dcea;border-radius:22px;padding:18px;box-shadow:0 4px 18px rgba(0,0,0,.06)}
-.last10Box h3{font-family:Georgia,"Times New Roman",serif;font-size:24px;margin:0 0 4px}
-.last10Box .l10sub{color:#666;font-size:14.5px;margin:0 0 10px}
-.last10Cust{display:block;width:100%;text-align:left;background:#fffaf5;border:1.5px solid #eee;border-radius:12px;padding:11px 13px;margin:7px 0;cursor:pointer;color:#222;font-family:inherit}
+   left column, store connection only, hidden everywhere else.
+   Darker box 2026-12-31: deep plum so it stands out on the store screen. */
+.last10Box{margin-top:18px;background:#33202e;border:3px solid #d81b73;border-radius:22px;padding:18px;box-shadow:0 6px 22px rgba(0,0,0,.28)}
+.last10Box h3{font-family:Georgia,"Times New Roman",serif;font-size:24px;margin:0 0 4px;color:#fff}
+.last10Box .l10sub{color:#ffd6e7;font-size:14.5px;font-weight:600;margin:0 0 10px}
+.last10Cust{display:block;width:100%;text-align:left;background:#fff;border:2px solid #fff;border-radius:12px;padding:11px 13px;margin:7px 0;cursor:pointer;color:#111;font-family:inherit}
 .last10Cust b{display:block;font-size:16px}
-.last10Cust span{color:#666;font-size:14px}
-.last10Cust:hover,.last10Cust.sel{border-color:#d81b73;background:#fdeef4}
+.last10Cust span{color:#333;font-size:14px;font-weight:600}
+.last10Cust:hover,.last10Cust.sel{border-color:#ffd6e7;background:#fdeef4}
 </style>
 </head>
 <body>
@@ -183,7 +184,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     </div>
   <div class="last10Box hidden" id="last10Box">
     <h3>🏪 Last 10 gift customers</h3>
-    <p class="l10sub">Most recent first · tap one to use again</p>
+    <p class="l10sub">A–Z by last name · tap one to use again</p>
     <div id="last10List"></div>
   </div>
   <div class="howBox">
@@ -453,7 +454,22 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     api("store-last10",{}).then(function(d){
       if(!d||!d.inStore||!(d.customers||[]).length)return;
       var list=$("last10List");list.innerHTML="";
-      d.customers.slice(0,10).forEach(function(c){
+      // Mike Dec 31 2026: still the last 10 customers, shown A-Z by last name.
+      function lastNameKey(n){
+        var t=String(n||"").trim();
+        var parts=t.split(/\s+-\s+/);
+        if(parts.length>1){
+          var first=parts[0].trim().split(/\s+/);
+          t=first.length>1?parts[0]:parts[1];
+        }
+        var w=t.replace(/[^A-Za-z' -]/g," ").trim().split(/\s+/).filter(Boolean);
+        while(w.length>1&&/^(jr|sr|ii|iii|iv)$/i.test(w[w.length-1]))w.pop();
+        return (w[w.length-1]||"").toLowerCase();
+      }
+      d.customers.slice(0,10).sort(function(a,b){
+        return lastNameKey(a.name).localeCompare(lastNameKey(b.name))
+          ||String(a.name).localeCompare(String(b.name));
+      }).forEach(function(c){
         var b=document.createElement("button");b.type="button";b.className="last10Cust";
         var nm=document.createElement("b");nm.textContent=c.name;
         var cell=String(c.cell||"");
