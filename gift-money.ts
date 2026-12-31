@@ -3465,8 +3465,12 @@ async function staffAuth(b: any): Promise<{ name: string; username: string; role
 // and how far they got. One row per browser session + step (unique
 // constraint), so retries/reloads never double-count a person. No
 // names, cells, amounts or IPs are stored in gift_funnel_events.
+// Store-IP visits are skipped entirely (Mike Dec 31 2026), so staff
+// opening/testing the gift page in store never inflate the counts.
 const FUNNEL_STEPS = ["started", "searched", "found", "send", "checkout", "paid"];
 async function funnelEvent(req: Request, b: any, ip: string) {
+  // Mike Dec 31 2026: store visits do not count in the funnel.
+  if (ip === BABY_CENTRAL_POS_IP) return json(req, { ok: true });
   const step = clean(b.step, 20);
   const sessionId = clean(b.sessionId, 64);
   if (!FUNNEL_STEPS.includes(step) || !/^[A-Za-z0-9-]{8,64}$/.test(sessionId))
