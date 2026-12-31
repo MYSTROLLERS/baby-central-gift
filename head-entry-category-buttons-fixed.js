@@ -1,9 +1,9 @@
-/* BC category buttons match product page — v20261231h
-   Category/brand/collection cards only. Variation images under
-   price (tap = exact color), then product-page button stack in
-   product order/colors (Mike Dec 31, 2026 screenshot): qty pill +
-   orange #F18500 oval ADD TO CART, black #111 Buy Now — Checkout,
-   pink #ffd6e7 oval Add to Registry. NO Compare, heart, zoom.
+/* BC category buttons — v20261231i
+   Category/brand/collection cards only. Price bigger/bold.
+   Variation COLORS under price (tap = exact color; no-photo
+   colors show their name, never another color's picture), then
+   qty pill + orange #F18500 oval ADD TO CART, pink #ffd6e7 oval
+   Add to Registry. NO Buy Now (Mike Dec 31, 2026), NO Compare.
    v d: header/nav/mini-cart/search/footer product links are never
    cards (they won the slug dedupe on 1-product Bento, so the real
    card got no buttons and boxes landed in the header/page bottom);
@@ -100,7 +100,6 @@
     return 'https://www.mystrollers.com/cart/add/' + encodeURIComponent(variantId) + '/' +
       (n > 1 ? '?quantity=' + n : '');
   }
-  function checkoutUrl() { return 'https://www.mystrollers.com/checkout/'; }
   function fileIdOf(u) { var m = String(u || '').match(/\/files\/(\d+)\//); return m ? m[1] : ''; }
   function exactVariant(product, all) {
     var vars = (all || []).filter(function (v) { return /^\d+$/.test(String(v.variantId || '')); });
@@ -109,13 +108,13 @@
     var hits = vars.filter(function (v) { return String(v.imageId || '') === main; });
     return hits.length === 1 ? hits[0] : null;
   }
-  /* Main color first, then resolver order; one thumb per exact
-     variant with an image. Gallery extras are never mixed in. */
+  /* Main color first, then resolver order; one tile per exact
+     variant, photo or name. Gallery extras never mixed in. */
   function orderVariants(product, all) {
     var seen = {}, main = fileIdOf(product && product[3]);
     var vars = (all || []).filter(function (v) {
       var id = String((v && v.variantId) || '');
-      if (!/^\d+$/.test(id) || seen[id] || !v.imageId) return false;
+      if (!/^\d+$/.test(id) || seen[id]) return false;
       seen[id] = 1; return true;
     });
     return vars.sort(function (a, b) {
@@ -129,6 +128,9 @@
     return (product && product[3]) || '';
   }
   function productPageUrl(slug) { return 'https://product.mystrollers.com/' + slug + '.html'; }
+  function isPriceText(t) {
+    return /^\$\s?\d{1,3}(,\d{3})*(\.\d{2})?$/.test(String(t || '').trim());
+  }
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { slugFromHref: slugFromHref, isListingPath: isListingPath,
@@ -137,9 +139,8 @@
       inExcludedZone: inExcludedZone, EXCLUDED_ZONE: EXCLUDED_ZONE,
       _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
-      checkoutUrl: checkoutUrl,
       exactVariant: exactVariant, orderVariants: orderVariants, cleanColor: cleanColor,
-      variantImg: variantImg, productPageUrl: productPageUrl };
+      variantImg: variantImg, productPageUrl: productPageUrl, isPriceText: isPriceText };
   }
   if (typeof document === 'undefined') return;
   if (window.__bcCategoryButtons) return;
@@ -155,15 +156,13 @@
     var s = document.createElement('style'); s.id = 'bc-cat-btn-css';
     s.textContent =
       '.bc-cat-hide{display:none!important}' +
+      '.bc-cat-price,.bc-cat-enhanced .price,.bc-cat-enhanced [class*="product-price"],.bc-cat-enhanced [class*="price-current"],.bc-cat-enhanced [class*="current-price"]{font-size:24px!important;font-weight:900!important;color:#111!important;line-height:1.2!important}' +
       '.bc-cat-actions{margin:10px 0 4px;font-family:inherit}' +
       '.bc-cat-reg{display:flex;align-items:center;justify-content:center;gap:8px;background:#ffd6e7;' +
       'border:0;color:#222;border-radius:999px;padding:14px;min-height:52px;box-sizing:border-box;font-size:17px;' +
-      'font-weight:900;text-decoration:none;line-height:1.2}' +
+      'font-weight:900;text-decoration:none;line-height:1.2;margin-top:12px}' +
       '.bc-cat-reg:hover{background:#ffc7dd}' +
       '.bc-cat-row{display:flex;align-items:stretch;gap:10px;margin-top:0!important}' +
-      '.bc-cat-buy{display:flex;align-items:center;justify-content:center;width:100%;height:52px;min-height:52px;border:0;border-radius:999px;background:#111;color:#fff;font-size:17px;font-weight:900;cursor:pointer;padding:14px;box-sizing:border-box;margin:12px 0!important;font-family:inherit;white-space:nowrap}' +
-      '.bc-cat-buy:hover{background:#333}' +
-      '.bc-cat-buy[aria-busy="true"]{opacity:.65}' +
       '.bc-cat-compare{display:flex;align-items:center;gap:7px;font-size:15px;color:#333;cursor:pointer;margin-right:auto}' +
       '.bc-cat-compare input{width:20px;height:20px;accent-color:#333;cursor:pointer}' +
       '.bc-cat-qty{width:56px;height:52px;flex:none;border:1px solid #bbb;border-radius:999px;text-align:center;font-weight:800;box-sizing:border-box;' +
@@ -189,6 +188,8 @@
       '.bc-cat-varthumb{display:block;position:relative;flex:none;width:52px;height:52px;padding:3px;' +
       'border:1px solid #ddd;border-radius:8px;background:#f7f7f7;cursor:pointer;box-sizing:border-box}' +
       '.bc-cat-varthumb img{width:100%!important;height:100%!important;object-fit:contain;display:block}' +
+      '.bc-cat-varthumb.bc-nophoto{width:76px;background:#fff;color:#222;font-size:11px;font-weight:800;line-height:1.15;padding:5px;overflow:hidden}' +
+      '.bc-cat-varthumb.bc-nophoto span{display:block;overflow:hidden}' +
       '.bc-cat-varthumb:hover,.bc-cat-varthumb:focus-visible{border-color:#222;outline:2px solid #222;outline-offset:-2px}' +
       '.bc-cat-varthumb.bc-active{border-color:#F18500;outline:3px solid #F18500;outline-offset:-3px}' +
       '.bc-cat-colorline{font-size:15px;line-height:1.35;margin:4px 0 0;color:#222}' +
@@ -405,6 +406,15 @@
     var nativeCompare = nativeControl(root, /compare/i, /\/compare/i);
     var nativeWish = nativeControl(root, /wishlist/i, /wishlistAdd/i);
     hideOldControls(root);
+    root.classList.add('bc-cat-enhanced');
+    /* Bigger, bold price: leaf element whose whole text is the
+       price; skip struck-through was/old prices. */
+    root.querySelectorAll('*').forEach(function (el) {
+      if (el.children.length || el.closest('.bc-cat-actions,.bc-cat-vars')) return;
+      if (!isPriceText(el.textContent)) return;
+      if (el.closest('del,s') || /old|was|retail|strike/i.test(String(el.className || ''))) return;
+      el.classList.add('bc-cat-price');
+    });
 
     var img = root.querySelector('img');
     if (img && img.parentElement) {
@@ -442,7 +452,6 @@
       '<div class="bc-cat-row">' +
       '<input class="bc-cat-qty" type="number" min="1" max="9" value="1" aria-label="Quantity">' +
       '<button type="button" class="bc-cat-cart" aria-label="Add to Cart">🛒 ADD TO CART</button></div>' +
-      '<button type="button" class="bc-cat-buy">Buy Now — Checkout</button>' +
       '<a class="bc-cat-reg" href="#">Add to Registry</a>';
     var varsRow = document.createElement('div');
     varsRow.className = 'bc-cat-vars';
@@ -487,8 +496,9 @@
         return loadStock().then(function () {
         var n = clampQty(qty.value);
         var cap = capFor(v.variantId);
+        if (cap === 0) { toast('Only 0 available — this item is out of stock'); return; }
         if (cap !== null && n > cap) {
-          n = Math.max(1, cap);
+          n = cap;
           toast('Only ' + cap + ' available — quantity set to ' + n);
         }
         qty.value = n;
@@ -504,31 +514,6 @@
         });
       }).catch(function () { toast('Could not add — tap again'); })
         .then(function () { delete cart.dataset.busy; cart.removeAttribute('aria-busy'); });
-    };
-
-    var buy = box.querySelector('.bc-cat-buy');
-    buy.onclick = function () {
-      if (buy.dataset.busy) return;
-      buy.dataset.busy = '1'; buy.setAttribute('aria-busy', 'true');
-      resolveVariants([slug]).then(function () {
-        var v = selectedVariant || variantsBySlug[slug];
-        if (!v) { location.href = productPageUrl(slug); return; }
-        return loadStock().then(function () {
-          var n = clampQty(qty.value);
-          var cap = capFor(v.variantId);
-          if (cap === 0) { toast('Only 0 available — this item is out of stock'); return; }
-          if (cap !== null && n > cap) {
-            n = cap;
-            toast('Only ' + cap + ' available — quantity set to ' + n);
-          }
-          qty.value = n;
-          var add = cartAddUrl(v.variantId, n);
-          return fetch(add, { credentials: 'include', mode: 'no-cors' })
-            .then(function () { location.href = checkoutUrl(); })
-            .catch(function () { location.href = add; });
-        });
-      }).catch(function () { toast('Could not add — tap again'); })
-        .then(function () { delete buy.dataset.busy; buy.removeAttribute('aria-busy'); });
     };
 
     function paintVariations() {
@@ -549,12 +534,16 @@
       var origSrc = img ? (img.currentSrc || img.src) : '';
       var origSrcset = img ? img.getAttribute('srcset') : null;
       function showPhoto(v) {
-        if (!img) return;
-        if (origSrcset) img.removeAttribute('srcset');
-        img.src = variantImg(p, v);
         var label = cleanColor(v.label);
         colorLine.innerHTML = label ? 'Color: <b></b>' : '';
         if (label) colorLine.querySelector('b').textContent = label;
+        if (!img) return;
+        if (!v.imageId) { /* no photo: never show a wrong color */
+          if (origSrc) { img.src = origSrc; if (origSrcset) img.setAttribute('srcset', origSrcset); }
+          return;
+        }
+        if (origSrcset) img.removeAttribute('srcset');
+        img.src = variantImg(p, v);
       }
       function restorePhoto() {
         if (selectedVariant) { showPhoto(selectedVariant); return; }
@@ -585,9 +574,16 @@
         b.type = 'button'; b.className = 'bc-cat-varthumb';
         if (label) b.title = label;
         b.setAttribute('aria-label', (label || 'Variation') + ' — tap to select this color');
-        var t = document.createElement('img');
-        t.alt = label || ''; t.loading = 'lazy'; t.src = variantImg(p, v);
-        b.appendChild(t);
+        if (v.imageId) {
+          var t = document.createElement('img');
+          t.alt = label || ''; t.loading = 'lazy'; t.src = variantImg(p, v);
+          b.appendChild(t);
+        } else {
+          b.classList.add('bc-nophoto');
+          var nm = document.createElement('span');
+          nm.textContent = label || 'Color';
+          b.appendChild(nm);
+        }
         b.addEventListener('mouseenter', function () { showPhoto(v); });
         b.addEventListener('focus', function () { showPhoto(v); });
         b.addEventListener('mouseleave', restorePhoto);
