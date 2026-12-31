@@ -6378,7 +6378,8 @@ async function dailySummary(req: Request, b: any) {
   const now = new Date();
   const today = nyDateKey(now);
   const dryRun = b?.dryRun === true;
-  if (!dryRun && b?.forceTime !== true) {
+  const correctedRerun = b?.correctedRerun === true;
+  if (!dryRun && !correctedRerun && b?.forceTime !== true) {
     const { hour, minute } = nyClock(now);
     if (hour !== 18 || minute < 25 || minute > 59)
       return json(req, { ok: true, skipped: "not 6:30 PM New York", date: today });
@@ -6388,14 +6389,15 @@ async function dailySummary(req: Request, b: any) {
     try { blackout = await dailySummaryBlackout(now); }
     catch (e) { console.error("gift-money daily-summary blackout check failed", String(e).slice(0, 160)); }
     if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout", date: today });
+    const auditKey = correctedRerun ? `gift-daily-summary-corrected:${today}` : `gift-daily-summary:${today}`;
     const { data: prior } = await db.from("kiosk_audit").select("id")
-      .eq("event", "gift-daily-summary").eq("rate_key", `gift-daily-summary:${today}`).limit(1);
-    if (prior?.length) return json(req, { ok: true, skipped: "already sent today", date: today });
+      .eq("event", "gift-daily-summary").eq("rate_key", auditKey).limit(1);
+    if (prior?.length) return json(req, { ok: true, skipped: correctedRerun ? "corrected rerun already sent today" : "already sent today", date: today });
   }
   const since = new Date(now.getTime() - 48 * 3600_000).toISOString();
   const [ordersRes, contribsRes] = await Promise.all([
     db.from("gift_money_orders")
-      .select("amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
+      .select("id,public_code,checkout_id,amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
       .or(`paid_at.gte.${since},manual_claimed_at.gte.${since}`).limit(2000),
     db.from("gift_group_contributions")
       .select("public_code,group_id,amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
@@ -6497,11 +6499,26 @@ async function dailySummary(req: Request, b: any) {
   const venmoRow = byMethod.find((m) => m.method === "venmo");
   if (venmoRow) venmoRow.collectedCents += multiFeesCents;
   const totalCollectedCents = byMethod.reduce((s, m) => s + m.collectedCents, 0);
+  // Stripe fee per payment: multi-gift checkout grouped (30c once).
+  const stripePayments = new Map<string, number>();
+  for (const r of singles.filter((x:any)=>(x.payment_method??"stripe")==="stripe")) {
+    const key = r.checkout_id ? `checkout:${r.checkout_id}` : `single:${r.id ?? r.public_code}`;
+    stripePayments.set(key,(stripePayments.get(key)??0)+(Number(r.payment_amount_cents)||Number(r.amount_cents)||0));
+  }
+  for (const r of chips.filter((x:any)=>(x.payment_method??"stripe")==="stripe")) {
+    stripePayments.set(`chip:${r.public_code}`,(Number(r.payment_amount_cents)||Number(r.amount_cents)||0));
+  }
+  const stripeCollectedCents = byMethod.find((m)=>m.method==="stripe")?.collectedCents ?? 0;
+  const stripeFeeCents = [...stripePayments.values()].reduce((t,a)=>t+Math.round(a*0.029)+30,0);
+  const stripeNetCents = stripeCollectedCents - stripeFeeCents;
+  const netCollectedCents = totalCollectedCents - stripeFeeCents;
   const totalGiftCents = sum(collected, "amount_cents");
   const totalFeesCents = sum(collected, "fee_cents") + multiFeesCents;
   const summary = {
     date: today, totalCollected: money(totalCollectedCents),
     totalCollectedCents, totalGiftCents, totalFeesCents,
+    stripePaymentCount: stripePayments.size, stripeCollectedCents,
+    stripeFeeCents, stripeNetCents, netCollectedCents, correctedRerun,
     count: collected.length, singleCount: singles.length, groupChipCount: chips.length,
     singleGiftCents: sum(singles, "amount_cents"), groupGiftCents: sum(chips, "amount_cents"),
     byMethod,
@@ -6518,8 +6535,13 @@ async function dailySummary(req: Request, b: any) {
     timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", year: "numeric",
   }).format(now);
   const rows: [string, string][] = [
+    ...(correctedRerun ? [["Corrected rerun for today", "Now with the Stripe fee deducted"] as [string,string]] : []),
+    ["Exact amount after Stripe fees", money(netCollectedCents)],
     ["Total collected today", money(totalCollectedCents)],
-    ["Gift certificate amount", money(totalGiftCents)],
+    ["Stripe collected", `${stripePayments.size} payments — ${money(stripeCollectedCents)}`],
+    ["Less Stripe fees (2.9% + 30¢ per payment)", `-${money(stripeFeeCents)}`],
+    ["Stripe net", money(stripeNetCents)],
+    ["Gift certificate amount added to accounts", money(totalGiftCents)],
     ...(totalFeesCents > 0 ? [["Venmo fees collected", money(totalFeesCents)] as [string, string]] : []),
     ["Gifts collected", String(collected.length)],
     ["Single gifts", `${singles.length} — ${money(summary.singleGiftCents)}`],
@@ -6545,10 +6567,10 @@ async function dailySummary(req: Request, b: any) {
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
-      subject: `Gift certificates collected today: ${money(totalCollectedCents)} — ${dateLabel}`,
-      text: `Gift certificates collected today (${dateLabel}): ${money(totalCollectedCents)}\n` +
+      subject: `${correctedRerun ? "Corrected rerun — " : ""}Gift certificates today: ${money(netCollectedCents)} net after Stripe fees — ${dateLabel}`,
+      text: `${correctedRerun ? "Corrected rerun for today — now with the Stripe fee deducted.\n" : ""}Gift certificates today (${dateLabel}): ${money(netCollectedCents)} net after Stripe fees\n` +
         rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
-      html: `<h2>Gift certificates collected today: ${esc(money(totalCollectedCents))}</h2>` +
+      html: `${correctedRerun ? "<p><b>Corrected rerun for today — now with the Stripe fee deducted.</b></p>" : ""}<h2>Gift certificates today: ${esc(money(netCollectedCents))} net after Stripe fees</h2>` +
         `<p>${esc(dateLabel)} — total as of 6:30 PM.</p><table>` +
         rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
         `</table><p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
@@ -6558,8 +6580,8 @@ async function dailySummary(req: Request, b: any) {
     console.error("gift-money daily-summary email failed", r.status);
     return fail(req, GENERIC, 502);
   }
-  await audit("gift-daily-summary", `gift-daily-summary:${today}`,
-    { totalCollectedCents, count: collected.length, to: GIFT_NOTIFY_EMAILS.length });
+  await audit("gift-daily-summary", correctedRerun ? `gift-daily-summary-corrected:${today}` : `gift-daily-summary:${today}`,
+    { totalCollectedCents, netCollectedCents, stripeFeeCents, stripePaymentCount: stripePayments.size, correctedRerun, count: collected.length, to: GIFT_NOTIFY_EMAILS.length });
   return json(req, { ok: true, sent: true, summary });
 }
 
