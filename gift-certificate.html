@@ -354,6 +354,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
   var searchingName="";         // name search in flight (stale-result guard)
   var resultsSource="";         // "cell" | "name" — what acctBox currently shows
   var pickedSource="";          // "cell" | "name" — how the account was found
+  var last10Auto=null;          // {name,cell} tapped on the left (in store)
   var autoFilledName="";        // name put in by a cell-found account
   var typedNameBeforeFound="";  // what they had typed before that
   var $=function(id){return document.getElementById(id)};
@@ -486,6 +487,10 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
           Array.prototype.forEach.call(list.children,function(x){
             x.classList.toggle("sel",x===b);});
           clearResults();setStatus("cellStatus","");setStatus("nameStatus","");
+          // Mike Dec 31 2026: tapping the customer on the left already
+          // says who it is — the matching account on the right is picked
+          // and the confirm box checked automatically (exact match only).
+          last10Auto={name:c.name,cell:cell};
           $("to").value=c.name;$("cell").value=cell;
           $("to").dispatchEvent(new Event("input",{bubbles:true}));
           $("cell").dispatchEvent(new Event("input",{bubbles:true}));
@@ -705,7 +710,8 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
   // name are typed, look for their account automatically. A cell search
   // (stronger match) wins: name search never overrides cell results or
   // an account already picked.
-  $("to").addEventListener("input",function(){
+  $("to").addEventListener("input",function(ev){
+    if(ev&&ev.isTrusted)last10Auto=null;
     changed();
     clearTimeout(autoNameTimer);
     if(picked||resultsSource==="cell")return;
@@ -731,7 +737,8 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
   // the account's own cell, the entered cell is only a fallback. But an
   // account found BY this cell is dropped if the cell changes — the
   // name box comes back and the new number is searched instead.
-  $("cell").addEventListener("input",function(){
+  $("cell").addEventListener("input",function(ev){
+    if(ev&&ev.isTrusted)last10Auto=null;
     var cell=digits($("cell").value);
     changed();
     clearTimeout(autoSearchTimer);
@@ -831,6 +838,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     if(byName)setStatus("cellStatus","");
     var wrap=$("acctBox");wrap.innerHTML="";wrap.classList.add("show");
     if(!list.length){
+      if(!byName)last10Auto=null;
       showNameBox(); // not found: name box stays / comes back
       var nf=document.createElement("div");nf.className="notfound";
       var h=document.createElement("p");h.className="acctTitle";h.textContent="Customer not found";
@@ -863,12 +871,32 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       if(!auto)wrap.scrollIntoView({behavior:"smooth",block:"center"});
       return;
     }
+    // Last 10 auto-pick: exactly one account with the same name and the
+    // same cell last-4 as the customer tapped on the left. Anything else
+    // (no match, or two accounts that both match) stays manual — never
+    // guess between accounts.
+    var normAcct=function(v){return String(v||"").toLowerCase()
+      .replace(/[^a-z0-9]+/g," ").trim();};
+    var autoIdx=-1;
+    if(last10Auto&&digits($("cell").value)===last10Auto.cell){
+      var hits=[];
+      list.forEach(function(c,i){
+        if(normAcct(c.displayName)===normAcct(last10Auto.name)&&
+           (!c.phoneLast4||c.phoneLast4===last10Auto.cell.slice(-4)))
+          hits.push(i);
+      });
+      if(hits.length===1)autoIdx=hits[0];
+      else if(!byName)last10Auto=null; // cell results are final: manual
+    }
     var t=document.createElement("p");t.className="acctTitle";
-    t.textContent=list.length>1
+    t.textContent=autoIdx>=0
+      ? "✓ Account picked for you:"
+      : list.length>1
       ? "More than one account shows. Tap the right account:"
       : "Tap the right account:";
     wrap.appendChild(t);
-    list.forEach(function(c){
+    var acctBtns=[];
+    list.forEach(function(c,idx){
       var b=document.createElement("button");b.type="button";b.className="acct";
       b.append(document.createTextNode(c.displayName));
       var sm=document.createElement("small");
@@ -876,7 +904,10 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
       sm.textContent=[where,c.phoneLast4?("cell ending "+c.phoneLast4):"no cell on file"]
         .filter(Boolean).join(" · ");
       b.appendChild(sm);
+      acctBtns.push(b);
       b.onclick=function(){
+        var autoConfirmed=b.dataset.autoConfirm==="1";
+        last10Auto=null;
         picked=c;pickedSource=byName?"name":"cell";
         if(byName){$("to").value=c.displayName;updatePreview();}
         else hideNameBox(c.displayName);
@@ -889,10 +920,13 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
             (c.phoneLast4
               ? "No need to enter their cell — we will text the cell on file (ending "+c.phoneLast4+"). "
               : "Please enter their cell number above so we can text them. ")+
-            "Check the box below to confirm.","found");
+            (autoConfirmed?"Confirmed from Last 10 — no need to check the box."
+              :"Check the box below to confirm."),"found");
         }else{
           setStatus("cellStatus",
-            "✓ Account picked: "+c.displayName+". Check the box below to confirm.","found");
+            "✓ Account picked: "+c.displayName+". "+
+            (autoConfirmed?"Confirmed from Last 10 — no need to check the box."
+              :"Check the box below to confirm."),"found");
         }
         Array.prototype.forEach.call(wrap.querySelectorAll(".acct"),function(x){
           x.classList.remove("picked");});
@@ -900,9 +934,13 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
         $("confirmText").textContent="This is the right customer: "+c.displayName+
           (c.phoneLast4?(" (cell ending "+c.phoneLast4+")"):"")+".";
         $("confirmWrap").classList.remove("hidden");
+        // Last 10 tap already confirmed who this is: box starts checked.
+        // Tapping a different account by hand unchecks it again.
+        if($("confirm"))$("confirm").checked=autoConfirmed;
         showErr("");updatePayLabel();clearHl();
-        // Nudge to the confirm checkbox, highlighted once.
-        setTimeout(function(){scrollHighlight($("confirmLabel"));},150);
+        // Nudge to the confirm checkbox, highlighted once (manual only).
+        if(!autoConfirmed)
+          setTimeout(function(){scrollHighlight($("confirmLabel"));},150);
       };
       wrap.appendChild(b);
     });
@@ -913,12 +951,17 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     var span=document.createElement("span");span.id="confirmText";
     span.textContent="This is the right customer.";
     lab.append(chk,span);cw.appendChild(lab);wrap.appendChild(cw);
+    if(autoIdx>=0&&acctBtns[autoIdx]){
+      acctBtns[autoIdx].dataset.autoConfirm="1";
+      last10Auto=null;
+      acctBtns[autoIdx].click();
+    }
     // No buried group link anymore (Mike Dec 25): the "Who is this
     // gift from?" choice at the top is where group gifts start.
     // Found by cell: remove the name box (single account fills the
     // preview now; with more than one, tapping the right one fills it).
     if(!byName)hideNameBox(list.length===1?list[0].displayName:"");
-    setStatus(byName?"nameStatus":"cellStatus", byName
+    if(autoIdx<0)setStatus(byName?"nameStatus":"cellStatus", byName
       ? (list.length>1
         ? "✓ Found "+list.length+" accounts for that name — tap the right one."
         : "✓ Found their account — tap it to confirm.")
