@@ -5220,15 +5220,22 @@ async function staffRegistryArchive(req: Request, b: any, ip: string,
 // (it opens the first), so that case stops and staff add to the
 // existing registry instead. The quote itself is only READ here:
 // nothing is sold, charged, or changed in Lightspeed.
-// Item matching to the website is exact-title-only against the
-// search catalog (unique match or no link, never a guess);
-// unmatched / in-store-only items add as name + quote price with
+// Item matching to the website is against the search catalog:
+// exact title, or the unique longest catalog title that is a
+// word-boundary prefix of the quote name. Retail quote names add
+// the variant after the catalog title (Mike Dec 31 2026, quote
+// #2681: "Bugaboo Donkey 6 Stroller Black Chassis/Moon Grey" and
+// "Bugaboo Fox 5 Renew Complete Stroller Black/Deep Indigo/Deep
+// Indigo" showed "Not on website" while the catalog titles stop
+// before the color). Ties only break on an exact price match;
+// anything still ambiguous gets no link, never a guess.
+// Unmatched / in-store-only items add as name + quote price with
 // no link and are flagged in the preview, unchecked by default.
 const quoteNormTitle = (s: unknown) => clean(s, 300).toLowerCase()
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
   .replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
-async function quoteCatalogMatch(): Promise<Map<string, any[]>> {
-  const byTitle = new Map<string, any[]>();
+async function quoteCatalogMatch(): Promise<any[]> {
+  const entries: any[] = [];
   const { data, error } = await db.from("search_catalog")
     .select("products").eq("id", 1).maybeSingle();
   logDbError("quote-registry-catalog", error);
@@ -5239,17 +5246,49 @@ async function quoteCatalogMatch(): Promise<Map<string, any[]>> {
     if (!title || !url) continue;
     const slug = stockSlug(url);
     if (!slug) continue;
-    const hit = { slug, image: /^https:\/\//i.test(clean(p?.[3], 500))
-      ? clean(p[3], 500) : "" };
-    for (const key of [quoteNormTitle(title),
-        brand ? quoteNormTitle(`${brand} ${title}`) : ""]) {
-      if (!key) continue;
-      const list = byTitle.get(key) ?? [];
-      if (!list.some((h: any) => h.slug === slug)) list.push(hit);
-      byTitle.set(key, list);
-    }
+    const keys = [...new Set([quoteNormTitle(title),
+      brand ? quoteNormTitle(`${brand} ${title}`) : ""])].filter(Boolean);
+    if (!keys.length) continue;
+    entries.push({ slug, keys,
+      priceCents: Math.max(0, Math.round((Number(p?.[1]) || 0) * 100)),
+      image: /^https:\/\//i.test(clean(p?.[3], 500))
+        ? clean(p[3], 500) : "" });
   }
-  return byTitle;
+  return entries;
+}
+function quoteCatalogPick(entries: any[], name: string,
+    priceCents: number): any {
+  const q = quoteNormTitle(name);
+  if (!q) return null;
+  const uniq = (list: any[]) =>
+    [...new Map(list.map((e: any) => [e.slug, e])).values()];
+  const settle = (hits: any[]) => {
+    const u = uniq(hits);
+    if (u.length === 1) return u[0];
+    // Same title/prefix on several products: only an exact price
+    // match on exactly one of them may break the tie.
+    const priced = u.filter((e: any) =>
+      priceCents > 0 && e.priceCents === priceCents);
+    return priced.length === 1 ? priced[0] : null;
+  };
+  const exact = settle(entries.filter((e: any) => e.keys.includes(q)));
+  if (exact) return exact;
+  // Variant suffix: catalog title is a word-boundary prefix of the
+  // quote name ("... Black Chassis" + "/Moon Grey"). Longest such
+  // title wins, so "Donkey 6 Stroller Black Chassis" beats any
+  // shorter Donkey title; a tie at the longest length is settled
+  // by price or not at all.
+  let best = 0;
+  const scored: any[] = [];
+  for (const e of entries) {
+    const len = Math.max(0, ...e.keys
+      .filter((k: string) => q.startsWith(k + " "))
+      .map((k: string) => k.length));
+    if (!len) continue;
+    if (len > best) { best = len; scored.length = 0; }
+    if (len === best) scored.push(e);
+  }
+  return best ? settle(scored) : null;
 }
 async function loadStaffQuote(quoteNumber: string, cell: string) {
   // Returns {quoteNumber, customerName, discountCents, items} or null
@@ -5288,8 +5327,7 @@ async function loadStaffQuote(quoteNumber: string, cell: string) {
     const qty = Math.max(1, Math.min(99, parseInt(l.unitQuantity) || 1));
     const priceCents = Math.max(0,
       Math.round((parseFloat(l.unitPrice ?? "0") || 0) * 100));
-    const hits = catalog.get(quoteNormTitle(name)) ?? [];
-    const match = hits.length === 1 ? hits[0] : null;
+    const match = quoteCatalogPick(catalog, name, priceCents);
     return {
       index: i, itemID: String(l.itemID ?? ""), name, qty,
       priceCents, price: regMoney(priceCents),
