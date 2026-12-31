@@ -37,6 +37,7 @@
 //   staff-birth-redeem retired (BABY gift card redeemed in Lightspeed)
 //   staff-registries | staff-registry-detail |
 //   staff-registry-archive | staff-registry-unarchive |
+//   staff-quote-lookup | staff-quote-to-registry |
 //   daily-summary (cron secret header, 6:30 PM NY collected total) |
 //   return-alert-check / return-alert-enable / return-alert-report-email |
 //   (cron secret, Mike Dec 22 2026; report = last-60-days list to Mike only) |
@@ -4330,35 +4331,28 @@ function variantStockCode(v: any): [number, number] {
 }
 async function fetchTrueStock() {
   const [products, variants] = await Promise.all([
-    ecomStockPages("products", "id,url,title,visibility"),
+    ecomStockPages("products", "id,url,title"),
     ecomStockPages("variants", "id,title,stockLevel,stockTracking,product"),
   ]);
   if (products.length < 1000 || variants.length < 1000)
     throw new Error(`Lightspeed inventory looked wrong (${products.length} products, ${variants.length} variants); stock kept as-is.`);
   const slugById = new Map<string, string>();
-  const autoById = new Map<string, number>();
   for (const prod of products) {
     const slug = stockSlug(prod?.url);
     if (prod?.id && slug) slugById.set(String(prod.id), slug);
-    // Cart qty cap (Mike Dec 30 2026): eCom API visibility
-    // "auto" = Visible when in stock ("S" in import/export).
-    // Only these cap quantity at inventory; "visible" (Always
-    // visible) never caps. Third stock element: 1=auto, 0=other.
-    if (prod?.id) autoById.set(String(prod.id),
-      ["auto", "s"].includes(clean(prod?.visibility, 20).toLowerCase()) ? 1 : 0);
   }
-  const bySlug: Record<string, [number, number, number]> = {};
-  const byVariant: Record<string, [number, number, number]> = {};
-  const agg = new Map<string, { code: number; qty: number; auto: number }>();
+  const bySlug: Record<string, [number, number]> = {};
+  const byVariant: Record<string, [number, number]> = {};
+  const agg = new Map<string, { code: number; qty: number }>();
   for (const v of variants) {
     if (!v?.id) continue;
     const [code, qty] = variantStockCode(v);
+    byVariant[String(v.id)] = [code, qty];
     const pid = String(v?.product?.resource?.id ?? v?.product?.id ??
       (typeof v?.product === "string" ? v.product.split("/").pop() : "") ?? "");
-    byVariant[String(v.id)] = [code, qty, autoById.get(pid) ?? 0];
     const slug = slugById.get(pid);
     if (!slug) continue;
-    const cur = agg.get(slug) ?? { code: 0, qty: 0, auto: autoById.get(pid) ?? 0 };
+    const cur = agg.get(slug) ?? { code: 0, qty: 0 };
     cur.qty += Math.max(0, qty);
     // in/untracked beats backorder beats out
     const rank = (c: number) => c === 1 ? 1 : c === 0 ? 0 : 2;
@@ -4367,7 +4361,7 @@ async function fetchTrueStock() {
   }
   let inCount = 0, backCount = 0, outCount = 0;
   for (const [slug, a] of agg) {
-    bySlug[slug] = [a.code, a.qty, a.auto];
+    bySlug[slug] = [a.code, a.qty];
     if (a.code === 1) backCount++; else if (a.code === 0) outCount++; else inCount++;
   }
   if (agg.size < 1000)
@@ -5210,6 +5204,249 @@ async function staffRegistryArchive(req: Request, b: any, ip: string,
     message: archiving
       ? "Archived. Hidden from the staff list and stats; the registry link still works."
       : "Unarchived. Back on the staff list." });
+}
+// ---------- quote -> registry (Mike Dec 31 2026, "Make live") ----------
+// Staff page box (registry-staff.html): find a Lightspeed Retail
+// quote by number + customer cell (same verify as kiosk find-quote),
+// preview its items, then add the checked items to an existing
+// registry or a new one. Decisions Mike had not picked, using the
+// sample's recommendations: quote line prices (not regular price),
+// already-on-registry items are skipped and reported (running the
+// same quote twice adds nothing the second time), new registry =
+// claim link (customer sets their own password; staff never set it
+// and never see it). New needs the customer's email: the registry
+// account is an email login, and a second registry under an email
+// that already has one would be invisible on the registry site
+// (it opens the first), so that case stops and staff add to the
+// existing registry instead. The quote itself is only READ here:
+// nothing is sold, charged, or changed in Lightspeed.
+// Item matching to the website is exact-title-only against the
+// search catalog (unique match or no link, never a guess);
+// unmatched / in-store-only items add as name + quote price with
+// no link and are flagged in the preview, unchecked by default.
+const quoteNormTitle = (s: unknown) => clean(s, 300).toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+async function quoteCatalogMatch(): Promise<Map<string, any[]>> {
+  const byTitle = new Map<string, any[]>();
+  const { data, error } = await db.from("search_catalog")
+    .select("products").eq("id", 1).maybeSingle();
+  logDbError("quote-registry-catalog", error);
+  for (const p of Array.isArray(data?.products) ? data.products : []) {
+    // [title, price, url, image, brand, cat, availability, extras]
+    const title = clean(p?.[0], 300), brand = clean(p?.[4], 80);
+    const url = clean(p?.[2], 500);
+    if (!title || !url) continue;
+    const slug = stockSlug(url);
+    if (!slug) continue;
+    const hit = { slug, image: /^https:\/\//i.test(clean(p?.[3], 500))
+      ? clean(p[3], 500) : "" };
+    for (const key of [quoteNormTitle(title),
+        brand ? quoteNormTitle(`${brand} ${title}`) : ""]) {
+      if (!key) continue;
+      const list = byTitle.get(key) ?? [];
+      if (!list.some((h: any) => h.slug === slug)) list.push(hit);
+      byTitle.set(key, list);
+    }
+  }
+  return byTitle;
+}
+async function loadStaffQuote(quoteNumber: string, cell: string) {
+  // Returns {quoteNumber, customerName, discountCents, items} or null
+  // when the quote is missing/archived or the cell does not match
+  // the quote's customer (generic no-match, like find-quote).
+  const d = await ls(`Quote/${quoteNumber}.json`, {}, "quote-registry-quote")
+    .catch(() => null);
+  if (!d?.Quote || !notArchived(d.Quote) || !d.Quote.saleID) return null;
+  const sd = await ls(
+    `Sale/${d.Quote.saleID}.json?load_relations=["SaleLines","SaleLines.Item","Customer"]`,
+    {}, "quote-registry-sale").catch(() => null);
+  const sale = sd?.Sale;
+  if (!sale) return null;
+  const customerID = String(sale.customerID ?? "");
+  let verified = false;
+  if (customerID) {
+    const cd = await ls(`Customer/${customerID}.json?load_relations=["Contact"]`,
+      {}, "quote-registry-customer").catch(() => null);
+    verified = !!cd?.Customer && customerPhones(cd.Customer)
+      .some((p: any) => phoneDigits(p.number) === cell);
+  }
+  if (!verified) {
+    // Kiosk-made quotes also verify against our own row (same
+    // fallback find-quote uses for duplicate customer records).
+    const { data: row } = await db.from("kiosk_quotes")
+      .select("quote_id,customer_phone").eq("quote_id", quoteNumber)
+      .maybeSingle();
+    verified = !!row && digits(row.customer_phone) === cell;
+  }
+  if (!verified) return null;
+  const cust = sale.Customer ?? {};
+  const catalog = await quoteCatalogMatch();
+  const items = asArray(sale.SaleLines?.SaleLine).map((l: any, i: number) => {
+    const name = clean(l.Item?.description ?? l.description, 200) ||
+      `Item ${clean(l.itemID, 20)}`;
+    const qty = Math.max(1, Math.min(99, parseInt(l.unitQuantity) || 1));
+    const priceCents = Math.max(0,
+      Math.round((parseFloat(l.unitPrice ?? "0") || 0) * 100));
+    const hits = catalog.get(quoteNormTitle(name)) ?? [];
+    const match = hits.length === 1 ? hits[0] : null;
+    return {
+      index: i, itemID: String(l.itemID ?? ""), name, qty,
+      priceCents, price: regMoney(priceCents),
+      matched: !!match,
+      link: match ? `https://product.mystrollers.com/${match.slug}.html` : "",
+      image: match?.image ?? "",
+    };
+  }).filter((it: any) => it.priceCents > 0 || it.name);
+  return {
+    quoteNumber,
+    customerName: [cust.firstName, cust.lastName]
+      .map((x: any) => clean(x, 80)).filter(Boolean).join(" "),
+    discountCents: Math.max(0,
+      Math.round((parseFloat(sale.calcDiscount ?? "0") || 0) * 100)),
+    items,
+  };
+}
+const QUOTE_NO_MATCH =
+  "No quote found. Check the quote number and customer cell.";
+async function staffQuoteLookup(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const quoteNumber = clean(b.quoteNumber, 20).replace(/\D/g, "");
+  const cell = digits(b.cell);
+  if (!quoteNumber || cell.length !== 10)
+    return fail(req, "Enter the quote number and the customer's 10-digit cell.");
+  if (await rateLimited(`quote-registry-lookup:${ip}`, 60))
+    return fail(req, "Too many tries. Please wait a little.", 429);
+  const quote = await loadStaffQuote(quoteNumber, cell);
+  await audit("gift-staff-quote-lookup", `quote-registry-lookup:${ip}`,
+    { by: staff.name, quoteNumber, found: !!quote });
+  if (!quote) return fail(req, QUOTE_NO_MATCH, 404);
+  if (!quote.items.length)
+    return fail(req, "That quote has no items on it.", 404);
+  return json(req, { ok: true, quote });
+}
+async function staffQuoteToRegistry(req: Request, b: any, ip: string) {
+  const staff = await staffAuth(b);
+  if (!staff) return fail(req, "Staff sign-in expired. Log in again.", 403);
+  const quoteNumber = clean(b.quoteNumber, 20).replace(/\D/g, "");
+  const cell = digits(b.cell);
+  if (!quoteNumber || cell.length !== 10)
+    return fail(req, "Enter the quote number and the customer's 10-digit cell.");
+  if (await rateLimited(`quote-registry-add:${ip}`, 60))
+    return fail(req, "Too many tries. Please wait a little.", 429);
+  // Re-read the quote server-side: item names/prices/qty never come
+  // from the page, only which line indexes staff checked.
+  const quote = await loadStaffQuote(quoteNumber, cell);
+  if (!quote) return fail(req, QUOTE_NO_MATCH, 404);
+  const picked = new Set((Array.isArray(b.itemIndexes) ? b.itemIndexes : [])
+    .map((n: any) => parseInt(n)).filter((n: number) => Number.isInteger(n)));
+  const chosen = quote.items.filter((it: any) => picked.has(it.index));
+  if (!chosen.length) return fail(req, "Check at least one item to add.");
+  const mode = b.mode === "new" ? "new" : "existing";
+  let reg: any = null, claimLink = "";
+  if (mode === "existing") {
+    const code = clean(b.code, 20).toUpperCase();
+    if (!/^[A-Z0-9]{4,10}$/.test(code))
+      return fail(req, "Pick the customer's registry first.");
+    const { data, error } = await db.from("registries")
+      .select("id,short_code,parents,items").eq("short_code", code)
+      .maybeSingle();
+    if (error) { logDbError("quote-registry-existing", error);
+      return fail(req, GENERIC, 500); }
+    if (!data) return fail(req, "Registry not found.", 404);
+    reg = data;
+  } else {
+    const first = clean(b.firstName, 80), partner = clean(b.partnerFirstName, 80);
+    const last = clean(b.lastName, 80), email = clean(b.email, 200).toLowerCase();
+    const due = clean(b.dueDate, 10);
+    if (!first || !last) return fail(req, "Enter the parent's first and last name.");
+    if (!isEmail(email))
+      return fail(req, "A new registry needs the customer's email — that is their registry login. Or add to their existing registry.");
+    if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due))
+      return fail(req, "Due date is not right.");
+    // One registry per email: the registry site opens the first
+    // registry for an account, so a second would never show.
+    let existingUser: any = null;
+    for (let page = 1; page <= 10 && !existingUser; page++) {
+      const { data, error } = await db.auth.admin
+        .listUsers({ page, perPage: 200 });
+      if (error || !data?.users?.length) break;
+      existingUser = data.users.find((u: any) =>
+        clean(u.email, 200).toLowerCase() === email) ?? null;
+      if (data.users.length < 200) break;
+    }
+    if (existingUser)
+      return fail(req, "That email already has a registry account. Search their name above and add to their existing registry.", 409);
+    const password = [...crypto.getRandomValues(new Uint8Array(24))]
+      .map((x) => x.toString(16).padStart(2, "0")).join("");
+    const { data: created, error: createErr } = await db.auth.admin
+      .createUser({ email, password, email_confirm: true,
+        user_metadata: { first_name: first, partner_first_name: partner,
+          last_name: last, due_date: due, phone: cell } });
+    if (createErr || !created?.user) {
+      console.error("gift-money quote-registry create-user",
+        String(createErr?.message ?? createErr).slice(0, 200));
+      return fail(req, "Could not create the registry account. Check the email and try again.", 502);
+    }
+    const ownerId = created.user.id;
+    await db.from("profiles").upsert({ id: ownerId, first_name: first,
+      partner_first_name: partner, last_name: last, phone: cell,
+      email_tips: false });
+    const parents = partner ? `${first} & ${partner} ${last}` : `${first} ${last}`;
+    const { data: inserted, error: insErr } = await db.from("registries")
+      .insert({ owner_id: ownerId, parents, first_name: first,
+        partner_first_name: partner, last_name: last,
+        due_date: due || null, items: [] })
+      .select("id,short_code,parents,items").single();
+    if (insErr || !inserted) {
+      logDbError("quote-registry-insert", insErr);
+      return fail(req, GENERIC, 500);
+    }
+    reg = inserted;
+    // Claim link: recovery link lands on the registry site's
+    // set-password form. Staff copy/send it manually; if it
+    // expires the customer uses "Forgot password" with this email.
+    const { data: linkData, error: linkErr } = await db.auth.admin
+      .generateLink({ type: "recovery", email,
+        options: { redirectTo: "https://registry.mystrollers.com/#signin" } });
+    if (linkErr) console.error("gift-money quote-registry claim-link",
+      String(linkErr.message ?? linkErr).slice(0, 200));
+    claimLink = clean(linkData?.properties?.action_link, 1000);
+  }
+  const existingItems = Array.isArray(reg.items) ? reg.items : [];
+  const already = new Set(existingItems.flatMap((it: any) => [
+    it?.link ? `link:${clean(it.link, 500).toLowerCase()}` : "",
+    `name:${quoteNormTitle(it?.name)}`,
+  ]).filter(Boolean));
+  const added: any[] = [], skipped: string[] = [];
+  for (const it of chosen) {
+    const keys = [it.link ? `link:${it.link.toLowerCase()}` : "",
+      `name:${quoteNormTitle(it.name)}`].filter(Boolean);
+    if (keys.some((k) => already.has(k))) { skipped.push(it.name); continue; }
+    keys.forEach((k) => already.add(k));
+    added.push({
+      id: Date.now().toString(36) +
+        Math.random().toString(36).slice(2, 8) + added.length,
+      name: it.name, price: it.priceCents / 100, qty: it.qty,
+      link: it.link, image: it.image,
+      must: false, group: false, purchased: false, by: "",
+    });
+  }
+  if (added.length) {
+    const { error: updErr } = await db.from("registries")
+      .update({ items: [...existingItems, ...added] }).eq("id", reg.id);
+    if (updErr) { logDbError("quote-registry-append", updErr);
+      return fail(req, GENERIC, 500); }
+  }
+  await audit("gift-staff-quote-to-registry", `quote-registry-add:${ip}`,
+    { by: staff.name, quoteNumber, code: reg.short_code, mode,
+      added: added.length, skipped: skipped.length });
+  return json(req, { ok: true, mode, code: reg.short_code,
+    parents: reg.parents, added: added.length,
+    addedNames: added.map((a: any) => a.name), skipped,
+    claimLink: claimLink || undefined,
+    registryUrl: `https://registry.mystrollers.com/r/${reg.short_code}` });
 }
 async function staffOrderAction(req: Request, b: any, ip: string, action: string) {
   const staff = await staffAuth(b);
@@ -9050,7 +9287,7 @@ Deno.serve(async (req: Request) => {
         birthParentFriendConfigured: true, birthFriend5Configured: true,
         birthNewCustomerConfigured: true,
         groupCarryOverConfigured: true,
-        registryStaffConfigured: true, registryArchiveConfigured: true,
+        registryStaffConfigured: true, registryArchiveConfigured: true, quoteRegistryConfigured: true,
         giftOrderArchiveConfigured: true, birthArchiveConfigured: true, birthArchiveAhConfigured: true, staffLoadAnConfigured: true,
         babiesTvConfigured: true,
         birthImageConfigured: true,
@@ -9175,6 +9412,9 @@ Deno.serve(async (req: Request) => {
         return await staffRegistryArchive(req, b, ip, true);
       case "staff-registry-unarchive":
         return await staffRegistryArchive(req, b, ip, false);
+      case "staff-quote-lookup": return await staffQuoteLookup(req, b, ip);
+      case "staff-quote-to-registry":
+        return await staffQuoteToRegistry(req, b, ip);
       case "staff-resend-receipt":
       case "staff-resend-text":
       case "staff-mark-text-sent":

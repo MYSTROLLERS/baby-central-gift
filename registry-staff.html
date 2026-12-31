@@ -71,12 +71,59 @@ a{color:#14507a;font-weight:700}
         <button class="chip" data-f="archived">Archived</button>
       </div>
     </div>
+    <div class="card" id="quoteCard">
+      <h3 style="margin:0 0 4px;font-size:19px">🧾 Quote → Gift Registry</h3>
+      <p><small>Turn a Lightspeed quote into registry items. The quote
+      stays in Lightspeed — nothing is sold or charged. Prices come
+      from the quote.</small></p>
+      <div class="row">
+        <div><label for="qNum">Quote number</label>
+        <input id="qNum" inputmode="numeric" placeholder="2668"></div>
+        <div><label for="qCell">Customer cell</label>
+        <input id="qCell" inputmode="tel" placeholder="718-555-0123"></div>
+      </div>
+      <p><button id="qFindBtn" style="width:100%">Find quote</button></p>
+      <div id="qBody" class="hidden">
+        <p id="qHead"></p>
+        <div id="qItems"></div>
+        <div class="row">
+          <button class="alt" id="qExistingBtn">Add to existing registry</button>
+          <button class="alt" id="qNewBtn">Create new registry</button>
+        </div>
+        <div id="qExisting" class="hidden">
+          <label for="qRegSearch">Search registry by name, code, phone, or email</label>
+          <input id="qRegSearch" type="search" placeholder="First + last name">
+          <p><button class="alt" id="qRegSearchBtn" style="width:100%">Search registries</button></p>
+          <div id="qRegResults"></div>
+          <p id="qRegPicked"></p>
+        </div>
+        <div id="qNew" class="hidden">
+          <div class="row">
+            <div><label for="qFirst">Parent first name</label><input id="qFirst"></div>
+            <div><label for="qPartner">Partner first name (optional)</label><input id="qPartner"></div>
+          </div>
+          <label for="qLast">Last name</label><input id="qLast">
+          <div class="row">
+            <div><label for="qDue">Due date</label><input id="qDue" type="date"></div>
+            <div><label for="qEmail">Customer email (their registry login)</label>
+            <input id="qEmail" type="email" placeholder="name@email.com"></div>
+          </div>
+          <p><small>The customer gets a claim link to set their own
+          password. Staff never set it for them. Send the link right
+          away — if it expires, they can use Forgot password with
+          this email.</small></p>
+        </div>
+        <p><button id="qAddBtn" style="width:100%">Add checked items to registry</button></p>
+      </div>
+      <div id="qDone" class="hidden"></div>
+    </div>
     <div class="stats" id="stats"></div>
     <div id="list"></div>
     <div id="detail"></div>
   </section>
 </main>
 <script src="config.js"></script>
+<script src="qrcode.min.js"></script>
 <script>
 "use strict";
 const CFG=window.GIFT_CONFIG||{}; const $=(id)=>document.getElementById(id);
@@ -156,6 +203,22 @@ function demoApi(action,body){
     const r=regs.find(x=>x.code===body.code);
     return r?Promise.resolve({ok:true,archiveReady:true,registry:r})
             :Promise.reject(new Error("Registry not found."));}
+  if(action==="staff-quote-lookup"){
+    const qi=(index,name,price,qty,matched)=>({index,itemID:String(index),
+      name,qty,priceCents:price*100,price:money(price*100),matched,
+      link:matched?"https://product.mystrollers.com/demo.html":"",image:""});
+    return Promise.resolve({ok:true,quote:{quoteNumber:String(body.quoteNumber||"2668"),
+      customerName:"Sarah Cohen",discountCents:0,items:[
+      qi(0,"UPPAbaby Vista V3 Stroller",799.99,1,true),
+      qi(1,"Bugaboo Butterfly 2 Lightweight Stroller",499,1,true),
+      qi(2,"In-store-only item (demo)",129,1,false)]}});}
+  if(action==="staff-quote-to-registry"){
+    const n=(body.itemIndexes||[]).length;
+    return Promise.resolve({ok:true,mode:body.mode,code:body.code||"DEMO99",
+      parents:body.mode==="new"?((body.firstName||"Demo")+" "+(body.lastName||"Parents")):"Sarah & David Cohen",
+      added:n,addedNames:[],skipped:[],
+      claimLink:body.mode==="new"?"https://registry.mystrollers.com/#signin?demo-claim":undefined,
+      registryUrl:"https://registry.mystrollers.com/r/"+(body.code||"DEMO99")});}
   return Promise.reject(new Error("Demo: unknown action"));
 }
 function setLoggedIn(d){
@@ -327,6 +390,133 @@ document.querySelectorAll("#filters .chip").forEach(b=>b.addEventListener("click
   document.querySelectorAll("#filters .chip").forEach(x=>x.classList.toggle("on",x===b));
   renderList();
 }));
+/* Quote -> Registry (Mike Dec 31 2026): staff box above. Prices and
+   items are re-read from Lightspeed by the backend on Add; this
+   page only sends the quote number, cell, checked line indexes,
+   and which registry. Unmatched (in-store-only) items start
+   unchecked. Staff send the link/text manually, like today. */
+let quoteData=null,quoteMode="existing",quoteRegCode="",quoteRegName="";
+function qShowMode(m){
+  quoteMode=m;
+  $("qExisting").classList.toggle("hidden",m!=="existing");
+  $("qNew").classList.toggle("hidden",m!=="new");
+}
+async function qFind(){
+  show("");$("qDone").classList.add("hidden");
+  const btn=$("qFindBtn");btn.disabled=true;btn.textContent="Finding…";
+  try{
+    const d=await api("staff-quote-lookup",
+      {quoteNumber:$("qNum").value.trim(),cell:$("qCell").value.trim()});
+    quoteData=d.quote;quoteRegCode="";quoteRegName="";
+    $("qRegPicked").innerHTML="";$("qRegResults").innerHTML="";
+    $("qHead").innerHTML="<b>Quote #"+esc(quoteData.quoteNumber)+"</b>"+
+      (quoteData.customerName?' <span class="badge pink">'+
+        esc(quoteData.customerName)+"</span>":"")+
+      (quoteData.discountCents?'<br><span class="badge wait">Quote has a '+
+        money(quoteData.discountCents)+
+        " discount — registry shows the quote line prices</span>":"");
+    $("qItems").innerHTML=quoteData.items.map((it)=>
+      '<label class="item" style="align-items:center;cursor:pointer">'+
+      '<input type="checkbox" data-qidx="'+it.index+'"'+
+        (it.matched?" checked":"")+
+        ' style="width:24px;height:24px;flex:none">'+
+      (it.image?'<img src="'+esc(it.image)+'" alt="" loading="lazy" onerror="this.remove()">':"")+
+      '<div><div class="nm">'+esc(it.name)+"</div>"+
+      "<small>Qty "+it.qty+" · "+esc(it.price)+" each</small><br>"+
+      (it.matched?'<span class="badge good">On website ✓</span>'
+        :'<span class="badge wait">Not on website — adds as name + price, no link</span>')+
+      '</div><div style="margin-left:auto;font-weight:800">'+
+      money(it.priceCents*it.qty)+"</div></label>").join("");
+    if(quoteData.customerName)$("qRegSearch").value=quoteData.customerName;
+    qShowMode("existing");
+    $("qBody").classList.remove("hidden");
+  }catch(e){
+    if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
+  }finally{btn.disabled=false;btn.textContent="Find quote";}
+}
+async function qSearchRegs(){
+  show("");
+  try{
+    const d=await api("staff-registries",{query:$("qRegSearch").value.trim()});
+    const hits=(d.registries||[]).filter((r)=>!r.archived).slice(0,8);
+    $("qRegResults").innerHTML=hits.length?hits.map((r)=>
+      '<section class="card reg" data-qcode="'+esc(r.code)+
+      '" data-qname="'+esc(r.parents)+'"><h3>'+esc(r.parents)+"</h3>"+
+      '<span class="badge pink">Code '+esc(r.code)+"</span>"+
+      '<span class="badge">Due '+fmtDate(r.dueDate)+"</span>"+
+      "<small>"+(r.itemCount||0)+" items</small></section>").join("")
+      :'<div class="card">No registry found. Try the last name only, or create a new registry.</div>';
+    document.querySelectorAll("[data-qcode]").forEach((el)=>
+      el.addEventListener("click",()=>{
+        quoteRegCode=el.dataset.qcode;quoteRegName=el.dataset.qname;
+        $("qRegPicked").innerHTML='<span class="badge good">Adding to: '+
+          esc(quoteRegName)+" ("+esc(quoteRegCode)+")</span>";
+      }));
+  }catch(e){
+    if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
+  }
+}
+async function qAdd(){
+  show("");
+  if(!quoteData){show("Find the quote first.");return;}
+  const idx=[...document.querySelectorAll("[data-qidx]:checked")]
+    .map((el)=>parseInt(el.dataset.qidx));
+  if(!idx.length){show("Check at least one item to add.");return;}
+  if(quoteMode==="existing"&&!quoteRegCode){
+    show("Search and tap the customer's registry first.");return;}
+  const body={quoteNumber:quoteData.quoteNumber,
+    cell:$("qCell").value.trim(),itemIndexes:idx,mode:quoteMode};
+  if(quoteMode==="existing")body.code=quoteRegCode;
+  else Object.assign(body,{firstName:$("qFirst").value.trim(),
+    partnerFirstName:$("qPartner").value.trim(),
+    lastName:$("qLast").value.trim(),dueDate:$("qDue").value,
+    email:$("qEmail").value.trim()});
+  const btn=$("qAddBtn");btn.disabled=true;btn.textContent="Adding…";
+  try{
+    const d=await api("staff-quote-to-registry",body);
+    const first=String(d.parents||"").split(/[ &]/)[0]||"there";
+    const text="Hi "+first+", it's Baby Central. Your gift registry is ready: "+
+      d.registryUrl+
+      (d.claimLink?" Tap this link to set your password and manage it: "+
+        d.claimLink:"");
+    $("qDone").innerHTML='<div class="card" style="text-align:center">'+
+      '<div style="font-size:22px;font-weight:900">🎁 Registry ready</div>'+
+      "<p><b>"+d.added+" item"+(d.added===1?"":"s")+" added</b> from Quote #"+
+      esc(quoteData.quoteNumber)+" to "+esc(d.parents)+
+      " ("+esc(d.code)+").</p>"+
+      (d.skipped&&d.skipped.length?"<p><small>Already on the registry, skipped: "+
+        esc(d.skipped.join(", "))+"</small></p>":"")+
+      '<p><a href="'+esc(d.registryUrl)+'" target="_blank" rel="noopener">'+
+      esc(d.registryUrl)+"</a></p>"+
+      '<div id="qQr" style="display:flex;justify-content:center;margin:10px 0"></div>'+
+      '<div class="actions"><button class="alt" id="qCopyLink">Copy registry link</button>'+
+      '<button class="alt" id="qCopyText">Copy text for customer</button>'+
+      (d.claimLink?'<button class="alt" id="qCopyClaim">Copy claim link</button>':"")+
+      "</div>"+
+      "<p><small>Send the text manually, like today. The quote stays in "+
+      "Lightspeed — nothing is sold or charged.</small></p></div>";
+    $("qDone").classList.remove("hidden");
+    try{ if(window.QRCode)new QRCode($("qQr"),
+      {text:d.registryUrl,width:160,height:160}); }catch(e){}
+    const copy=async(id,val,label)=>{const b=$(id);if(!b)return;
+      b.addEventListener("click",async()=>{
+        try{await navigator.clipboard.writeText(val);b.textContent="Copied ✓";}
+        catch(e){show(val);}});};
+    copy("qCopyLink",d.registryUrl);copy("qCopyText",text);
+    copy("qCopyClaim",d.claimLink||"");
+    $("qDone").scrollIntoView({behavior:"smooth"});
+    load();
+  }catch(e){
+    if(/expired|Log in again/i.test(e.message))logout(true);else show(e.message);
+  }finally{btn.disabled=false;btn.textContent="Add checked items to registry";}
+}
+$("qFindBtn").addEventListener("click",qFind);
+$("qCell").addEventListener("keydown",(e)=>{if(e.key==="Enter")qFind();});
+$("qExistingBtn").addEventListener("click",()=>qShowMode("existing"));
+$("qNewBtn").addEventListener("click",()=>qShowMode("new"));
+$("qRegSearchBtn").addEventListener("click",qSearchRegs);
+$("qRegSearch").addEventListener("keydown",(e)=>{if(e.key==="Enter")qSearchRegs();});
+$("qAddBtn").addEventListener("click",qAdd);
 (function restore(){
   if(DEMO){setLoggedIn({staffToken:"demo",employeeName:"Mike",
     expiresAt:new Date(Date.now()+6*3600e3).toISOString()});return;}
