@@ -1,9 +1,10 @@
-/* BC category buttons — v20261231j
+/* BC category buttons — v20261231k
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
-   qty pill + orange #F18500 oval ADD TO CART, pink #ffd6e7 oval
-   Add to Registry. NO Buy Now (Mike Dec 31, 2026), NO Compare.
+   orange #F18500 oval ADD TO CART, sage #8b9a7d oval View
+   Product, pink #ffd6e7 oval Add to Registry. NO qty, NO Buy
+   Now (Mike Dec 31, 2026), NO Compare.
    v d: header/nav/mini-cart/search/footer product links are never
    cards (they won the slug dedupe on 1-product Bento, so the real
    card got no buttons and boxes landed in the header/page bottom);
@@ -167,6 +168,10 @@
       'border:0;color:#222;border-radius:999px;padding:14px;min-height:52px;box-sizing:border-box;font-size:17px;' +
       'font-weight:900;text-decoration:none;line-height:1.2;margin-top:12px}' +
       '.bc-cat-reg:hover{background:#ffc7dd}' +
+      '.bc-cat-view{display:flex;align-items:center;justify-content:center;gap:8px;background:#8b9a7d;' +
+      'border:0;color:#fff;border-radius:999px;padding:14px;min-height:52px;box-sizing:border-box;font-size:17px;' +
+      'font-weight:900;text-decoration:none;line-height:1.2;margin-top:12px}' +
+      '.bc-cat-view:hover{background:#7a8a6d;color:#fff}' +
       '.bc-cat-row{display:flex;align-items:stretch;gap:10px;margin-top:0!important}' +
       '.bc-cat-compare{display:flex;align-items:center;gap:7px;font-size:15px;color:#333;cursor:pointer;margin-right:auto}' +
       '.bc-cat-compare input{width:20px;height:20px;accent-color:#333;cursor:pointer}' +
@@ -497,6 +502,7 @@
     box.innerHTML =
       '<div class="bc-cat-row">' +
       '<button type="button" class="bc-cat-cart" aria-label="Add to Cart">🛒 ADD TO CART</button></div>' +
+      '<a class="bc-cat-view" href="' + productPageUrl(slug) + '">View Product</a>' +
       '<a class="bc-cat-reg" href="#">Add to Registry</a>';
     var varsRow = document.createElement('div');
     varsRow.className = 'bc-cat-vars';
@@ -510,13 +516,19 @@
     root.dataset.bcCatButtons = '1';
 
     var reg = box.querySelector('.bc-cat-reg');
+    var view = box.querySelector('.bc-cat-view');
+    function paintView() {
+      var v = selectedVariant || variantsBySlug[slug];
+      view.href = v ? productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId)
+        : productPageUrl(slug);
+    }
     function paintRegistry() {
       var v = selectedVariant || variantsBySlug[slug];
       reg.href = registryUrl(p[0], p[1], variantImg(p, v),
         v ? productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId) : productPageUrl(slug),
         v ? v.label : '');
     }
-    paintRegistry();
+    paintRegistry(); paintView();
 
     var qty = { value: 1 }; /* qty removed Mike Dec31; always 1, cap still applies */
     qty.onchange = function () {
@@ -563,7 +575,7 @@
 
     function paintVariations() {
       var vars = allVariantsBySlug[slug] || [];
-      paintRegistry();
+      paintRegistry(); paintView();
       if (vars.length < 2) {
         /* Mike Dec31: variation image must show even on a
            single-variant card (Sasha rain cover). One tile with
@@ -584,7 +596,7 @@
         t1.src = variantImg(p, onlyV);
         b1.appendChild(t1);
         varsRow.appendChild(b1);
-        paintRegistry();
+        paintRegistry(); paintView();
         return;
       }
       var origSrc = img ? (img.currentSrc || img.src) : '';
@@ -620,7 +632,7 @@
           if (slugFromHref(links[i].href) === slug)
             links[i].href = productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId);
         }
-        paintRegistry();
+        paintRegistry(); paintView();
       }
       varsRow.innerHTML = '';
       varsRow.classList.add('bc-show');
