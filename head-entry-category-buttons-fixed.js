@@ -1,7 +1,9 @@
-/* BC category buttons match product page — v20261230g
+/* BC category buttons match product page — v20261231h
    Category/brand/collection cards only. Variation images under
-   price (tap = exact color), pink oval Add to Registry,
-   qty pill + oval ADD TO CART, NO Compare, wishlist heart, zoom.
+   price (tap = exact color), then product-page button stack in
+   product order/colors (Mike Dec 31, 2026 screenshot): qty pill +
+   orange #F18500 oval ADD TO CART, black #111 Buy Now — Checkout,
+   pink #ffd6e7 oval Add to Registry. NO Compare, heart, zoom.
    v d: header/nav/mini-cart/search/footer product links are never
    cards (they won the slug dedupe on 1-product Bento, so the real
    card got no buttons and boxes landed in the header/page bottom);
@@ -98,6 +100,7 @@
     return 'https://www.mystrollers.com/cart/add/' + encodeURIComponent(variantId) + '/' +
       (n > 1 ? '?quantity=' + n : '');
   }
+  function checkoutUrl() { return 'https://www.mystrollers.com/checkout/'; }
   function fileIdOf(u) { var m = String(u || '').match(/\/files\/(\d+)\//); return m ? m[1] : ''; }
   function exactVariant(product, all) {
     var vars = (all || []).filter(function (v) { return /^\d+$/.test(String(v.variantId || '')); });
@@ -134,6 +137,7 @@
       inExcludedZone: inExcludedZone, EXCLUDED_ZONE: EXCLUDED_ZONE,
       _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
+      checkoutUrl: checkoutUrl,
       exactVariant: exactVariant, orderVariants: orderVariants, cleanColor: cleanColor,
       variantImg: variantImg, productPageUrl: productPageUrl };
   }
@@ -156,7 +160,10 @@
       'border:0;color:#222;border-radius:999px;padding:14px;min-height:52px;box-sizing:border-box;font-size:17px;' +
       'font-weight:900;text-decoration:none;line-height:1.2}' +
       '.bc-cat-reg:hover{background:#ffc7dd}' +
-      '.bc-cat-row{display:flex;align-items:stretch;gap:10px;margin-top:12px}' +
+      '.bc-cat-row{display:flex;align-items:stretch;gap:10px;margin-top:0!important}' +
+      '.bc-cat-buy{display:flex;align-items:center;justify-content:center;width:100%;height:52px;min-height:52px;border:0;border-radius:999px;background:#111;color:#fff;font-size:17px;font-weight:900;cursor:pointer;padding:14px;box-sizing:border-box;margin:12px 0!important;font-family:inherit;white-space:nowrap}' +
+      '.bc-cat-buy:hover{background:#333}' +
+      '.bc-cat-buy[aria-busy="true"]{opacity:.65}' +
       '.bc-cat-compare{display:flex;align-items:center;gap:7px;font-size:15px;color:#333;cursor:pointer;margin-right:auto}' +
       '.bc-cat-compare input{width:20px;height:20px;accent-color:#333;cursor:pointer}' +
       '.bc-cat-qty{width:56px;height:52px;flex:none;border:1px solid #bbb;border-radius:999px;text-align:center;font-weight:800;box-sizing:border-box;' +
@@ -432,10 +439,11 @@
     var box = document.createElement('div');
     box.className = 'bc-cat-actions';
     box.innerHTML =
-      '<a class="bc-cat-reg" href="#">Add to Registry</a>' +
       '<div class="bc-cat-row">' +
       '<input class="bc-cat-qty" type="number" min="1" max="9" value="1" aria-label="Quantity">' +
-      '<button type="button" class="bc-cat-cart" aria-label="Add to Cart">🛒 ADD TO CART</button></div>';
+      '<button type="button" class="bc-cat-cart" aria-label="Add to Cart">🛒 ADD TO CART</button></div>' +
+      '<button type="button" class="bc-cat-buy">Buy Now — Checkout</button>' +
+      '<a class="bc-cat-reg" href="#">Add to Registry</a>';
     var varsRow = document.createElement('div');
     varsRow.className = 'bc-cat-vars';
     varsRow.setAttribute('aria-label', 'Variations');
@@ -496,6 +504,31 @@
         });
       }).catch(function () { toast('Could not add — tap again'); })
         .then(function () { delete cart.dataset.busy; cart.removeAttribute('aria-busy'); });
+    };
+
+    var buy = box.querySelector('.bc-cat-buy');
+    buy.onclick = function () {
+      if (buy.dataset.busy) return;
+      buy.dataset.busy = '1'; buy.setAttribute('aria-busy', 'true');
+      resolveVariants([slug]).then(function () {
+        var v = selectedVariant || variantsBySlug[slug];
+        if (!v) { location.href = productPageUrl(slug); return; }
+        return loadStock().then(function () {
+          var n = clampQty(qty.value);
+          var cap = capFor(v.variantId);
+          if (cap === 0) { toast('Only 0 available — this item is out of stock'); return; }
+          if (cap !== null && n > cap) {
+            n = cap;
+            toast('Only ' + cap + ' available — quantity set to ' + n);
+          }
+          qty.value = n;
+          var add = cartAddUrl(v.variantId, n);
+          return fetch(add, { credentials: 'include', mode: 'no-cors' })
+            .then(function () { location.href = checkoutUrl(); })
+            .catch(function () { location.href = add; });
+        });
+      }).catch(function () { toast('Could not add — tap again'); })
+        .then(function () { delete buy.dataset.busy; buy.removeAttribute('aria-busy'); });
     };
 
     function paintVariations() {
