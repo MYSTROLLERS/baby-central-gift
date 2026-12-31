@@ -523,9 +523,10 @@ const imgSized=(u,w,h)=>{u=String(u||'');
     var top = rows.slice(0, 8);
     var sugRow = function (row) {
       var p = row.p;
-      return '<a href="' + esc(productPageUrl(p[2])) + '" data-bc-name="' + esc(p[0]) + '">' +
+      var h = (typeof skuHitFor === "function") ? skuHitFor(p, q) : null;
+      return '<a href="' + esc(productPageUrl(p[2], h && h.variantId)) + '" data-bc-name="' + esc(p[0]) + '">' +
         '<img src="' + esc(String(p[3]||'').replace(/^(https:\/\/cdn\.shoplightspeed\.com\/shops\/\d+\/files\/\d+)\/(?:\d+x\d+x\d+\/)?([^/?#]+)$/,'$1/200x200x2/$2')) + '" data-orig="' + esc(p[3]) + '" alt="" decoding="async" onerror="if(this.dataset.orig&&this.getAttribute(\'src\')!==this.dataset.orig)this.src=this.dataset.orig;else this.style.visibility=\'hidden\'"><span><b>' + esc(p[0]) +
-        "</b></span>" +
+        "</b>" + (h ? ' <small>' + esc(h.kind || "SKU") + ": " + esc(h.code) + "</small>" : "") + "</span>" +
         '<span class="bc-p">' + moneyCents(p[1]) + "</span></a>";
     };
     if (rows.length) {
@@ -599,6 +600,13 @@ const imgSized=(u,w,h)=>{u=String(u||'');
   });
   window.addEventListener("resize", function () { if (box.style.display === "block") position(); });
   window.addEventListener("scroll", function () { if (box.style.display === "block") position(); }, true);
+  // SKU search (Mike Dec 31 2026): core fetch resolves async and
+  // calls this; re-render the open dropdown so the exact SKU hit
+  // appears without another keystroke. Cached hits -> no refetch.
+  window.__bcSkuRefresh = function () {
+    if (currentInput && document.activeElement === currentInput)
+      render(currentInput);
+  };
   findInputs();
   var tries = 0;
   var poll = setInterval(function () { findInputs(); if (++tries >= 20) clearInterval(poll); }, 500);
