@@ -177,7 +177,7 @@
       '.bc-cat-compare input{width:20px;height:20px;accent-color:#333;cursor:pointer}' +
       '.bc-cat-qty{width:56px;height:52px;flex:none;border:1px solid #bbb;border-radius:999px;text-align:center;font-weight:800;box-sizing:border-box;' +
       'font-size:16px;font-family:inherit;background:#fff;color:#222}' +
-      '.bc-cat-cart{flex:1 1 auto;width:100%;height:64px;min-height:64px;border:0;border-radius:999px;background:#F18500;color:#000;' +
+      '.bc-cat-cart{flex:1 1 auto;width:100%;height:64px;min-height:64px;border:0;border-radius:999px;background:#FFD8B1;color:#000;' +
       'font-size:20px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;white-space:nowrap}' +
       '.bc-cat-cart svg{width:27px;height:27px;fill:#fff}' +
       '.bc-cat-cart[aria-busy="true"]{opacity:.65}' +
