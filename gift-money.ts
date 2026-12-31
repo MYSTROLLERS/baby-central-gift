@@ -4330,28 +4330,35 @@ function variantStockCode(v: any): [number, number] {
 }
 async function fetchTrueStock() {
   const [products, variants] = await Promise.all([
-    ecomStockPages("products", "id,url,title"),
+    ecomStockPages("products", "id,url,title,visibility"),
     ecomStockPages("variants", "id,title,stockLevel,stockTracking,product"),
   ]);
   if (products.length < 1000 || variants.length < 1000)
     throw new Error(`Lightspeed inventory looked wrong (${products.length} products, ${variants.length} variants); stock kept as-is.`);
   const slugById = new Map<string, string>();
+  const autoById = new Map<string, number>();
   for (const prod of products) {
     const slug = stockSlug(prod?.url);
     if (prod?.id && slug) slugById.set(String(prod.id), slug);
+    // Cart qty cap (Mike Dec 30 2026): eCom API visibility
+    // "auto" = Visible when in stock ("S" in import/export).
+    // Only these cap quantity at inventory; "visible" (Always
+    // visible) never caps. Third stock element: 1=auto, 0=other.
+    if (prod?.id) autoById.set(String(prod.id),
+      ["auto", "s"].includes(clean(prod?.visibility, 20).toLowerCase()) ? 1 : 0);
   }
-  const bySlug: Record<string, [number, number]> = {};
-  const byVariant: Record<string, [number, number]> = {};
-  const agg = new Map<string, { code: number; qty: number }>();
+  const bySlug: Record<string, [number, number, number]> = {};
+  const byVariant: Record<string, [number, number, number]> = {};
+  const agg = new Map<string, { code: number; qty: number; auto: number }>();
   for (const v of variants) {
     if (!v?.id) continue;
     const [code, qty] = variantStockCode(v);
-    byVariant[String(v.id)] = [code, qty];
     const pid = String(v?.product?.resource?.id ?? v?.product?.id ??
       (typeof v?.product === "string" ? v.product.split("/").pop() : "") ?? "");
+    byVariant[String(v.id)] = [code, qty, autoById.get(pid) ?? 0];
     const slug = slugById.get(pid);
     if (!slug) continue;
-    const cur = agg.get(slug) ?? { code: 0, qty: 0 };
+    const cur = agg.get(slug) ?? { code: 0, qty: 0, auto: autoById.get(pid) ?? 0 };
     cur.qty += Math.max(0, qty);
     // in/untracked beats backorder beats out
     const rank = (c: number) => c === 1 ? 1 : c === 0 ? 0 : 2;
@@ -4360,7 +4367,7 @@ async function fetchTrueStock() {
   }
   let inCount = 0, backCount = 0, outCount = 0;
   for (const [slug, a] of agg) {
-    bySlug[slug] = [a.code, a.qty];
+    bySlug[slug] = [a.code, a.qty, a.auto];
     if (a.code === 1) backCount++; else if (a.code === 0) outCount++; else inCount++;
   }
   if (agg.size < 1000)
