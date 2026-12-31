@@ -184,7 +184,7 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     </div>
   <div class="last10Box hidden" id="last10Box">
     <h3>🏪 Last 10 gift customers</h3>
-    <p class="l10sub">A–Z by last name · tap one to use again</p>
+    <p class="l10sub">A–Z by first name · tap one to use again</p>
     <div id="last10List"></div>
   </div>
   <div class="howBox">
@@ -455,20 +455,16 @@ button.multiLink{width:100%;border:0;cursor:pointer;font-family:inherit}
     api("store-last10",{}).then(function(d){
       if(!d||!d.inStore||!(d.customers||[]).length)return;
       var list=$("last10List");list.innerHTML="";
-      // Mike Dec 31 2026: still the last 10 customers, shown A-Z by last name.
-      function lastNameKey(n){
-        var t=String(n||"").trim();
-        var parts=t.split(/\s+-\s+/);
-        if(parts.length>1){
-          var first=parts[0].trim().split(/\s+/);
-          t=first.length>1?parts[0]:parts[1];
-        }
-        var w=t.replace(/[^A-Za-z' -]/g," ").trim().split(/\s+/).filter(Boolean);
-        while(w.length>1&&/^(jr|sr|ii|iii|iv)$/i.test(w[w.length-1]))w.pop();
-        return (w[w.length-1]||"").toLowerCase();
+      // Mike Dec 31 2026: still the last 10 customers, shown A-Z by
+      // FIRST name (not last name). Couple names sort by the first
+      // person named; dashed extra notes after the name are ignored.
+      function firstNameKey(n){
+        var w=String(n||"").replace(/[^A-Za-z' -]/g," ").trim()
+          .split(/\s+/).filter(Boolean);
+        return (w[0]||"").toLowerCase();
       }
       d.customers.slice(0,10).sort(function(a,b){
-        return lastNameKey(a.name).localeCompare(lastNameKey(b.name))
+        return firstNameKey(a.name).localeCompare(firstNameKey(b.name))
           ||String(a.name).localeCompare(String(b.name));
       }).forEach(function(c){
         var b=document.createElement("button");b.type="button";b.className="last10Cust";
