@@ -1,4 +1,4 @@
-/* BC category buttons — v20270101n (registry stay-on-page Jan1; incl. v20270101m price per color)
+/* BC category buttons — v20270101o2 (dedupe+align FIX Jan1; o removed 11/12 cards' buttons; incl. registry stay + price per color)
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
@@ -252,7 +252,18 @@
       'align-items:center;font-weight:900;box-shadow:0 10px 30px rgba(0,0,0,.3)}' +
       '.bc-cat-comparebar.show{display:flex}.bc-cat-comparebar a{background:#F18500;color:#000;' +
       'border-radius:999px;padding:9px 16px;text-decoration:none}' +
-      '.bc-cat-comparebar button{background:none;border:0;color:#fff;cursor:pointer;font:inherit}';
+      '.bc-cat-comparebar button{background:none;border:0;color:#fff;cursor:pointer;font:inherit}' +
+      /* Alignment (Mike Jan1 recliners photo): equal-height cards,
+         title/price/variants/buttons line up across the row. */
+      '.bc-cat-enhanced{display:flex!important;flex-direction:column;height:100%!important;box-sizing:border-box}' +
+      '.bc-cat-enhanced>*{flex:none}' +
+      '.bc-cat-imgwrap{display:block}' +
+      '.bc-cat-imgwrap>img,.bc-cat-imgwrap>a>img{width:100%!important;aspect-ratio:1/1;object-fit:contain}' +
+      '.bc-cat-title{display:block;min-height:2.6em;line-height:1.3}' +
+      '.bc-cat-price{margin:6px 0 2px!important}' +
+      '.bc-cat-vars{margin-top:auto!important;min-height:60px;align-items:flex-start}' +
+      '.bc-cat-colorline{min-height:20px}' +
+      '.bc-cat-actions{margin-top:8px!important}';
     document.head.appendChild(s);
   }
 
@@ -532,7 +543,24 @@
   }
 
   function enhance(root, slug) {
+    /* Dedupe (Mike Jan1 Oilo Harlow double buttons): nested roots
+       for one card (image anchor vs title anchor) both enhanced.
+       One actions box per card, marked before any DOM work. */
     if (!root || inExcludedZone(root) || root.dataset.bcCatButtons) return;
+    /* Existing actions block only if they are THIS product's
+       (nested root for same card); a different product's actions
+       nested inside must never blank this card. */
+    var existing = root.querySelectorAll('.bc-cat-actions');
+    for (var ei = 0; ei < existing.length; ei++) {
+      var owner = existing[ei].closest && existing[ei].closest('[data-bc-cat-buttons]');
+      if (!owner || owner === root || owner.dataset.bcCatButtons === slug) {
+        root.dataset.bcCatButtons = slug; return;
+      }
+    }
+    var anc = root.parentElement && root.parentElement.closest &&
+      root.parentElement.closest('[data-bc-cat-buttons]');
+    if (anc && anc.dataset.bcCatButtons === slug) return;
+    root.dataset.bcCatButtons = slug;
     var p = bySlug[slug];
     var selectedVariant = null;
     var nativeCompare = nativeControl(root, /compare/i, /\/compare/i);
@@ -633,10 +661,14 @@
     /* Hidden (no blank gap) until resolver confirms 2+ variants. */
     var colorLine = document.createElement('div');
     colorLine.className = 'bc-cat-colorline';
+    root.querySelectorAll('a[href]').forEach(function (a) {
+      if (slugFromHref(a.href) === slug && (a.textContent || '').trim().length > 3 &&
+          !a.querySelector('img')) a.classList.add('bc-cat-title');
+    });
     root.appendChild(varsRow);
     root.appendChild(colorLine);
     root.appendChild(box);
-    root.dataset.bcCatButtons = '1';
+    root.dataset.bcCatButtons = slug;
 
     var reg = box.querySelector('.bc-cat-reg');
     var view = box.querySelector('.bc-cat-view');
@@ -872,11 +904,33 @@
     }
     return document.querySelectorAll('a[href]');
   }
+  /* Audit each enhanced card: keep the FIRST of each injected
+     piece OWNED by that card (closest marked root === card), so
+     a nested different-product card keeps its own buttons.
+     o BUG (Jan1, recliners 12 cards -> only Willa kept buttons):
+     an extra pass keyed seen[card] with a DOM element; every
+     element stringifies to the same object key, so cards 2-12
+     were deleted as 'duplicates'. No cross-card pass at all. */
+  function dedupeCards() {
+    document.querySelectorAll('[data-bc-cat-buttons]').forEach(function (root) {
+      ['.bc-cat-actions', '.bc-cat-vars', '.bc-cat-colorline',
+       '.bc-cat-brandlogo', '.bc-cat-heart', '.bc-cat-zoom'].forEach(function (sel) {
+        var kept = 0;
+        root.querySelectorAll(sel).forEach(function (el) {
+          var owner = el.closest && el.closest('[data-bc-cat-buttons]');
+          if (owner && owner !== root) return; /* nested other card */
+          if (kept++) el.remove();
+        });
+      });
+    });
+  }
   function scan() {
     if (!bySlug) return;
     css();
+    dedupeCards();
     var anchors = listingAnchors();
     for (var i = 0; i < anchors.length; i++) {
+      var root = null;
       try {
         if (inExcludedZone(anchors[i])) continue;
         var slug = slugFromHref(anchors[i].href);
@@ -884,7 +938,17 @@
         var root = cardRoot(anchors[i], slug);
         if (!root || root.dataset.bcCatButtons) continue;
         enhance(root, slug);
-      } catch (e) { /* one bad card never blocks the rest */ }
+      } catch (e) {
+        /* Marked-at-start must not blank a card forever: allow
+           up to 3 retries on later scans if no buttons landed. */
+        try {
+          if (root && !root.querySelector('.bc-cat-actions')) {
+            var tries = (parseInt(root.dataset.bcCatTries, 10) || 0) + 1;
+            root.dataset.bcCatTries = String(tries);
+            if (tries < 3) delete root.dataset.bcCatButtons;
+          }
+        } catch (e2) {}
+      }
     }
   }
   function schedule() {
