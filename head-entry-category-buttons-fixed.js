@@ -1,4 +1,4 @@
-/* BC category buttons — v20261231k
+/* BC category buttons — v20270101m (price per color Jan1; base v20261231l pastel)
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
@@ -137,6 +137,32 @@
   function brandKey(b){return String(b||'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]/g,'');}
   function brandLogoUrl(b){return BRAND_LOGOS[brandKey(b)]||'';}
 
+
+  function moneyFmt(n) {
+    n = Number(n);
+    if (!isFinite(n) || n <= 0) return '';
+    return '$' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  /* Exact variant price from Lightspeed product JSON:
+     variants[id].price.price_incl; sole-variant (variants:false)
+     uses product price for product.vid. Never guessed. */
+  function variantPricesOf(data) {
+    var out = {}, prod = data && data.product;
+    if (!prod) return out;
+    var vars = prod.variants;
+    if (vars && typeof vars === 'object') {
+      Object.keys(vars).forEach(function (k) {
+        var v = vars[k], pr = v && v.price &&
+          Number(v.price.price_incl != null ? v.price.price_incl : v.price.price);
+        if (v && v.id && pr > 0) out[String(v.id)] = pr;
+      });
+    } else if (vars === false && prod.vid && prod.price) {
+      var pp = Number(prod.price.price_incl != null ? prod.price.price_incl : prod.price.price);
+      if (pp > 0) out[String(prod.vid)] = pp;
+    }
+    return out;
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { slugFromHref: slugFromHref, isListingPath: isListingPath,
       maybeCollectionPath: maybeCollectionPath, pathSlug: pathSlug,
@@ -145,7 +171,7 @@
       _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
       exactVariant: exactVariant, orderVariants: orderVariants, cleanColor: cleanColor,
-      variantImg: variantImg, productPageUrl: productPageUrl, isPriceText: isPriceText, brandKey: brandKey, brandLogoUrl: brandLogoUrl };
+      variantImg: variantImg, productPageUrl: productPageUrl, isPriceText: isPriceText, brandKey: brandKey, brandLogoUrl: brandLogoUrl, moneyFmt: moneyFmt, variantPricesOf: variantPricesOf };
   }
   if (typeof document === 'undefined') return;
   if (window.__bcCategoryButtons) return;
@@ -154,6 +180,7 @@
       !maybeCollectionPath(location.pathname)) return;
 
   var bySlug = null, variantsBySlug = {}, allVariantsBySlug = {}, timer = null;
+  var variantPriceCache = {}, variantPricePromise = {};
   var resolveQueue = {}, resolveWaiters = {}, resolveTimer = null;
 
   function css() {
@@ -457,9 +484,10 @@
       if (el.closest('del,s') || /old|was|retail|strike/i.test(String(el.className || ''))) return;
       priceEls.push(el);
     });
-    priceEls.filter(function (el) {
+    var cardPriceEls = priceEls.filter(function (el) {
       return !priceEls.some(function (o) { return o !== el && el.contains(o); });
-    }).forEach(function (el) {
+    });
+    cardPriceEls.forEach(function (el) {
       el.classList.add('bc-cat-price');
       el.style.setProperty('font-size', '28px', 'important');
       el.style.setProperty('font-weight', '900', 'important');
@@ -522,9 +550,31 @@
       view.href = v ? productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId)
         : productPageUrl(slug);
     }
+    function knownVariantPrice(v) {
+      var m = variantPriceCache[slug];
+      return (v && m && m[String(v.variantId)]) || null;
+    }
+    function paintPrice(v) {
+      var pr = knownVariantPrice(v);
+      if (!pr) return;
+      cardPriceEls.forEach(function (el) { el.textContent = moneyFmt(pr); });
+    }
+    function fetchVariantPrices() {
+      if (variantPriceCache[slug]) return Promise.resolve(variantPriceCache[slug]);
+      if (!variantPricePromise[slug]) {
+        variantPricePromise[slug] = fetch('/' + slug + '.html?format=json',
+          { credentials: 'include', headers: { Accept: 'application/json' } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            variantPriceCache[slug] = variantPricesOf(d);
+            return variantPriceCache[slug];
+          }).catch(function () { variantPriceCache[slug] = {}; return {}; });
+      }
+      return variantPricePromise[slug];
+    }
     function paintRegistry() {
       var v = selectedVariant || variantsBySlug[slug];
-      reg.href = registryUrl(p[0], p[1], variantImg(p, v),
+      reg.href = registryUrl(p[0], knownVariantPrice(v) || p[1], variantImg(p, v),
         v ? productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId) : productPageUrl(slug),
         v ? v.label : '');
     }
@@ -621,7 +671,7 @@
         }
         colorLine.innerHTML = '';
       }
-      function choose(v, btn) {
+      function choose(v, btn, fromUser) {
         selectedVariant = v;
         showPhoto(v);
         varsRow.querySelectorAll('.bc-cat-varthumb').forEach(function (x) {
@@ -633,6 +683,11 @@
             links[i].href = productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId);
         }
         paintRegistry(); paintView();
+        /* Price follows the tapped color exactly (Mike Jan1). */
+        if (knownVariantPrice(v)) paintPrice(v);
+        else if (fromUser) fetchVariantPrices().then(function () {
+          if (selectedVariant === v) { paintPrice(v); paintRegistry(); }
+        });
       }
       varsRow.innerHTML = '';
       varsRow.classList.add('bc-show');
@@ -652,12 +707,12 @@
           nm.textContent = label || 'Color';
           b.appendChild(nm);
         }
-        b.addEventListener('mouseenter', function () { showPhoto(v); });
-        b.addEventListener('focus', function () { showPhoto(v); });
+        b.addEventListener('mouseenter', function () { showPhoto(v); fetchVariantPrices(); });
+        b.addEventListener('focus', function () { showPhoto(v); fetchVariantPrices(); });
         b.addEventListener('mouseleave', restorePhoto);
         b.addEventListener('blur', restorePhoto);
         b.addEventListener('click', function (e) {
-          e.preventDefault(); e.stopPropagation(); choose(v, b);
+          e.preventDefault(); e.stopPropagation(); choose(v, b, true);
         });
         varsRow.appendChild(b);
       });
