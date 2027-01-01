@@ -1,4 +1,4 @@
-/* BC category buttons — v20270101m (price per color Jan1; base v20261231l pastel)
+/* BC category buttons — v20270101m2 (price per color Jan1 fix: dynamic price els + fetch retry; base v20270101m; base v20261231l pastel)
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
@@ -557,18 +557,31 @@
     function paintPrice(v) {
       var pr = knownVariantPrice(v);
       if (!pr) return;
-      cardPriceEls.forEach(function (el) { el.textContent = moneyFmt(pr); });
+      /* Re-find price els at paint time: theme/DyApps may re-render
+         the card and detach the els captured at enhance (Mike Jan1
+         price not changing). Paint captured + live els. */
+      var els = cardPriceEls.slice();
+      root.querySelectorAll('.product-block-price .price-incl,.product-block-price .price-excl,.bc-cat-price').forEach(function (el) {
+        if (els.indexOf(el) < 0 && !el.closest('.bc-cat-actions,.bc-cat-vars') &&
+            !el.closest('del,s')) els.push(el);
+      });
+      els.forEach(function (el) { el.textContent = moneyFmt(pr); });
     }
     function fetchVariantPrices() {
       if (variantPriceCache[slug]) return Promise.resolve(variantPriceCache[slug]);
       if (!variantPricePromise[slug]) {
-        variantPricePromise[slug] = fetch('/' + slug + '.html?format=json',
-          { credentials: 'include', headers: { Accept: 'application/json' } })
+        var jsonUrl = (root.dataset && root.dataset.json) ||
+          ('/' + slug + '.html?format=json');
+        variantPricePromise[slug] = fetch(jsonUrl,
+          { credentials: 'include', cache: 'no-store',
+            headers: { Accept: 'application/json' } })
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (d) {
-            variantPriceCache[slug] = variantPricesOf(d);
-            return variantPriceCache[slug];
-          }).catch(function () { variantPriceCache[slug] = {}; return {}; });
+            var m = variantPricesOf(d);
+            if (Object.keys(m).length) variantPriceCache[slug] = m;
+            else delete variantPricePromise[slug]; /* retry next tap */
+            return m;
+          }).catch(function () { delete variantPricePromise[slug]; return {}; });
       }
       return variantPricePromise[slug];
     }
