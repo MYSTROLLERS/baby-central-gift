@@ -159,7 +159,12 @@ const BC_SKU_API='https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-mon
 const skuCache=new Map(), skuInflight=new Set();
 const normSkuCode=q=>String(q||'').trim().toLowerCase().replace(/[^a-z0-9]/g,'');
 const isCodeQuery=q=>{const t=String(q||'').trim();
- return !/\s/.test(t)&&/\d/.test(t)&&normSkuCode(t).length>=4};
+ if(/\s/.test(t)||normSkuCode(t).length<4)return false;
+ // Letters-only SKUs (Mike Jan 1 2027: 7AM CSC-PST Print Stella,
+ // CSC-TEDAO Teddy Applique Oatmeal showed no exact results):
+ // hyphen/underscore/slash or ALL-CAPS 5+ also counts as a code.
+ // Plain lowercase words stay word/variant search.
+ return /\d/.test(t)||/[-_/]/.test(t)||/^[A-Z]{5,}$/.test(t)};
 function skuHitsFor(query){
  if(!isCodeQuery(query))return[];
  const code=normSkuCode(query);
@@ -189,7 +194,9 @@ const VAR_GENERIC=new Set(['black','white','grey','gray','blue',
  'bassinet','mattress','pillow','cover','adapter','tray','wheel']);
 const varCache=new Map(), varNameInflight=new Set();
 function isVariantQuery(q){
- if(isCodeQuery(q))return false;
+ // Digit codes never variant-search; letters-only hyphen codes
+ // (love-struck) still may, SKU hit ranks above variant hit.
+ if(isCodeQuery(q)&&/\d/.test(String(q||'')))return false;
  const qt=toks(norm(q)); if(!qt.length)return false;
  if(qt.join('').length<4)return false;
  if(qt.length===1&&(qt[0].length<5||VAR_GENERIC.has(qt[0])))

@@ -4168,7 +4168,10 @@ async function searchConfig(req: Request, b: any) {
 }
 async function searchSku(req: Request, b: any, ip: string) {
   const code = clean(b.q, 40).toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (code.length < 4 || !/\d/.test(code))
+  // Letters-only SKUs exist (Mike Jan 1 2027: 7AM CSC-PST,
+  // CSC-TEDAO): no digit required. Alpha-only = exact match
+  // only below, so a plain word can never prefix-inject a SKU.
+  if (code.length < 4)
     return json(req, { ok: true, hits: [] });
   if (await rateLimited(`search-sku:${ip}`, 300))
     return json(req, { ok: true, hits: [] });
@@ -4177,6 +4180,7 @@ async function searchSku(req: Request, b: any, ip: string) {
   const toHit = (a: any[]) => ({ slug: a[0], variantId: a[1],
     label: a[2], code: a[3], kind: a[4] });
   if (idx[code]) return json(req, { ok: true, hits: [toHit(idx[code])] });
+  if (!/\d/.test(code)) return json(req, { ok: true, hits: [] });
   const hits: any[] = [];
   for (const k of Object.keys(idx)) {
     if (k.startsWith(code)) { hits.push(toHit(idx[k]));
