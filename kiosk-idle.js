@@ -4,7 +4,7 @@
    Normal customers: no param + no session flag = no-op. */
 (function(){try{
 if(window.__bcKioskIdle)return;window.__bcKioskIdle=true;
-var HOMES={dell:'https://gift.mystrollers.com/dell-frozen.html',
+var HOMES={dell:'https://gift.mystrollers.com/dell-blue.html',
            juna:'https://mystrollers.github.io/baby-central-kiosk/brands.html'};
 var m=/[?&]kiosk=(dell|juna)\b/.exec(location.search),mode=m?m[1]:null;
 try{
