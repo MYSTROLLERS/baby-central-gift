@@ -1,4 +1,4 @@
-/* BC category buttons — v20270101m2 (price per color Jan1 fix: dynamic price els + fetch retry; base v20270101m; base v20261231l pastel)
+/* BC category buttons — v20270101n (registry stay-on-page Jan1; incl. v20270101m price per color)
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
@@ -138,6 +138,12 @@
   function brandLogoUrl(b){return BRAND_LOGOS[brandKey(b)]||'';}
 
 
+  function registryPayload(name, price, image, link, color) {
+    color = cleanColor(color);
+    var named = color && String(name).toLowerCase().indexOf(color.toLowerCase()) < 0
+      ? name + ' \u2014 ' + color : name;
+    return { name: named, price: Number(price) || 0, image: image || '', link: link || '' };
+  }
   function moneyFmt(n) {
     n = Number(n);
     if (!isFinite(n) || n <= 0) return '';
@@ -171,7 +177,7 @@
       _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
       exactVariant: exactVariant, orderVariants: orderVariants, cleanColor: cleanColor,
-      variantImg: variantImg, productPageUrl: productPageUrl, isPriceText: isPriceText, brandKey: brandKey, brandLogoUrl: brandLogoUrl, moneyFmt: moneyFmt, variantPricesOf: variantPricesOf };
+      variantImg: variantImg, productPageUrl: productPageUrl, isPriceText: isPriceText, brandKey: brandKey, brandLogoUrl: brandLogoUrl, moneyFmt: moneyFmt, variantPricesOf: variantPricesOf, registryPayload: registryPayload };
   }
   if (typeof document === 'undefined') return;
   if (window.__bcCategoryButtons) return;
@@ -251,6 +257,95 @@
   }
 
   var toastTimer = null;
+  function toastMsg(msg, href, linkText) {
+    var t = document.getElementById('bc-cat-toast');
+    if (!t) {
+      t = document.createElement('div'); t.id = 'bc-cat-toast'; t.className = 'bc-cat-toast';
+      t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite');
+      document.body.appendChild(t);
+    }
+    t.innerHTML = '<span></span>' + (href ? '<a></a>' : '');
+    t.firstChild.textContent = msg;
+    if (href) { t.lastChild.href = href; t.lastChild.textContent = linkText || 'View Registry'; }
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 6000);
+  }
+  /* Registry bridge (same as search/product): hidden
+     registry.mystrollers.com/?embed=add iframe, customer's own
+     session, replies added/already/needs_auth. No navigation. */
+  var REGISTRY_ORIGIN = 'https://registry.mystrollers.com';
+  var registryFrame = null, registryReady = null, registrySeq = 0;
+  var registryPending = {};
+  window.addEventListener('message', function (e) {
+    if (e.origin !== REGISTRY_ORIGIN || !registryFrame ||
+        e.source !== registryFrame.contentWindow) return;
+    var d = e.data || {};
+    if (d.type === 'bc-registry-ready' && registryReady) registryReady.resolve();
+    if (d.type === 'bc-registry-add-result' && registryPending[d.id]) {
+      registryPending[d.id](d); delete registryPending[d.id];
+    }
+  });
+  function ensureRegistryFrame() {
+    if (registryFrame) return registryReady.promise;
+    registryFrame = document.createElement('iframe');
+    registryFrame.src = REGISTRY_ORIGIN + '/?embed=add';
+    registryFrame.title = 'Baby Central registry';
+    registryFrame.setAttribute('aria-hidden', 'true');
+    registryFrame.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
+    var resolveReady, rejectReady;
+    var promise = new Promise(function (res, rej) { resolveReady = res; rejectReady = rej; });
+    registryReady = { promise: promise, resolve: resolveReady };
+    function ping() {
+      try { registryFrame.contentWindow.postMessage({ type: 'bc-registry-ping' }, REGISTRY_ORIGIN); } catch (e) {}
+    }
+    registryFrame.addEventListener('load', ping);
+    document.body.appendChild(registryFrame);
+    var iv = setInterval(ping, 600);
+    var to = setTimeout(function () { clearInterval(iv); rejectReady(new Error('registry bridge timeout')); }, 9000);
+    promise.then(function () { clearInterval(iv); clearTimeout(to); },
+      function () { clearInterval(iv); clearTimeout(to); });
+    return promise;
+  }
+  function addToRegistryStay(product, el) {
+    if (el && el.dataset.busy) return Promise.resolve(false);
+    var label = 'Add to Registry';
+    if (el) { el.dataset.busy = '1'; el.setAttribute('aria-busy', 'true'); el.textContent = 'Adding\u2026'; }
+    function finish(text, ms) {
+      if (!el) return;
+      delete el.dataset.busy; el.removeAttribute('aria-busy'); el.textContent = text;
+      setTimeout(function () { if (el.isConnected && !el.dataset.busy) el.textContent = label; }, ms || 2600);
+    }
+    return ensureRegistryFrame().then(function () {
+      var id = 'bc-reg-' + (++registrySeq) + '-' + Date.now();
+      return new Promise(function (resolve, reject) {
+        registryPending[id] = resolve;
+        registryFrame.contentWindow.postMessage(
+          { type: 'bc-registry-add', id: id, product: product }, REGISTRY_ORIGIN);
+        setTimeout(function () {
+          if (registryPending[id]) { delete registryPending[id]; reject(new Error('registry add timeout')); }
+        }, 15000);
+      });
+    }).then(function (result) {
+      if (result.status === 'added') {
+        toastMsg('Added to Registry \u2713', result.registryUrl, 'View Registry');
+        finish('Added to Registry \u2713'); return true;
+      }
+      if (result.status === 'already') {
+        toastMsg('Already on your registry \u2713', result.registryUrl, 'View Registry');
+        finish('Already on Registry \u2713'); return true;
+      }
+      if (result.status === 'needs_auth') {
+        toastMsg('Sign in or create your registry to finish adding', result.continueUrl, 'Open Registry');
+        finish('Sign in to add', 4000); return false;
+      }
+      throw new Error(result.message || 'registry add failed');
+    }).catch(function () {
+      toastMsg('Could not add to registry \u2014 tap again',
+        registryUrl(product.name, product.price, product.image, product.link, ''), 'Open Registry');
+      finish('Could not add \u2014 tap again', 3500); return false;
+    });
+  }
   function toast(msg) {
     var t = document.getElementById('bc-cat-toast');
     if (!t) {
@@ -592,6 +687,30 @@
         v ? v.label : '');
     }
     paintRegistry(); paintView();
+    /* Add to Registry stays on the category page (Mike Jan1),
+       exact variant only; unresolved color = pick-color toast,
+       never guessed. Modifier-click keeps the registry link. */
+    reg.addEventListener('click', function (e) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+      e.preventDefault();
+      if (reg.dataset.busy) return;
+      resolveVariants([slug]).then(function () {
+        var v = selectedVariant || variantsBySlug[slug];
+        if (!v) {
+          varsRow.style.outline = '3px solid #F18500';
+          setTimeout(function () { varsRow.style.outline = ''; }, 4000);
+          toastMsg('Pick a color first', productPageUrl(slug), 'View Product');
+          return;
+        }
+        return fetchVariantPrices().then(function () {
+          paintPrice(v);
+          return addToRegistryStay(registryPayload(p[0],
+            knownVariantPrice(v) || p[1], variantImg(p, v),
+            productPageUrl(slug) + '?id=' + encodeURIComponent(v.variantId),
+            v.label), reg);
+        });
+      }).catch(function () { toastMsg('Could not add to registry \u2014 tap again', reg.href, 'Open Registry'); });
+    });
 
     var qty = { value: 1 }; /* qty removed Mike Dec31; always 1, cap still applies */
     qty.onchange = function () {
