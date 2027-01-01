@@ -1,4 +1,4 @@
-/* BC category buttons — v20270101o2 (dedupe+align FIX Jan1; o removed 11/12 cards' buttons; incl. registry stay + price per color)
+/* BC category buttons — v20270101p (tight card spacing + one scroll row of color tiles + hover price; on o2 dedupe/registry/price)
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
@@ -253,17 +253,38 @@
       '.bc-cat-comparebar.show{display:flex}.bc-cat-comparebar a{background:#F18500;color:#000;' +
       'border-radius:999px;padding:9px 16px;text-decoration:none}' +
       '.bc-cat-comparebar button{background:none;border:0;color:#fff;cursor:pointer;font:inherit}' +
-      /* Alignment (Mike Jan1 recliners photo): equal-height cards,
-         title/price/variants/buttons line up across the row. */
+      /* Tight spacing (Mike Jan1 recliners photo: big empty gap
+         stars->price->color tiles). Causes: theme .mt-auto spacer
+         inside .product-block-sub pushes price down, and o2
+         vars margin-top:auto pushed tiles/buttons to card bottom.
+         Both spacers gone; fixed-height zones (logo/title/stars/
+         price/one scroll row of tiles/color line) keep rows aligned
+         with no internal gaps; any extra row height falls below
+         the buttons, never between stars/price/tiles. */
       '.bc-cat-enhanced{display:flex!important;flex-direction:column;height:100%!important;box-sizing:border-box}' +
       '.bc-cat-enhanced>*{flex:none}' +
-      '.bc-cat-imgwrap{display:block}' +
-      '.bc-cat-imgwrap>img,.bc-cat-imgwrap>a>img{width:100%!important;aspect-ratio:1/1;object-fit:contain}' +
-      '.bc-cat-title{display:block;min-height:2.6em;line-height:1.3}' +
-      '.bc-cat-price{margin:6px 0 2px!important}' +
-      '.bc-cat-vars{margin-top:auto!important;min-height:60px;align-items:flex-start}' +
-      '.bc-cat-colorline{min-height:20px}' +
-      '.bc-cat-actions{margin-top:8px!important}';
+      '.bc-cat-enhanced .product-block-sub{display:flex!important;flex-direction:column;flex:0 0 auto!important;padding-bottom:0!important}' +
+      '.bc-cat-enhanced .product-block-sub>.mt-auto,.bc-cat-enhanced .product-block-footer{display:none!important}' +
+      '.bc-cat-enhanced .product-block-desc{margin:2px 0 0!important;padding:0!important}' +
+      '.bc-cat-imgwrap{display:block;margin:0!important}' +
+      '.bc-cat-imgwrap>img,.bc-cat-imgwrap>a>img{width:100%!important;aspect-ratio:1/1;object-fit:contain;display:block}' +
+      '.bc-cat-brandlogo{height:40px;margin:4px 0 0}' +
+      '.bc-cat-enhanced .product-col-brand{margin:4px 0 0!important}' +
+      '.bc-cat-title{display:block;min-height:3.9em;line-height:1.3;margin:2px 0 0!important;padding:0!important}' +
+      '.bc-cat-enhanced .product-grid-reviews{margin:2px 0 0!important;padding:0!important;line-height:1!important}' +
+      '.bc-cat-enhanced .product-block-price{margin:4px 0 0!important;padding:0!important;line-height:1.15!important}' +
+      '.bc-cat-price{margin:0!important;padding:0!important}' +
+      /* Color tiles: ONE horizontal scroll row, never wraps, so
+         every card's tile zone is the same height (Mike Jan1). */
+      '.bc-cat-vars{flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;' +
+      'height:64px;min-height:64px;max-height:64px;box-sizing:border-box;align-items:center;' +
+      'margin:6px 0 0!important;padding:4px 2px 6px;-webkit-overflow-scrolling:touch}' +
+      '.bc-cat-varthumb{flex:none!important}' +
+      '.bc-cat-colorline{min-height:20px;margin:2px 0 0;line-height:1.25}' +
+      '.bc-cat-colorline:empty{display:block}' +
+      '.bc-cat-actions{margin:6px 0 4px!important}' +
+      '.bc-cat-view,.bc-cat-reg{margin-top:8px}' +
+      '@media (max-width:767px){.bc-cat-title{min-height:5.2em}}';
     document.head.appendChild(s);
   }
 
@@ -567,6 +588,12 @@
     var nativeWish = nativeControl(root, /wishlist/i, /wishlistAdd/i);
     hideOldControls(root);
     root.classList.add('bc-cat-enhanced');
+    /* Empty description/stock lines are blank gap (Mike Jan1
+       stars->price); a desc with real text stays, tight. */
+    root.querySelectorAll('.product-block-desc,.product-col-stock').forEach(function (el) {
+      if (!(el.textContent || '').replace(/\u00a0/g, ' ').trim())
+        el.classList.add('bc-cat-hide');
+    });
     /* Brand logo (Mike Dec31): same verified map as product page.
        Replaces the small brand text above the title; brands with
        no logo (Tendertyme/Slumber Wunders) keep clean text. */
@@ -684,6 +711,9 @@
     function paintPrice(v) {
       var pr = knownVariantPrice(v);
       if (!pr) return;
+      paintPriceValue(pr);
+    }
+    function paintPriceValue(pr) {
       /* Re-find price els at paint time: theme/DyApps may re-render
          the card and detach the els captured at enhance (Mike Jan1
          price not changing). Paint captured + live els. */
@@ -827,13 +857,35 @@
         if (origSrcset) img.removeAttribute('srcset');
         img.src = variantImg(p, v);
       }
+      var hoverVariant = null;
+      /* Hover/focus previews photo AND exact price (Mike Jan1:
+         hovering variation price not changing); leaving restores
+         the selected color's photo + price (listing price when
+         nothing is selected). Hover never selects/cart/registry. */
+      function previewVariant(v) {
+        hoverVariant = v;
+        showPhoto(v);
+        if (knownVariantPrice(v)) paintPrice(v);
+        else fetchVariantPrices().then(function () {
+          if (hoverVariant === v) paintPrice(v);
+        });
+      }
       function restorePhoto() {
-        if (selectedVariant) { showPhoto(selectedVariant); return; }
+        hoverVariant = null;
+        if (selectedVariant) {
+          showPhoto(selectedVariant);
+          if (knownVariantPrice(selectedVariant)) paintPrice(selectedVariant);
+          else fetchVariantPrices().then(function () {
+            if (!hoverVariant) paintPrice(selectedVariant);
+          });
+          return;
+        }
         if (img && origSrc) {
           img.src = origSrc;
           if (origSrcset) img.setAttribute('srcset', origSrcset);
         }
         colorLine.innerHTML = '';
+        if (Number(p[1]) > 0) paintPriceValue(p[1]);
       }
       function choose(v, btn, fromUser) {
         selectedVariant = v;
@@ -871,8 +923,8 @@
           nm.textContent = label || 'Color';
           b.appendChild(nm);
         }
-        b.addEventListener('mouseenter', function () { showPhoto(v); fetchVariantPrices(); });
-        b.addEventListener('focus', function () { showPhoto(v); fetchVariantPrices(); });
+        b.addEventListener('mouseenter', function () { previewVariant(v); });
+        b.addEventListener('focus', function () { previewVariant(v); });
         b.addEventListener('mouseleave', restorePhoto);
         b.addEventListener('blur', restorePhoto);
         b.addEventListener('click', function (e) {
