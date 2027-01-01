@@ -3465,8 +3465,12 @@ async function staffAuth(b: any): Promise<{ name: string; username: string; role
 // and how far they got. One row per browser session + step (unique
 // constraint), so retries/reloads never double-count a person. No
 // names, cells, amounts or IPs are stored in gift_funnel_events.
+// Store-IP visits are skipped entirely (Mike Dec 31 2026), so staff
+// opening/testing the gift page in store never inflate the counts.
 const FUNNEL_STEPS = ["started", "searched", "found", "send", "checkout", "paid"];
 async function funnelEvent(req: Request, b: any, ip: string) {
+  // Mike Dec 31 2026: store visits do not count in the funnel.
+  if (ip === BABY_CENTRAL_POS_IP) return json(req, { ok: true });
   const step = clean(b.step, 20);
   const sessionId = clean(b.sessionId, 64);
   if (!FUNNEL_STEPS.includes(step) || !/^[A-Za-z0-9-]{8,64}$/.test(sessionId))
@@ -4156,7 +4160,87 @@ async function searchConfig(req: Request, b: any) {
     // True stock always ships (compact slug/variant map): it can be
     // newer than either catalog. No row/SQL yet => null, page falls
     // back to feed availability and says so in staff, never fakes.
-    stock: stockRow?.stock ?? null, ...stockMeta(stockRow) });
+    // skuIndex + variantIndex stay server-side (search-sku /
+    // search-variant-name) so this payload and the page
+    // localStorage cache do not grow by ~5,000 entries.
+    stock: stockRow?.stock ? { p: stockRow.stock.p, v: stockRow.stock.v } : null,
+    ...stockMeta(stockRow) });
+}
+async function searchSku(req: Request, b: any, ip: string) {
+  const code = clean(b.q, 40).toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (code.length < 4 || !/\d/.test(code))
+    return json(req, { ok: true, hits: [] });
+  if (await rateLimited(`search-sku:${ip}`, 300))
+    return json(req, { ok: true, hits: [] });
+  const stockRow = await searchStockRow();
+  const idx = stockRow?.stock?.skuIndex ?? {};
+  const toHit = (a: any[]) => ({ slug: a[0], variantId: a[1],
+    label: a[2], code: a[3], kind: a[4] });
+  if (idx[code]) return json(req, { ok: true, hits: [toHit(idx[code])] });
+  const hits: any[] = [];
+  for (const k of Object.keys(idx)) {
+    if (k.startsWith(code)) { hits.push(toHit(idx[k]));
+      if (hits.length >= 8) break; }
+  }
+  return json(req, { ok: true, hits });
+}
+// Variant-name search (Mike Jan 1, 2027: "Love Struck" found
+// nothing — it is a variant/pattern name, not in the product
+// title/feed). Hourly true-stock refresh indexes every variant
+// label; a query whose words ALL appear in a variant name hits
+// that exact variant. Single generic color words (black, white)
+// never inject — normal word search owns those. Fail open: no
+// index yet (pre-refresh) = no hits, search unchanged.
+const VARIANT_GENERIC = new Set(["black","white","grey","gray",
+  "blue","pink","green","brown","beige","cream","natural","red",
+  "navy","color","colour","size","style","default","standard",
+  "small","medium","large","single","double","classic","stroller",
+  "seat","crib","dresser","chair","blanket","swaddle","carrier",
+  "bassinet","mattress","pillow","cover","adapter","tray","wheel"]);
+const variantNameTokens = (x: any) => clean(x, 160).toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean)
+  .filter((t) => !["color","colour","size","style","option"]
+    .includes(t));
+const variantDisplayName = (label: string) => label
+  .split("/").map((part) => part.includes(":")
+    ? part.slice(part.indexOf(":") + 1).trim() : part.trim())
+  .filter(Boolean).join(" / ");
+async function searchVariantName(req: Request, b: any, ip: string) {
+  const qt = variantNameTokens(b.q);
+  const joined = qt.join("");
+  if (!qt.length || joined.length < 4) return json(req, { ok: true, hits: [] });
+  if (qt.length === 1 && (qt[0].length < 5 || VARIANT_GENERIC.has(qt[0])))
+    return json(req, { ok: true, hits: [] });
+  if (await rateLimited(`search-variant-name:${ip}`, 300))
+    return json(req, { ok: true, hits: [] });
+  const stockRow = await searchStockRow();
+  const idx: any[] = Array.isArray(stockRow?.stock?.variantIndex)
+    ? stockRow.stock.variantIndex : [];
+  const phrase = qt.join(" ");
+  const scored: any[] = [];
+  for (const a of idx) {
+    const lt = variantNameTokens(a[2]);
+    if (!qt.every((t) => lt.includes(t))) continue;
+    const name = variantDisplayName(String(a[2] ?? ""));
+    const nt = variantNameTokens(name).join(" ");
+    let score = 100 - (lt.length - qt.length) * 4;
+    if (nt === phrase) score += 80;
+    else if (nt.includes(phrase)) score += 50;
+    scored.push({ slug: a[0], variantId: a[1], label: a[2],
+      name, kind: "Variant", score });
+  }
+  scored.sort((x, y) => y.score - x.score ||
+    String(x.name).localeCompare(String(y.name)));
+  const hits: any[] = [], seenSlug = new Set<string>();
+  for (const h of scored) {
+    if (seenSlug.has(h.slug)) continue;
+    seenSlug.add(h.slug);
+    const { score, ...hit } = h;
+    hits.push(hit);
+    if (hits.length >= 8) break;
+  }
+  return json(req, { ok: true, hits });
 }
 async function staffSearchRules(req: Request, b: any) {
   const staff = await staffAuth(b);
@@ -4337,28 +4421,56 @@ function variantStockCode(v: any): [number, number] {
 }
 async function fetchTrueStock() {
   const [products, variants] = await Promise.all([
-    ecomStockPages("products", "id,url,title"),
-    ecomStockPages("variants", "id,title,stockLevel,stockTracking,product"),
+    ecomStockPages("products", "id,url,title,visibility"),
+    ecomStockPages("variants", "id,title,stockLevel,stockTracking,product,sku,ean"),
   ]);
   if (products.length < 1000 || variants.length < 1000)
     throw new Error(`Lightspeed inventory looked wrong (${products.length} products, ${variants.length} variants); stock kept as-is.`);
   const slugById = new Map<string, string>();
+  const autoById = new Map<string, number>();
   for (const prod of products) {
     const slug = stockSlug(prod?.url);
     if (prod?.id && slug) slugById.set(String(prod.id), slug);
+    // Cart qty cap (Mike Dec 31 2026): eCom visibility "auto" =
+    // Visible when in stock. Only these cap qty at inventory;
+    // always-visible never caps. Third element: 1=auto, 0=other.
+    if (prod?.id) autoById.set(String(prod.id),
+      ["auto", "s"].includes(clean(prod?.visibility, 20).toLowerCase()) ? 1 : 0);
   }
-  const bySlug: Record<string, [number, number]> = {};
-  const byVariant: Record<string, [number, number]> = {};
-  const agg = new Map<string, { code: number; qty: number }>();
+  const bySlug: Record<string, [number, number, number]> = {};
+  const byVariant: Record<string, [number, number, number]> = {};
+  // SKU search (Mike Dec 31 2026): feed has no variant SKU, so the
+  // hourly true-stock refresh also indexes every variant sku+ean.
+  // normCode -> [slug, variantId, label, displayCode, kind]
+  const skuIndex: Record<string, any[]> = {};
+  // Variant-name search (Mike Jan 1, 2027): every variant label,
+  // [slug, variantId, label], deduped. Same hourly refresh.
+  const variantIndex: any[] = [];
+  const variantSeen = new Set<string>();
+  const normCode = (x: any) => clean(x, 40).toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  const agg = new Map<string, { code: number; qty: number; auto: number }>();
   for (const v of variants) {
     if (!v?.id) continue;
     const [code, qty] = variantStockCode(v);
-    byVariant[String(v.id)] = [code, qty];
     const pid = String(v?.product?.resource?.id ?? v?.product?.id ??
       (typeof v?.product === "string" ? v.product.split("/").pop() : "") ?? "");
+    byVariant[String(v.id)] = [code, qty, autoById.get(pid) ?? 0];
     const slug = slugById.get(pid);
     if (!slug) continue;
-    const cur = agg.get(slug) ?? { code: 0, qty: 0 };
+    const vLabel = clean(v?.title, 120);
+    if (vLabel) {
+      const vk = slug + "|" + String(v.id);
+      if (!variantSeen.has(vk)) { variantSeen.add(vk);
+        variantIndex.push([slug, String(v.id), vLabel]); }
+    }
+    for (const [raw, kind] of [[v?.sku, "SKU"], [v?.ean, "Barcode"]]) {
+      const display = clean(raw, 40), key = normCode(raw);
+      if (key.length >= 4 && !skuIndex[key])
+        skuIndex[key] = [slug, String(v.id),
+          clean(v?.title, 120), display, kind];
+    }
+    const cur = agg.get(slug) ?? { code: 0, qty: 0, auto: autoById.get(pid) ?? 0 };
     cur.qty += Math.max(0, qty);
     // in/untracked beats backorder beats out
     const rank = (c: number) => c === 1 ? 1 : c === 0 ? 0 : 2;
@@ -4367,12 +4479,18 @@ async function fetchTrueStock() {
   }
   let inCount = 0, backCount = 0, outCount = 0;
   for (const [slug, a] of agg) {
-    bySlug[slug] = [a.code, a.qty];
+    bySlug[slug] = [a.code, a.qty, a.auto];
     if (a.code === 1) backCount++; else if (a.code === 0) outCount++; else inCount++;
   }
   if (agg.size < 1000)
     throw new Error(`Lightspeed inventory matched only ${agg.size} products; stock kept as-is.`);
-  return { stock: { p: bySlug, v: byVariant },
+  const skuCount = Object.keys(skuIndex).length;
+  if (skuCount < 1000)
+    throw new Error(`Lightspeed SKU index looked wrong (${skuCount} codes); stock kept as-is.`);
+  if (variantIndex.length < 1000)
+    throw new Error(`Lightspeed variant-name index looked wrong (${variantIndex.length} variants); stock kept as-is.`);
+  return { stock: { p: bySlug, v: byVariant, skuIndex, variantIndex },
+    skuCount, variantNameCount: variantIndex.length,
     productCount: agg.size, variantCount: Object.keys(byVariant).length,
     inCount, backCount, outCount };
 }
@@ -6338,7 +6456,8 @@ async function dailySummary(req: Request, b: any) {
   const now = new Date();
   const today = nyDateKey(now);
   const dryRun = b?.dryRun === true;
-  if (!dryRun && b?.forceTime !== true) {
+  const correctedRerun = b?.correctedRerun === true;
+  if (!dryRun && !correctedRerun && b?.forceTime !== true) {
     const { hour, minute } = nyClock(now);
     if (hour !== 18 || minute < 25 || minute > 59)
       return json(req, { ok: true, skipped: "not 6:30 PM New York", date: today });
@@ -6348,14 +6467,15 @@ async function dailySummary(req: Request, b: any) {
     try { blackout = await dailySummaryBlackout(now); }
     catch (e) { console.error("gift-money daily-summary blackout check failed", String(e).slice(0, 160)); }
     if (blackout) return json(req, { ok: true, skipped: "Shabbat/holiday blackout", date: today });
+    const auditKey = correctedRerun ? `gift-daily-summary-corrected:${today}` : `gift-daily-summary:${today}`;
     const { data: prior } = await db.from("kiosk_audit").select("id")
-      .eq("event", "gift-daily-summary").eq("rate_key", `gift-daily-summary:${today}`).limit(1);
-    if (prior?.length) return json(req, { ok: true, skipped: "already sent today", date: today });
+      .eq("event", "gift-daily-summary").eq("rate_key", auditKey).limit(1);
+    if (prior?.length) return json(req, { ok: true, skipped: correctedRerun ? "corrected rerun already sent today" : "already sent today", date: today });
   }
   const since = new Date(now.getTime() - 48 * 3600_000).toISOString();
   const [ordersRes, contribsRes] = await Promise.all([
     db.from("gift_money_orders")
-      .select("amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
+      .select("id,public_code,checkout_id,amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
       .or(`paid_at.gte.${since},manual_claimed_at.gte.${since}`).limit(2000),
     db.from("gift_group_contributions")
       .select("public_code,group_id,amount_cents,payment_amount_cents,fee_cents,payment_method,status,paid_at,manual_claimed_at")
@@ -6457,11 +6577,26 @@ async function dailySummary(req: Request, b: any) {
   const venmoRow = byMethod.find((m) => m.method === "venmo");
   if (venmoRow) venmoRow.collectedCents += multiFeesCents;
   const totalCollectedCents = byMethod.reduce((s, m) => s + m.collectedCents, 0);
+  // Stripe fee per payment: multi-gift checkout grouped (30c once).
+  const stripePayments = new Map<string, number>();
+  for (const r of singles.filter((x:any)=>(x.payment_method??"stripe")==="stripe")) {
+    const key = r.checkout_id ? `checkout:${r.checkout_id}` : `single:${r.id ?? r.public_code}`;
+    stripePayments.set(key,(stripePayments.get(key)??0)+(Number(r.payment_amount_cents)||Number(r.amount_cents)||0));
+  }
+  for (const r of chips.filter((x:any)=>(x.payment_method??"stripe")==="stripe")) {
+    stripePayments.set(`chip:${r.public_code}`,(Number(r.payment_amount_cents)||Number(r.amount_cents)||0));
+  }
+  const stripeCollectedCents = byMethod.find((m)=>m.method==="stripe")?.collectedCents ?? 0;
+  const stripeFeeCents = [...stripePayments.values()].reduce((t,a)=>t+Math.round(a*0.029)+30,0);
+  const stripeNetCents = stripeCollectedCents - stripeFeeCents;
+  const netCollectedCents = totalCollectedCents - stripeFeeCents;
   const totalGiftCents = sum(collected, "amount_cents");
   const totalFeesCents = sum(collected, "fee_cents") + multiFeesCents;
   const summary = {
     date: today, totalCollected: money(totalCollectedCents),
     totalCollectedCents, totalGiftCents, totalFeesCents,
+    stripePaymentCount: stripePayments.size, stripeCollectedCents,
+    stripeFeeCents, stripeNetCents, netCollectedCents, correctedRerun,
     count: collected.length, singleCount: singles.length, groupChipCount: chips.length,
     singleGiftCents: sum(singles, "amount_cents"), groupGiftCents: sum(chips, "amount_cents"),
     byMethod,
@@ -6478,8 +6613,13 @@ async function dailySummary(req: Request, b: any) {
     timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", year: "numeric",
   }).format(now);
   const rows: [string, string][] = [
+    ...(correctedRerun ? [["Corrected rerun for today", "Now with the Stripe fee deducted"] as [string,string]] : []),
+    ["Exact amount after Stripe fees", money(netCollectedCents)],
     ["Total collected today", money(totalCollectedCents)],
-    ["Gift certificate amount", money(totalGiftCents)],
+    ["Stripe collected", `${stripePayments.size} payments — ${money(stripeCollectedCents)}`],
+    ["Less Stripe fees (2.9% + 30¢ per payment)", `-${money(stripeFeeCents)}`],
+    ["Stripe net", money(stripeNetCents)],
+    ["Gift certificate amount added to accounts", money(totalGiftCents)],
     ...(totalFeesCents > 0 ? [["Venmo fees collected", money(totalFeesCents)] as [string, string]] : []),
     ["Gifts collected", String(collected.length)],
     ["Single gifts", `${singles.length} — ${money(summary.singleGiftCents)}`],
@@ -6505,10 +6645,10 @@ async function dailySummary(req: Request, b: any) {
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: GIFT_EMAIL_FROM, to: GIFT_NOTIFY_EMAILS,
-      subject: `Gift certificates collected today: ${money(totalCollectedCents)} — ${dateLabel}`,
-      text: `Gift certificates collected today (${dateLabel}): ${money(totalCollectedCents)}\n` +
+      subject: `${correctedRerun ? "Corrected rerun — " : ""}Gift certificates today: ${money(netCollectedCents)} net after Stripe fees — ${dateLabel}`,
+      text: `${correctedRerun ? "Corrected rerun for today — now with the Stripe fee deducted.\n" : ""}Gift certificates today (${dateLabel}): ${money(netCollectedCents)} net after Stripe fees\n` +
         rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
-      html: `<h2>Gift certificates collected today: ${esc(money(totalCollectedCents))}</h2>` +
+      html: `${correctedRerun ? "<p><b>Corrected rerun for today — now with the Stripe fee deducted.</b></p>" : ""}<h2>Gift certificates today: ${esc(money(netCollectedCents))} net after Stripe fees</h2>` +
         `<p>${esc(dateLabel)} — total as of 6:30 PM.</p><table>` +
         rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join("") +
         `</table><p>Staff page: https://gift.mystrollers.com/staff.html</p>`,
@@ -6518,8 +6658,8 @@ async function dailySummary(req: Request, b: any) {
     console.error("gift-money daily-summary email failed", r.status);
     return fail(req, GENERIC, 502);
   }
-  await audit("gift-daily-summary", `gift-daily-summary:${today}`,
-    { totalCollectedCents, count: collected.length, to: GIFT_NOTIFY_EMAILS.length });
+  await audit("gift-daily-summary", correctedRerun ? `gift-daily-summary-corrected:${today}` : `gift-daily-summary:${today}`,
+    { totalCollectedCents, netCollectedCents, stripeFeeCents, stripePaymentCount: stripePayments.size, correctedRerun, count: collected.length, to: GIFT_NOTIFY_EMAILS.length });
   return json(req, { ok: true, sent: true, summary });
 }
 
@@ -9474,6 +9614,8 @@ Deno.serve(async (req: Request) => {
       case "staff-search-allow-ip": return await staffSearchAllowIp(req, b, ip);
       case "staff-search-allow-remove": return await staffSearchAllowRemove(req, b, ip);
       case "search-config": return await searchConfig(req, b);
+      case "search-sku": return await searchSku(req, b, ip);
+      case "search-variant-name": return await searchVariantName(req, b, ip);
       case "staff-search-rules": return await staffSearchRules(req, b);
       case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
       case "staff-search-brandrow-save": return await staffSearchBrandRowSave(req, b, ip);
