@@ -15,10 +15,19 @@ if(!mode||!HOMES[mode])return;
 var HOME=HOMES[mode];
 /* Already home: don't loop-reload the home screen itself. */
 if(location.href.split(/[?#]/)[0]===HOME)return;
-var IDLE_MS=180000,timer=null;
+var IDLE_MS=180000,timer=null,lastPing=0;
 function go(){try{location.replace(HOME);}catch(e){location.href=HOME;}}
-function reset(){clearTimeout(timer);timer=setTimeout(go,IDLE_MS);}
-['touchstart','touchend','pointerdown','click','keydown','scroll','mousemove','wheel']
+/* v4 Jan 1 2027: heartbeat real activity to the kiosk home tab (opener)
+   so its backstop deadline resets only while the customer is active.
+   No periodic ping: if this page's timer is throttled/frozen, the
+   parent still returns home 180s after the last real activity. */
+function ping(){var n=Date.now();if(n-lastPing<3000)return;lastPing=n;
+  try{if(window.opener)window.opener.postMessage({bcKiosk:'activity'},'*');}catch(e){}}
+function reset(){clearTimeout(timer);timer=setTimeout(go,IDLE_MS);ping();}
+/* scroll/mousemove removed v4: programmatic scroll/carousels on www
+   reset the timer forever with nobody touching the screen. Touch
+   scrolling still fires touchstart; mouse browsing fires click/wheel. */
+['touchstart','touchend','pointerdown','click','keydown','wheel']
  .forEach(function(ev){document.addEventListener(ev,reset,{passive:true,capture:true});});
 document.addEventListener('visibilitychange',function(){if(!document.hidden)reset();});
 /* Keep kiosk mode across internal navigation (sessionStorage is
