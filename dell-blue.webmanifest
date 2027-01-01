@@ -1,0 +1,32 @@
+{
+  "name": "Baby Central Dell \u2014 Shop by Brand",
+  "short_name": "Baby Central Dell",
+  "description": "Baby Central Dell screen: Shop by Brand display only.",
+  "start_url": "./dell-blue.html",
+  "scope": "./dell-blue.html",
+  "display": "fullscreen",
+  "orientation": "any",
+  "theme_color": "#0b5e6b",
+  "background_color": "#a8d8e4",
+  "icons": [
+    {
+      "src": "https://mystrollers.github.io/baby-central-kiosk/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://mystrollers.github.io/baby-central-kiosk/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://mystrollers.github.io/baby-central-kiosk/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "./dell-blue.html"
+}
