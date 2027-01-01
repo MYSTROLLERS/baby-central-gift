@@ -1,4 +1,4 @@
-/* BC category buttons — v20270101o (dedupe+align Jan1; incl. registry stay + price per color)
+/* BC category buttons — v20270101n (registry stay-on-page Jan1; incl. v20270101m price per color)
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
@@ -252,18 +252,7 @@
       'align-items:center;font-weight:900;box-shadow:0 10px 30px rgba(0,0,0,.3)}' +
       '.bc-cat-comparebar.show{display:flex}.bc-cat-comparebar a{background:#F18500;color:#000;' +
       'border-radius:999px;padding:9px 16px;text-decoration:none}' +
-      '.bc-cat-comparebar button{background:none;border:0;color:#fff;cursor:pointer;font:inherit}' +
-      /* Alignment (Mike Jan1 recliners photo): equal-height cards,
-         title/price/variants/buttons line up across the row. */
-      '.bc-cat-enhanced{display:flex!important;flex-direction:column;height:100%!important;box-sizing:border-box}' +
-      '.bc-cat-enhanced>*{flex:none}' +
-      '.bc-cat-imgwrap{display:block}' +
-      '.bc-cat-imgwrap>img,.bc-cat-imgwrap>a>img{width:100%!important;aspect-ratio:1/1;object-fit:contain}' +
-      '.bc-cat-title{display:block;min-height:2.6em;line-height:1.3}' +
-      '.bc-cat-price{margin:6px 0 2px!important}' +
-      '.bc-cat-vars{margin-top:auto!important;min-height:60px;align-items:flex-start}' +
-      '.bc-cat-colorline{min-height:20px}' +
-      '.bc-cat-actions{margin-top:8px!important}';
+      '.bc-cat-comparebar button{background:none;border:0;color:#fff;cursor:pointer;font:inherit}';
     document.head.appendChild(s);
   }
 
@@ -543,13 +532,7 @@
   }
 
   function enhance(root, slug) {
-    /* Dedupe (Mike Jan1 Oilo Harlow double buttons): nested roots
-       for one card (image anchor vs title anchor) both enhanced.
-       One actions box per card, marked before any DOM work. */
     if (!root || inExcludedZone(root) || root.dataset.bcCatButtons) return;
-    if (root.querySelector('.bc-cat-actions')) { root.dataset.bcCatButtons = '1'; return; }
-    if (root.closest && root.closest('[data-bc-cat-buttons]')) return;
-    root.dataset.bcCatButtons = '1';
     var p = bySlug[slug];
     var selectedVariant = null;
     var nativeCompare = nativeControl(root, /compare/i, /\/compare/i);
@@ -650,10 +633,6 @@
     /* Hidden (no blank gap) until resolver confirms 2+ variants. */
     var colorLine = document.createElement('div');
     colorLine.className = 'bc-cat-colorline';
-    root.querySelectorAll('a[href]').forEach(function (a) {
-      if (slugFromHref(a.href) === slug && (a.textContent || '').trim().length > 3 &&
-          !a.querySelector('img')) a.classList.add('bc-cat-title');
-    });
     root.appendChild(varsRow);
     root.appendChild(colorLine);
     root.appendChild(box);
@@ -893,30 +872,9 @@
     }
     return document.querySelectorAll('a[href]');
   }
-  /* Audit every card each scan: keep the FIRST actions/vars/
-     colorline/logo/heart/zoom per enhanced card, remove extras
-     (cloned/rerendered cards included). */
-  function dedupeCards() {
-    document.querySelectorAll('[data-bc-cat-buttons]').forEach(function (root) {
-      ['.bc-cat-actions', '.bc-cat-vars', '.bc-cat-colorline',
-       '.bc-cat-brandlogo', '.bc-cat-heart', '.bc-cat-zoom'].forEach(function (sel) {
-        var els = root.querySelectorAll(sel);
-        for (var i = 1; i < els.length; i++) els[i].remove();
-      });
-    });
-    /* Orphan second set outside a marked root (nested root case):
-       an actions box whose card already has one earlier. */
-    var seen = {};
-    document.querySelectorAll('.bc-cat-actions').forEach(function (box) {
-      var card = box.closest('[data-bc-cat-buttons]') || box.parentElement;
-      if (!card) return;
-      if (seen[card]) box.remove(); else seen[card] = 1;
-    });
-  }
   function scan() {
     if (!bySlug) return;
     css();
-    dedupeCards();
     var anchors = listingAnchors();
     for (var i = 0; i < anchors.length; i++) {
       try {
@@ -924,7 +882,7 @@
         var slug = slugFromHref(anchors[i].href);
         if (!slug || !bySlug[slug]) continue;
         var root = cardRoot(anchors[i], slug);
-        if (!root || root.dataset.bcCatButtons || root.querySelector('.bc-cat-actions')) continue;
+        if (!root || root.dataset.bcCatButtons) continue;
         enhance(root, slug);
       } catch (e) { /* one bad card never blocks the rest */ }
     }
