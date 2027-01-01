@@ -9,3 +9,5 @@ var SLUGS=new Set("2015-mountain-buggy-terrain-urban-jungle-sun-cover 2019-uppab
 if(!SLUGS.has(m[1]))return;
 location.replace('https://product.mystrollers.com/'+m[1]+'.html'+location.search+location.hash);
 }catch(e){}})();
+/* BC kiosk idle-return Jan 1 2027: kiosk mode only */
+(function(){try{if(/[?&]kiosk=(dell|juna)\b/.test(location.search)||sessionStorage.getItem('bc-kiosk')){var s=document.createElement('script');s.async=true;s.src='https://gift.mystrollers.com/kiosk-idle.js';(document.head||document.documentElement).appendChild(s);}}catch(e){}})();
