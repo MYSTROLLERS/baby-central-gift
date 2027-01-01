@@ -1,4 +1,4 @@
-/* BC category buttons — v20270101p (tight card spacing + one scroll row of color tiles + hover price; on o2 dedupe/registry/price)
+/* BC category buttons — v20270101q (visible color-scroll arrows/fade/scrollbar; on p tight spacing/hover price/o2 dedupe)
    Category/brand/collection cards only. Price bigger/bold.
    Variation COLORS under price (tap = exact color; no-photo
    colors show their name, never another color's picture), then
@@ -59,7 +59,7 @@
   }
   var EXCLUDED_ZONE = 'header,footer,nav,[role="banner"],[role="navigation"],' +
     '[role="contentinfo"],.header,.site-header,#header,.mini-cart,.cart-drawer,' +
-    '[class*="search-dropdown"],[class*="search-results"],.bc-cat-actions,.bc-cat-vars';
+    '[class*="search-dropdown"],[class*="search-results"],.bc-cat-actions,.bc-cat-vars,.bc-cat-vars-wrap';
   function inExcludedZone(el) {
     return !!(el && el.closest && el.closest(EXCLUDED_ZONE));
   }
@@ -129,6 +129,13 @@
     return (product && product[3]) || '';
   }
   function productPageUrl(slug) { return 'https://product.mystrollers.com/' + slug + '.html'; }
+  /* Which color-scroll hints show (Mike Jan1: scroll not
+     showing). canLeft/canRight only when tiles truly overflow. */
+  function scrollHintState(scrollLeft, scrollWidth, clientWidth) {
+    var max = Math.max(0, (scrollWidth || 0) - (clientWidth || 0));
+    return { overflow: max > 2, canLeft: max > 2 && scrollLeft > 2,
+      canRight: max > 2 && scrollLeft < max - 2 };
+  }
   function isPriceText(t) {
     return /^\$\s?\d{1,3}(,\d{3})*(\.\d{2})?$/.test(String(t || '').trim());
   }
@@ -177,7 +184,7 @@
       _setBySlug: function (m) { bySlug = m; },
       clampQty: clampQty, registryUrl: registryUrl, cartAddUrl: cartAddUrl,
       exactVariant: exactVariant, orderVariants: orderVariants, cleanColor: cleanColor,
-      variantImg: variantImg, productPageUrl: productPageUrl, isPriceText: isPriceText, brandKey: brandKey, brandLogoUrl: brandLogoUrl, moneyFmt: moneyFmt, variantPricesOf: variantPricesOf, registryPayload: registryPayload };
+      variantImg: variantImg, productPageUrl: productPageUrl, isPriceText: isPriceText, scrollHintState: scrollHintState, brandKey: brandKey, brandLogoUrl: brandLogoUrl, moneyFmt: moneyFmt, variantPricesOf: variantPricesOf, registryPayload: registryPayload };
   }
   if (typeof document === 'undefined') return;
   if (window.__bcCategoryButtons) return;
@@ -225,9 +232,11 @@
       'box-shadow:0 2px 10px rgba(0,0,0,.20)}' +
       '.bc-cat-zoom svg{width:22px;height:22px;fill:#fff}' +
       '.bc-cat-vars{display:none;gap:8px;align-items:flex-start;padding:8px 2px 0;' +
-      'overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;margin-top:4px}' +
+      'overflow-x:auto;overflow-y:hidden;scrollbar-width:auto;scrollbar-color:#F18500 #eeeeee;margin-top:4px}' +
       '.bc-cat-vars.bc-show{display:flex}' +
-      '.bc-cat-vars::-webkit-scrollbar{height:6px}' +
+      '.bc-cat-vars::-webkit-scrollbar{height:10px;-webkit-appearance:none}' +
+      '.bc-cat-vars::-webkit-scrollbar-track{background:#eeeeee;border-radius:999px}' +
+      '.bc-cat-vars::-webkit-scrollbar-thumb{background:#F18500;border-radius:999px;border:2px solid #eeeeee}' +
       '.bc-cat-varthumb{display:block;position:relative;flex:none;width:52px;height:52px;padding:3px;' +
       'border:1px solid #ddd;border-radius:8px;background:#f7f7f7;cursor:pointer;box-sizing:border-box}' +
       '.bc-cat-varthumb img{width:100%!important;height:100%!important;object-fit:contain;display:block}' +
@@ -275,11 +284,30 @@
       '.bc-cat-enhanced .product-block-price{margin:4px 0 0!important;padding:0!important;line-height:1.15!important}' +
       '.bc-cat-price{margin:0!important;padding:0!important}' +
       /* Color tiles: ONE horizontal scroll row, never wraps, so
-         every card's tile zone is the same height (Mike Jan1). */
+         every card's tile zone is the same height (Mike Jan1).
+         q: scroll must SHOW (Mike Jan1) — row taller (78px) so
+         the styled scrollbar gets its own lane under the tiles,
+         plus arrow buttons + edge fades that appear only in the
+         direction(s) still scrollable. Mobile overlay scrollbars
+         hide until touched, so arrows/fade are the hint there. */
+      '.bc-cat-vars-wrap{position:relative;margin:6px 0 0}' +
       '.bc-cat-vars{flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;' +
-      'height:64px;min-height:64px;max-height:64px;box-sizing:border-box;align-items:center;' +
-      'margin:6px 0 0!important;padding:4px 2px 6px;-webkit-overflow-scrolling:touch}' +
+      'width:100%;height:78px;min-height:78px;max-height:78px;box-sizing:border-box;align-items:flex-start;' +
+      'margin:0!important;padding:4px 2px 8px;-webkit-overflow-scrolling:touch;scroll-behavior:smooth}' +
       '.bc-cat-varthumb{flex:none!important}' +
+      '.bc-cat-vars-wrap::before,.bc-cat-vars-wrap::after{content:"";position:absolute;top:0;bottom:14px;' +
+      'width:34px;z-index:2;pointer-events:none;opacity:0;transition:opacity .15s}' +
+      '.bc-cat-vars-wrap::before{left:0;background:linear-gradient(to right,rgba(255,255,255,.95),rgba(255,255,255,0))}' +
+      '.bc-cat-vars-wrap::after{right:0;background:linear-gradient(to left,rgba(255,255,255,.95),rgba(255,255,255,0))}' +
+      '.bc-cat-vars-wrap.bc-can-left::before,.bc-cat-vars-wrap.bc-can-right::after{opacity:1}' +
+      '.bc-cat-vars-arrow{position:absolute;top:30px;transform:translateY(-50%);z-index:3;width:30px;height:30px;' +
+      'border:1px solid #ddd;border-radius:50%;background:#fff;color:#222;font-size:20px;font-weight:900;' +
+      'line-height:1;padding:0 0 2px;cursor:pointer;display:none;align-items:center;justify-content:center;' +
+      'box-shadow:0 2px 8px rgba(0,0,0,.22)}' +
+      '.bc-cat-vars-arrow:active{background:#FFD8B1}' +
+      '.bc-cat-vars-prev{left:0}.bc-cat-vars-next{right:0}' +
+      '.bc-cat-vars-wrap.bc-can-left .bc-cat-vars-prev{display:flex}' +
+      '.bc-cat-vars-wrap.bc-can-right .bc-cat-vars-next{display:flex}' +
       '.bc-cat-colorline{min-height:20px;margin:2px 0 0;line-height:1.25}' +
       '.bc-cat-colorline:empty{display:block}' +
       '.bc-cat-actions{margin:6px 0 4px!important}' +
@@ -685,6 +713,35 @@
     var varsRow = document.createElement('div');
     varsRow.className = 'bc-cat-vars';
     varsRow.setAttribute('aria-label', 'Variations');
+    /* Scroll hint wrap (Mike Jan1: scroll for colors not
+       showing): arrows + fades show only where more colors
+       sit off-screen; arrow tap scrolls the tile row. */
+    var varsWrap = document.createElement('div');
+    varsWrap.className = 'bc-cat-vars-wrap';
+    function varsArrow(cls, glyph, label, dir) {
+      var a = document.createElement('button');
+      a.type = 'button'; a.className = 'bc-cat-vars-arrow ' + cls;
+      a.textContent = glyph; a.setAttribute('aria-label', label);
+      a.tabIndex = -1; /* tiles stay the tab stops; focus scrolls */
+      a.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        varsRow.scrollBy({ left: dir * Math.max(120, varsRow.clientWidth * 0.8),
+          behavior: 'smooth' });
+      });
+      return a;
+    }
+    varsWrap.appendChild(varsRow);
+    varsWrap.appendChild(varsArrow('bc-cat-vars-prev', '\u2039', 'Scroll colors left', -1));
+    varsWrap.appendChild(varsArrow('bc-cat-vars-next', '\u203a', 'Scroll colors right', 1));
+    function updateScrollHint() {
+      var st = scrollHintState(varsRow.scrollLeft, varsRow.scrollWidth,
+        varsRow.clientWidth);
+      varsWrap.classList.toggle('bc-can-left', st.canLeft);
+      varsWrap.classList.toggle('bc-can-right', st.canRight);
+    }
+    varsRow.addEventListener('scroll', updateScrollHint, { passive: true });
+    varsWrap.addEventListener('mouseenter', updateScrollHint);
+    window.addEventListener('resize', updateScrollHint);
     /* Hidden (no blank gap) until resolver confirms 2+ variants. */
     var colorLine = document.createElement('div');
     colorLine.className = 'bc-cat-colorline';
@@ -692,7 +749,7 @@
       if (slugFromHref(a.href) === slug && (a.textContent || '').trim().length > 3 &&
           !a.querySelector('img')) a.classList.add('bc-cat-title');
     });
-    root.appendChild(varsRow);
+    root.appendChild(varsWrap);
     root.appendChild(colorLine);
     root.appendChild(box);
     root.dataset.bcCatButtons = slug;
@@ -841,6 +898,7 @@
         b1.appendChild(t1);
         varsRow.appendChild(b1);
         paintRegistry(); paintView();
+        requestAnimationFrame(updateScrollHint);
         return;
       }
       var origSrc = img ? (img.currentSrc || img.src) : '';
@@ -932,6 +990,8 @@
         });
         varsRow.appendChild(b);
       });
+      requestAnimationFrame(updateScrollHint);
+      setTimeout(updateScrollHint, 350); /* after layout/fonts settle */
       /* Pre-select the shown main color only when it is unique —
          the same exact variant cart would use today. */
       var exact = variantsBySlug[slug];
@@ -965,7 +1025,7 @@
      were deleted as 'duplicates'. No cross-card pass at all. */
   function dedupeCards() {
     document.querySelectorAll('[data-bc-cat-buttons]').forEach(function (root) {
-      ['.bc-cat-actions', '.bc-cat-vars', '.bc-cat-colorline',
+      ['.bc-cat-actions', '.bc-cat-vars-wrap', '.bc-cat-vars', '.bc-cat-colorline',
        '.bc-cat-brandlogo', '.bc-cat-heart', '.bc-cat-zoom'].forEach(function (sel) {
         var kept = 0;
         root.querySelectorAll(sel).forEach(function (el) {
