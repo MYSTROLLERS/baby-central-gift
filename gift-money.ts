@@ -4225,10 +4225,16 @@ async function searchVariantName(req: Request, b: any, ip: string) {
   const scored: any[] = [];
   for (const a of idx) {
     const lt = variantNameTokens(a[2]);
-    if (!qt.every((t) => lt.includes(t))) continue;
+    // Mike Jan 1 2027: "Mico sea shadow" = product name + variant
+    // color; label alone has no "mico", so also match slug tokens
+    // (product title words). Require >=1 label token so pure
+    // product-name queries don't inject every variant.
+    const st = variantNameTokens(String(a[0] ?? "").replace(/-/g, " "));
+    if (!qt.some((t) => lt.includes(t))) continue;
+    if (!qt.every((t) => lt.includes(t) || st.includes(t))) continue;
     const name = variantDisplayName(String(a[2] ?? ""));
     const nt = variantNameTokens(name).join(" ");
-    let score = 100 - (lt.length - qt.length) * 4;
+    let score = 100 - (lt.length - qt.length) * 4 + (qt.every((t) => lt.includes(t)) ? 20 : 0);
     if (nt === phrase) score += 80;
     else if (nt.includes(phrase)) score += 50;
     scored.push({ slug: a[0], variantId: a[1], label: a[2],
