@@ -4154,8 +4154,9 @@ async function searchConfig(req: Request, b: any) {
     // True stock always ships (compact slug/variant map): it can be
     // newer than either catalog. No row/SQL yet => null, page falls
     // back to feed availability and says so in staff, never fakes.
-    // skuIndex stays server-side (search-sku) so this payload and
-    // the page localStorage cache do not grow by ~5,000 entries.
+    // skuIndex + variantIndex stay server-side (search-sku /
+    // search-variant-name) so this payload and the page
+    // localStorage cache do not grow by ~5,000 entries.
     stock: stockRow?.stock ? { p: stockRow.stock.p, v: stockRow.stock.v } : null,
     ...stockMeta(stockRow) });
 }
@@ -4174,6 +4175,64 @@ async function searchSku(req: Request, b: any, ip: string) {
   for (const k of Object.keys(idx)) {
     if (k.startsWith(code)) { hits.push(toHit(idx[k]));
       if (hits.length >= 8) break; }
+  }
+  return json(req, { ok: true, hits });
+}
+// Variant-name search (Mike Jan 1, 2027: "Love Struck" found
+// nothing — it is a variant/pattern name, not in the product
+// title/feed). Hourly true-stock refresh indexes every variant
+// label; a query whose words ALL appear in a variant name hits
+// that exact variant. Single generic color words (black, white)
+// never inject — normal word search owns those. Fail open: no
+// index yet (pre-refresh) = no hits, search unchanged.
+const VARIANT_GENERIC = new Set(["black","white","grey","gray",
+  "blue","pink","green","brown","beige","cream","natural","red",
+  "navy","color","colour","size","style","default","standard",
+  "small","medium","large","single","double","classic","stroller",
+  "seat","crib","dresser","chair","blanket","swaddle","carrier",
+  "bassinet","mattress","pillow","cover","adapter","tray","wheel"]);
+const variantNameTokens = (x: any) => clean(x, 160).toLowerCase()
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean)
+  .filter((t) => !["color","colour","size","style","option"]
+    .includes(t));
+const variantDisplayName = (label: string) => label
+  .split("/").map((part) => part.includes(":")
+    ? part.slice(part.indexOf(":") + 1).trim() : part.trim())
+  .filter(Boolean).join(" / ");
+async function searchVariantName(req: Request, b: any, ip: string) {
+  const qt = variantNameTokens(b.q);
+  const joined = qt.join("");
+  if (!qt.length || joined.length < 4) return json(req, { ok: true, hits: [] });
+  if (qt.length === 1 && (qt[0].length < 5 || VARIANT_GENERIC.has(qt[0])))
+    return json(req, { ok: true, hits: [] });
+  if (await rateLimited(`search-variant-name:${ip}`, 300))
+    return json(req, { ok: true, hits: [] });
+  const stockRow = await searchStockRow();
+  const idx: any[] = Array.isArray(stockRow?.stock?.variantIndex)
+    ? stockRow.stock.variantIndex : [];
+  const phrase = qt.join(" ");
+  const scored: any[] = [];
+  for (const a of idx) {
+    const lt = variantNameTokens(a[2]);
+    if (!qt.every((t) => lt.includes(t))) continue;
+    const name = variantDisplayName(String(a[2] ?? ""));
+    const nt = variantNameTokens(name).join(" ");
+    let score = 100 - (lt.length - qt.length) * 4;
+    if (nt === phrase) score += 80;
+    else if (nt.includes(phrase)) score += 50;
+    scored.push({ slug: a[0], variantId: a[1], label: a[2],
+      name, kind: "Variant", score });
+  }
+  scored.sort((x, y) => y.score - x.score ||
+    String(x.name).localeCompare(String(y.name)));
+  const hits: any[] = [], seenSlug = new Set<string>();
+  for (const h of scored) {
+    if (seenSlug.has(h.slug)) continue;
+    seenSlug.add(h.slug);
+    const { score, ...hit } = h;
+    hits.push(hit);
+    if (hits.length >= 8) break;
   }
   return json(req, { ok: true, hits });
 }
@@ -4378,6 +4437,10 @@ async function fetchTrueStock() {
   // hourly true-stock refresh also indexes every variant sku+ean.
   // normCode -> [slug, variantId, label, displayCode, kind]
   const skuIndex: Record<string, any[]> = {};
+  // Variant-name search (Mike Jan 1, 2027): every variant label,
+  // [slug, variantId, label], deduped. Same hourly refresh.
+  const variantIndex: any[] = [];
+  const variantSeen = new Set<string>();
   const normCode = (x: any) => clean(x, 40).toLowerCase()
     .replace(/[^a-z0-9]/g, "");
   const agg = new Map<string, { code: number; qty: number; auto: number }>();
@@ -4389,6 +4452,12 @@ async function fetchTrueStock() {
     byVariant[String(v.id)] = [code, qty, autoById.get(pid) ?? 0];
     const slug = slugById.get(pid);
     if (!slug) continue;
+    const vLabel = clean(v?.title, 120);
+    if (vLabel) {
+      const vk = slug + "|" + String(v.id);
+      if (!variantSeen.has(vk)) { variantSeen.add(vk);
+        variantIndex.push([slug, String(v.id), vLabel]); }
+    }
     for (const [raw, kind] of [[v?.sku, "SKU"], [v?.ean, "Barcode"]]) {
       const display = clean(raw, 40), key = normCode(raw);
       if (key.length >= 4 && !skuIndex[key])
@@ -4412,7 +4481,10 @@ async function fetchTrueStock() {
   const skuCount = Object.keys(skuIndex).length;
   if (skuCount < 1000)
     throw new Error(`Lightspeed SKU index looked wrong (${skuCount} codes); stock kept as-is.`);
-  return { stock: { p: bySlug, v: byVariant, skuIndex }, skuCount,
+  if (variantIndex.length < 1000)
+    throw new Error(`Lightspeed variant-name index looked wrong (${variantIndex.length} variants); stock kept as-is.`);
+  return { stock: { p: bySlug, v: byVariant, skuIndex, variantIndex },
+    skuCount, variantNameCount: variantIndex.length,
     productCount: agg.size, variantCount: Object.keys(byVariant).length,
     inCount, backCount, outCount };
 }
@@ -9537,6 +9609,7 @@ Deno.serve(async (req: Request) => {
       case "staff-search-allow-remove": return await staffSearchAllowRemove(req, b, ip);
       case "search-config": return await searchConfig(req, b);
       case "search-sku": return await searchSku(req, b, ip);
+      case "search-variant-name": return await searchVariantName(req, b, ip);
       case "staff-search-rules": return await staffSearchRules(req, b);
       case "staff-search-rules-save": return await staffSearchRulesSave(req, b, ip);
       case "staff-search-brandrow-save": return await staffSearchBrandRowSave(req, b, ip);
